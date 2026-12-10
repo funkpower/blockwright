@@ -1,7 +1,9 @@
 # CI: build and run the whole test suite on Linux, in the blockwright-ci image
 # (.forgejo/ci/arch.Dockerfile), again on Linux against the oldest Qt the build
-# accepts (.forgejo/ci/qt-min.Dockerfile), and on FreeBSD, on the project's own
-# self-hosted runners. The FreeBSD runner is a virtual machine that runs jobs
+# accepts (.forgejo/ci/qt-min.Dockerfile), for Windows (cross-built on the
+# Linux runner, .forgejo/ci/windows.Dockerfile: the MSI is built, installed and
+# launched under wine, and the suite runs under wine), and on FreeBSD, on the
+# project's own self-hosted runners. The FreeBSD runner is a virtual machine that runs jobs
 # directly on its host, with no container; it has the packages the port
 # depends on (packaging/freebsd) installed, and handles one job at a time.
 # Its job takes up to two hours, so it is a release check: it runs on a push
@@ -69,7 +71,7 @@ jobs:
     runs-on: bw-linux
     container:
       # Built on the runner's host by .forgejo/ci/build-image; never pulled.
-      image: blockwright-ci:arch-2
+      image: blockwright-ci:arch-3
     timeout-minutes: 30
     env:
       QT_QPA_PLATFORM: offscreen
@@ -186,6 +188,82 @@ jobs:
         run: |
           : "${HOME:?}"
           ctest --test-dir "$HOME/build" -j1 --output-on-failure --timeout 300 --no-tests=error -R '^install_notices'
+
+  # Windows, on the Linux runner: the toolchain of packaging/windows/README.md
+  # baked into an image. The MSI is built as a release builds it (without the
+  # help bundle), checked by packaging/windows/check-msi (its tables, then
+  # installed under wine: both programs report the version, the main window
+  # is made, and it uninstalls), and the test build's suite runs under wine.
+  # Wine needs an X display even for Qt's offscreen platform, so the steps
+  # that run Windows programs run under xvfb-run. A run takes about 20
+  # minutes (the suite under wine about 12 of them); it is a release check,
+  # like FreeBSD's.
+  windows:
+    name: windows (llvm-mingw cross-build, MSI, suite under wine)
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: bw-linux
+    container:
+      # Built on the runner's host by .forgejo/ci/build-image; never pulled.
+      image: blockwright-ci:windows-1
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out
+        env:
+          TOKEN: ${{ forgejo.token }}
+          URL: ${{ forgejo.server_url }}/${{ forgejo.repository }}.git
+          SHA: ${{ forgejo.sha }}
+        run: |
+          set -eu
+          : "${HOME:?}"
+          cd "$HOME"
+          git init -q src
+          cd src
+          git remote add origin "$URL"
+          # The token goes in through the environment, not the command line.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+            GIT_CONFIG_VALUE_0="Authorization: token $TOKEN" \
+            git fetch -q --depth=1 origin "$SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%h %s'
+
+      # LLVM_MINGW, QT_WIN and QT_HOST come from the image.
+      - name: MSI
+        run: |
+          set -eu
+          : "${HOME:?}"
+          JOBS=8 "$HOME/src/scripts/package-windows" --no-help-bundle \
+            --build-dir "$HOME/win" --dist "$HOME/dist"
+
+      - name: Check the MSI
+        run: |
+          set -eu
+          : "${HOME:?}"
+          version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$HOME/win/build/CMakeCache.txt")
+          "$HOME/src/packaging/windows/check-msi" --version "$version" \
+            "$HOME/dist/blockwright-$version-x86_64.msi"
+
+      # The test build links against the zlib, zstd and libzip the MSI step
+      # built; CMake finds wine and runs every test through the build's
+      # wine-run.
+      - name: Configure
+        run: |
+          : "${HOME:?}"
+          cmake -S "$HOME/src" -B "$HOME/build" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$HOME/src/cmake/toolchains/llvm-mingw-x86_64.cmake" \
+            -DLLVM_MINGW="$LLVM_MINGW" -DCMAKE_PREFIX_PATH="$QT_WIN;$HOME/win/deps" \
+            -DQT_HOST_PATH="$QT_HOST" -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build
+        run: |
+          : "${HOME:?}"
+          cmake --build "$HOME/build" -j8
+
+      - name: Test
+        run: |
+          : "${HOME:?}"
+          xvfb-run -a ctest --test-dir "$HOME/build" -j8 --output-on-failure --timeout 300 --no-tests=error
 
   freebsd:
     name: freebsd (14, packaged Qt 6)
