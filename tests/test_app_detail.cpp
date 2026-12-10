@@ -1,5 +1,5 @@
 // The detail tools in the main window (PLAN §10, "Detail"): the outline,
-// rim-light and texture brushes, the clone stamp, the glyph spray, the pencil's 8-connected mode and the
+// rim-light, bevel and texture brushes, the clone stamp, the glyph spray, the pencil's 8-connected mode and the
 // symmetry modes,
 // from the Tools and Edit menus and Tool Options, with the mouse delivered
 // as the platform delivers it.
@@ -19,6 +19,7 @@
 #include "system_input.h"
 
 #include "blockwright/brush.h"
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
 #include "blockwright/halfblock.h"
@@ -675,6 +676,164 @@ TEST_CASE("the rim light's Keep the lint clean is kept between runs", "[settings
         CHECK_FALSE(dock(w)->rimLintBox()->isChecked());
     }
     CHECK(appSettings()->value(QStringLiteral("rimLight/keepLint")).toBool() == false);
+}
+
+namespace {
+
+BevelTool* bevelTool(MainWindow& w) {
+    auto* t = qobject_cast<BevelTool*>(w.tools()->find(QStringLiteral("bevel")));
+    REQUIRE(t);
+    return t;
+}
+
+// The bevel's settings, forgotten before and after a test, from the scratch
+// settings only.
+struct FreshBevelSettings {
+    static QString dir() { return QFileInfo(bwtest::scratchSettingsFile()).absolutePath(); }
+    FreshBevelSettings() {
+        REQUIRE(bwtest::settingsInScratch(dir()));
+        appSettings()->remove(QStringLiteral("bevel"));
+    }
+    ~FreshBevelSettings() {
+        if (bwtest::settingsInScratch(dir()))
+            appSettings()->remove(QStringLiteral("bevel"));
+    }
+};
+
+// A flat steel face at rung 6 (a ▒), columns 3-10 and rows 2-6, as one
+// undo step, with open ground all round it.
+void paintFace(MainWindow& w) {
+    CellEdit e;
+    for (int y = 2; y <= 6; ++y)
+        for (int x = 3; x <= 10; ++x)
+            e.changes.push_back({x, y, at(w, x, y), rungCell(steel(), 6)});
+    REQUIRE(w.canvasView()->applyEdit(e));
+}
+
+} // namespace
+
+TEST_CASE("the bevel brush is in the Tools menu and the detail group, with its rows") {
+    FreshBevelSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    QAction* a = act(w, QStringLiteral("bevelTool"));
+    // no key of its own: Preferences > Shortcuts gives it one
+    CHECK(a->shortcut().isEmpty());
+    bool inMenu = false;
+    for (QMenu* m : w.findChildren<QMenu*>())
+        if (m->title() == QStringLiteral("&Tools"))
+            inMenu = m->actions().contains(a);
+    CHECK(inMenu);
+    QToolButton* b = w.toolbox()->buttonFor(QStringLiteral("bevel"));
+    REQUIRE(b);
+    // with the other detail brushes
+    CHECK(b == w.toolbox()->buttonFor(QStringLiteral("rimLight")));
+    CHECK((b->defaultAction() == a || (b->menu() && b->menu()->actions().contains(a))));
+
+    ToolOptions* d = dock(w);
+    QSpinBox* width = d->bevelWidthBox();
+    QCheckBox* keep = d->bevelLintBox();
+    // shown for the bevel only, with the ramp and the light
+    use(w, "rimLight");
+    CHECK_FALSE(width->isVisibleTo(d));
+    CHECK_FALSE(keep->isVisibleTo(d));
+    use(w, "bevel");
+    CHECK(a->isChecked());
+    CHECK(d->shown().testFlag(ToolOptions::Option::Bevel));
+    for (QWidget* row : {static_cast<QWidget*>(width), static_cast<QWidget*>(keep),
+                         static_cast<QWidget*>(d->rampBox()), static_cast<QWidget*>(d->lightBox())})
+        CHECK(row->isVisibleTo(d));
+    CHECK_FALSE(d->rimLintBox()->isVisibleTo(d));
+    CHECK(width->minimum() == kMinBevelWidth);
+    CHECK(width->maximum() == kMaxBevelWidth);
+    CHECK(width->value() == 1);
+    CHECK_FALSE(keep->isChecked());
+    CHECK(bevelTool(w)->status().contains(QStringLiteral("one cell wide")));
+    width->setValue(2);
+    CHECK(bevelTool(w)->width() == 2);
+    CHECK(bevelTool(w)->status().contains(QStringLiteral("two cells wide")));
+    keep->setChecked(true);
+    CHECK(bevelTool(w)->keepLint());
+    CHECK(bevelTool(w)->status().contains(QStringLiteral("keeping the lint clean")));
+    // and the dock follows the tool
+    bevelTool(w)->setWidth(1);
+    bevelTool(w)->setKeepLint(false);
+    CHECK(width->value() == 1);
+    CHECK_FALSE(keep->isChecked());
+}
+
+TEST_CASE("a bevel drag lights the face's edges towards the dock's light and darkens the far ones, one undo step") {
+    FreshBevelSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    CanvasView* v = w.canvasView();
+    v->setRamp(steel());
+    v->setBrushSettings(BrushSettings{16, Tip::Square, 1.0, PressureTo::Nothing});
+    paintFace(w);
+    const Canvas before = w.document()->canvas();
+    QComboBox* light = dock(w)->lightBox();
+    CHECK(light->currentData().toInt() == int(Compass::NW));
+    use(w, "bevel");
+    for (const int width : {1, 2}) {
+        INFO("width " << width);
+        bevelTool(w)->setWidth(width);
+        const int steps = w.document()->undoStack()->index();
+        const CellEdit shown = drag(w, {{6, 8}, {8, 8}});
+        landed(w, shown, steps);
+        // every cell it wrote is on the face, a rung up or down by the
+        // bevel's own rule, and every cell that rule steps was written
+        std::set<Point> stepped;
+        for (int y = 0; y < before.height(); ++y)
+            for (int x = 0; x < before.width(); ++x)
+                if (bevelStep(before, steel(), x, y, Compass::NW, width) != 0)
+                    stepped.insert({x, y});
+        CHECK(cells(shown) == stepped);
+        for (const auto& [p, cell] : written(shown)) {
+            INFO(p.first << "," << p.second);
+            REQUIRE(rungOf(steel(), cell));
+            CHECK(*rungOf(steel(), cell) == 6 + bevelStep(before, steel(), p.first, p.second, Compass::NW, width));
+        }
+        // the top-left corner lit, the bottom-right dark, the middle flat
+        CHECK(rungOf(steel(), at(w, 3, 2)) == 7);
+        CHECK(rungOf(steel(), at(w, 10, 6)) == 5);
+        CHECK(at(w, 6, 4) == rungCell(steel(), 6));
+        w.document()->undoStack()->undo();
+        CHECK(w.document()->canvas() == before);
+    }
+    // from the south-east the sides swap
+    light->setCurrentIndex(light->findData(int(Compass::SE)));
+    bevelTool(w)->setWidth(1);
+    const int steps = w.document()->undoStack()->index();
+    landed(w, drag(w, {{6, 8}, {8, 8}}), steps);
+    CHECK(rungOf(steel(), at(w, 3, 2)) == 5);
+    CHECK(rungOf(steel(), at(w, 10, 6)) == 7);
+}
+
+TEST_CASE("the bevel's width and Keep the lint clean are kept between runs", "[settings]") {
+    FreshBevelSettings fresh;
+    {
+        MainWindow w;
+        CHECK(bevelTool(w)->width() == 1);
+        CHECK_FALSE(bevelTool(w)->keepLint());
+        dock(w)->bevelWidthBox()->setValue(2);
+        dock(w)->bevelLintBox()->setChecked(true);
+    }
+    REQUIRE(bwtest::settingsInScratch(FreshBevelSettings::dir()));
+    CHECK(appSettings()->value(QStringLiteral("bevel/width")).toInt() == 2);
+    CHECK(appSettings()->value(QStringLiteral("bevel/keepLint")).toBool());
+    {
+        MainWindow w;
+        CHECK(bevelTool(w)->width() == 2);
+        CHECK(bevelTool(w)->keepLint());
+        CHECK(dock(w)->bevelWidthBox()->value() == 2);
+        CHECK(dock(w)->bevelLintBox()->isChecked());
+    }
+    // a width out of range in the settings is brought back into it
+    appSettings()->setValue(QStringLiteral("bevel/width"), 9);
+    {
+        MainWindow w;
+        CHECK(bevelTool(w)->width() == kMaxBevelWidth);
+    }
 }
 
 TEST_CASE("the pencil is 4-connected by default and 8-connected from the dock") {

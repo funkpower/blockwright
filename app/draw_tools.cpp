@@ -5,6 +5,7 @@
 #include "plural.h"
 #include "settings.h"
 
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/clone.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
@@ -764,6 +765,53 @@ QString RimLightTool::status() const {
 
 std::unique_ptr<Brush> RimLightTool::makeBrush(Qt::MouseButton) const {
     return std::make_unique<RimLightBrush>(view()->ramp(), brushSettings().lightDirection, keepLint_);
+}
+
+namespace {
+
+const QString kBevelWidthKey = QStringLiteral("bevel/width");
+const QString kBevelKeepLintKey = QStringLiteral("bevel/keepLint");
+
+} // namespace
+
+BevelTool::BevelTool(QObject* parent) : BrushTool(QStringLiteral("bevel"), tr("Be&vel Brush"), parent) {
+    width_ = std::clamp(appSettings()->value(kBevelWidthKey, kMinBevelWidth).toInt(), kMinBevelWidth, kMaxBevelWidth);
+    keepLint_ = appSettings()->value(kBevelKeepLintKey, false).toBool();
+}
+
+void BevelTool::setWidth(int width) {
+    width = std::clamp(width, kMinBevelWidth, kMaxBevelWidth);
+    if (width == width_)
+        return;
+    width_ = width;
+    appSettings()->setValue(kBevelWidthKey, width);
+    settingsChanged();
+    emit changed();
+}
+
+void BevelTool::setKeepLint(bool keep) {
+    if (keep == keepLint_)
+        return;
+    keepLint_ = keep;
+    appSettings()->setValue(kBevelKeepLintKey, keep);
+    settingsChanged();
+    emit changed();
+}
+
+QString BevelTool::status() const {
+    if (!view())
+        return QString();
+    if (refusesLayer())
+        return pixelRefusal();
+    const QString s = tr("Ramp %1, light from %2, %3")
+                          .arg(QString::fromStdString(view()->ramp().name),
+                               compassName(view()->brushSettings().lightDirection),
+                               width_ == 1 ? tr("one cell wide") : tr("two cells wide"));
+    return keepLint_ ? tr("%1, keeping the lint clean").arg(s) : s;
+}
+
+std::unique_ptr<Brush> BevelTool::makeBrush(Qt::MouseButton) const {
+    return std::make_unique<BevelBrush>(view()->ramp(), brushSettings().lightDirection, width_, keepLint_);
 }
 
 QString textureKindName(TextureKind kind) {

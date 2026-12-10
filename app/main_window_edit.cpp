@@ -136,6 +136,7 @@ void MainWindow::createEditingActions(QMenu* file, QMenu* edit, QMenu* view) {
     tools_->add(new EyedropperTool);
     tools_->add(new OutlineTool);
     tools_->add(new RimLightTool);
+    tools_->add(new BevelTool);
     tools_->add(new TextureTool);
     auto* clone = new CloneTool;
     tools_->add(clone);

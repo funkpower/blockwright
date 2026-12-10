@@ -19,6 +19,7 @@
 #include "transform_options.h"
 #include "whats_this.h"
 
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/frame.h"
 #include "blockwright/palette.h"
 #include "blockwright/render.h"
@@ -93,6 +94,7 @@ ToolOptions::Options ToolOptions::optionsFor(const QString& toolId, bool* known)
         {QStringLiteral("eyedropper"), O::SampleMerged},
         {QStringLiteral("outline"), brush | O::Ramp | O::OutlineSelection},
         {QStringLiteral("rimLight"), brush | O::Ramp | O::Light | O::RimLint},
+        {QStringLiteral("bevel"), brush | O::Ramp | O::Light | O::Bevel},
         {QStringLiteral("texture"), brush | O::Ramp | O::Light | O::Texture},
         // The clone stamp copies whole cells: no strength, no ramp.
         {QStringLiteral("clone"), brush | O::CloneAligned},
@@ -129,7 +131,8 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
       cloneTool_(qobject_cast<CloneTool*>(tools->find(QStringLiteral("clone")))),
       sprayTool_(qobject_cast<SprayTool*>(tools->find(QStringLiteral("spray")))),
       frameTool_(qobject_cast<FrameTool*>(tools->find(QStringLiteral("frame")))),
-      rimTool_(qobject_cast<RimLightTool*>(tools->find(QStringLiteral("rimLight")))) {
+      rimTool_(qobject_cast<RimLightTool*>(tools->find(QStringLiteral("rimLight")))),
+      bevelTool_(qobject_cast<BevelTool*>(tools->find(QStringLiteral("bevel")))) {
     title_ = new QLabel;
     title_->setObjectName(QStringLiteral("toolOptionsTitle"));
     QFont bold = title_->font();
@@ -382,6 +385,14 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     rimLint_->setObjectName(QStringLiteral("rimLint"));
     rimLint_->setToolTip(tr("Rim light: leave a cell unlit where lighting it would add a ladder-lint finding "
                             "(a rung skip, a speck); off, the rim is an accent the lint checks"));
+    bevelWidth_ = new QSpinBox;
+    bevelWidth_->setObjectName(QStringLiteral("bevelWidth"));
+    bevelWidth_->setRange(kMinBevelWidth, kMaxBevelWidth);
+    bevelWidth_->setToolTip(tr("Bevel: how many cells deep the lit and the dark edge go"));
+    bevelLint_ = new QCheckBox(tr("Keep the lint clean"));
+    bevelLint_->setObjectName(QStringLiteral("bevelLint"));
+    bevelLint_->setToolTip(tr("Bevel: leave a cell as it was where changing it would add a ladder-lint finding "
+                              "(a rung skip, a speck); off, the bevel is an accent the lint checks"));
 
     if (auto* textTool = qobject_cast<TextTool*>(tools->find(QStringLiteral("text")))) {
         text_ = new TextOptions(view, textTool);
@@ -446,6 +457,8 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     pairRow(tr("From rung"), gradientFrom_, {{tr("To rung"), gradientTo_}});
     pairRow(tr("Light"), light_, {{tr("Form"), form_}});
     form->addRow(rimLint_);
+    form->addRow(tr("Width"), bevelWidth_);
+    form->addRow(bevelLint_);
     auto* formChecks = new FlowRow;
     formChecks->addWidget(rim_);
     formChecks->addWidget(specular_);
@@ -539,6 +552,17 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
         connect(rimLint_, &QCheckBox::toggled, this, [this](bool on) {
             if (!syncing_)
                 rimTool_->setKeepLint(on);
+        });
+    }
+    if (bevelTool_) {
+        connect(bevelTool_, &Tool::changed, this, &ToolOptions::sync);
+        connect(bevelWidth_, &QSpinBox::valueChanged, this, [this](int n) {
+            if (!syncing_)
+                bevelTool_->setWidth(n);
+        });
+        connect(bevelLint_, &QCheckBox::toggled, this, [this](bool on) {
+            if (!syncing_)
+                bevelTool_->setKeepLint(on);
         });
     }
     connect(gradientShape_, &QComboBox::currentIndexChanged, this, &ToolOptions::applyGradientShape);
@@ -635,6 +659,8 @@ void ToolOptions::showFor(Tool* tool) {
     show(sprayDensity_, o.testFlag(O::Spray));
     show(spraySeed_, o.testFlag(O::Spray));
     show(rimLint_, o.testFlag(O::RimLint));
+    show(bevelWidth_, o.testFlag(O::Bevel));
+    show(bevelLint_, o.testFlag(O::Bevel));
     if (text_)
         show(text_, o.testFlag(O::Text));
     show(transform_, o.testFlag(O::Transform));
@@ -758,6 +784,10 @@ void ToolOptions::sync() {
     }
     if (rimTool_)
         rimLint_->setChecked(rimTool_->keepLint());
+    if (bevelTool_) {
+        bevelWidth_->setValue(bevelTool_->width());
+        bevelLint_->setChecked(bevelTool_->keepLint());
+    }
     // A Library stamp floats in a mode of its own; the dock shows it.
     pasteMode_->setCurrentIndex(pasteMode_->findData(int(select_->effectivePasteMode())));
 }
