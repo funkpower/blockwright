@@ -179,6 +179,16 @@ bw::AnsiDocument load(const std::string& path) {
     return doc;
 }
 
+// Every cell's colours as the nearest of mIRC 0-15 (irc::fold16).
+void foldTo16(bw::AnsiDocument& doc) {
+    for (int y = 0; y < doc.canvas.height(); ++y)
+        for (int x = 0; x < doc.canvas.width(); ++x) {
+            bw::Cell& c = doc.canvas.at(x, y);
+            c.fg = bw::irc::fold16(c.fg);
+            c.bg = bw::irc::fold16(c.bg);
+        }
+}
+
 // A project as IRC text sends it: its composite as the editor saves it
 // (toAnsi), except that under the IRC or Micron target an RGB colour is sent
 // as it is, not folded by iCE, and, under any target, in `colours` 16 as
@@ -192,12 +202,7 @@ bw::AnsiDocument sentDocument(const bw::project::Project& p, bw::IrcColours colo
     } else if (colours == bw::IrcColours::Mirc16) {
         // toAnsi keeps an RGB foreground, which the encoder would send as
         // the nearest of the 99
-        for (int y = 0; y < doc.canvas.height(); ++y)
-            for (int x = 0; x < doc.canvas.width(); ++x) {
-                bw::Cell& c = doc.canvas.at(x, y);
-                c.fg = bw::irc::fold16(c.fg);
-                c.bg = bw::irc::fold16(c.bg);
-            }
+        foldTo16(doc);
     }
     return doc;
 }
@@ -701,9 +706,11 @@ IrcSend ircSend(const std::string& in, const IrcArgs& args) {
         budget = budget.value_or(p.ircBudget.bytes);
         s.doc = sentDocument(p, args.colours.value_or(bw::sentIrcColours(p.target, p.ircColours)));
     } else {
-        // a flat file holds only the 16 (the parser quantises any other
-        // colour as it reads it), so 16 colours change nothing
+        // .ans and .xb hold only the 16 (the parser quantises as it reads),
+        // but a .mu page keeps RGB colours, so 16 colours folds them here
         s.doc = load(in);
+        if (args.colours.value_or(bw::IrcColours::Mirc99) == bw::IrcColours::Mirc16)
+            foldTo16(s.doc);
     }
     s.budget = budget.value_or(bw::irc::kEfnetWeechatBudget);
     s.opts = args.opts;
@@ -891,7 +898,14 @@ const char* const kForms[] = {"dome", "cylinder", "plane"};
 // then the ladder check of the selection's bounds. The check only reports;
 // the file is written either way.
 int shade(const std::string& in, const std::string& out, ShadeOptions o, const std::optional<std::string>& mask) {
-    bw::AnsiDocument doc = load(in);
+    bw::AnsiDocument doc;
+    if (bw::project::isProject(in)) {
+        const bw::project::Project p = loadProject(in);
+        bwcli::takeProjectLight(o, p);
+        doc = bw::project::toAnsi(p);
+    } else {
+        doc = load(in);
+    }
     if (mask) {
         const bw::AnsiDocument m = load(*mask);
         const bw::Canvas& mc = m.canvas;
@@ -915,7 +929,7 @@ int shade(const std::string& in, const std::string& out, ShadeOptions o, const s
     const bw::lint::Box& box = r.box;
     const std::size_t n = r.edit.changes.size();
     const char* cells = n == 1 ? " cell" : " cells";
-    const char* light = kCompass[static_cast<int>(o.light)];
+    const char* light = kCompass[static_cast<int>(o.light.value_or(bw::project::kDefaultLight))];
     switch (o.mode) {
     case bwcli::ShadeMode::Step:
         std::cout << (o.direction == bw::ShadeDirection::Lighten ? "lightened " : "darkened ") << n << cells << " "
@@ -1932,7 +1946,8 @@ int main(int argc, char** argv) {
     parser.addOption(rimOpt);
     const QCommandLineOption lightOpt(
         QStringLiteral("light"),
-        QStringLiteral("shade --form, --rim: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: NW)"),
+        QStringLiteral("shade --form, --rim: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: a "
+                       "project's own, else NW)"),
         QStringLiteral("point"));
     parser.addOption(lightOpt);
     const QCommandLineOption maskOpt(

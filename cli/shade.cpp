@@ -88,19 +88,20 @@ Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o) {
     bw::StrokeOptions so;
     so.selection = sel;
     so.ice = doc.ice;
+    const bw::Compass light = o.light.value_or(bw::project::kDefaultLight);
     bw::CellEdit edit;
     switch (o.mode) {
     case ShadeMode::Step:
         edit = bw::paintRegion(c, bw::RampShadeBrush(o.ramp, o.direction, o.steps), {}, so);
         break;
     case ShadeMode::Form:
-        edit = coverBox(c, bw::FormShadeBrush(o.ramp, bw::FormOptions{o.form, false, o.glint}), r.box, o.light, so);
+        edit = coverBox(c, bw::FormShadeBrush(o.ramp, bw::FormOptions{o.form, false, o.glint}), r.box, light, so);
         break;
     case ShadeMode::Despeckle:
-        edit = coverBox(c, bw::DespeckleBrush(o.ramp), r.box, o.light, so);
+        edit = coverBox(c, bw::DespeckleBrush(o.ramp), r.box, light, so);
         break;
     case ShadeMode::Rim:
-        edit = coverBox(c, bw::RimLightBrush(o.ramp, o.light), r.box, o.light, so);
+        edit = coverBox(c, bw::RimLightBrush(o.ramp, light), r.box, light, so);
         break;
     }
     r.edit = bw::settleMarks(c, bw::settleWide(c, std::move(edit)));
@@ -114,6 +115,11 @@ Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o) {
                     (n == 1 ? " blinking cell would lose its blink" : " blinking cells would lose their blink");
     }
     return r;
+}
+
+void takeProjectLight(ShadeOptions& o, const bw::project::Project& p) {
+    if (!o.light)
+        o.light = p.light;
 }
 
 } // namespace bwcli

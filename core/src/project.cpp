@@ -2503,6 +2503,10 @@ Entries encode(const Project& project, CellsFrame cellsFrame) {
     // Likewise only for 16, so a 99-colour project's manifest is what it was.
     if (project.ircColours == IrcColours::Mirc16)
         manifest.insert("ircColours", 16);
+    // Likewise only away from the default light, so a project lit from the
+    // north-west has the manifest it had before the key (#545).
+    if (project.light != kDefaultLight)
+        manifest.insert("light", QString::fromLatin1(compassPointName(project.light).data()));
     out["manifest.json"] = toJson(manifest);
     checkJsonSize("manifest.json", out["manifest.json"].size());
     if (!project.notes.empty())
@@ -2573,6 +2577,12 @@ Project decode(const Entries& entries, ReadNotes* notes) {
             fail("manifest.json: \"ircColours\" is not a number");
         if (v.toDouble() == 16)
             p.ircColours = IrcColours::Mirc16;
+    }
+    // And for the light (#545): a compass point name, else the default (a
+    // later build's name); a value that isn't a string is refused.
+    if (m.has("light")) {
+        if (const auto c = compassPointFromName(m.string("light")))
+            p.light = *c;
     }
     if (const QJsonValue s = m.value("sauce"); !s.isNull()) {
         if (!s.isObject())

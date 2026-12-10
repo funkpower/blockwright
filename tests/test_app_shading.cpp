@@ -11,10 +11,12 @@
 #include "tool.h"
 
 #include "system_input.h"
+#include "util.h"
 
 #include "blockwright/brush.h"
 #include "blockwright/brushes/form.h"
 #include "blockwright/layer.h"
+#include "blockwright/project.h"
 #include "blockwright/ramp.h"
 #include "blockwright/selection.h"
 
@@ -23,8 +25,10 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFile>
 #include <QSpinBox>
 #include <QMenu>
+#include <QTemporaryDir>
 #include <QToolButton>
 #include <QUndoStack>
 
@@ -322,4 +326,144 @@ TEST_CASE("smudge brush: it smudges the active layer, through the alpha lock", "
     CHECK(doc->layerCanvas().at(17, 8) == transparentCell());
     CHECK(rungOf(r, doc->layerCanvas().at(18, 8)) == 6);
     CHECK(doc->layers().layers().front().cells == below);
+}
+
+// ---- the project's light (#545) ---------------------------------------------
+
+namespace {
+
+// A small project lit from `light`, written as a zip at `path`.
+void writeLitProject(const QString& path, Compass light) {
+    AnsiDocument d;
+    d.canvas = Canvas(8, 4);
+    project::Project p = project::fromAnsi(d);
+    p.light = light;
+    project::writeZip(p, std::filesystem::path(path.toStdString()));
+}
+
+Compass shownLight(MainWindow& w) {
+    auto* dock = w.findChild<ToolOptions*>();
+    REQUIRE(dock);
+    return Compass(dock->lightBox()->currentData().toInt());
+}
+
+void pickLight(MainWindow& w, Compass c) {
+    auto* dock = w.findChild<ToolOptions*>();
+    REQUIRE(dock);
+    dock->lightBox()->setCurrentIndex(dock->lightBox()->findData(int(c)));
+}
+
+} // namespace
+
+TEST_CASE("a project opens with its light in Tool Options, and a change to it is saved", "[app][light]") {
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("lit.bwp"));
+    writeLitProject(path, Compass::E);
+    {
+        MainWindow w;
+        Document* doc = w.document();
+        pickLight(w, Compass::S);  // the session's light before the project opens
+        QString error;
+        REQUIRE(w.openFile(path, &error));
+        CHECK(shownLight(w) == Compass::E);
+        CHECK(w.canvasView()->brushSettings().lightDirection == Compass::E);
+        CHECK(doc->light() == Compass::E);
+        CHECK_FALSE(doc->isModified());
+
+        // a change in Tool Options is the document's: modified, not an undo step
+        const int steps = doc->undoStack()->count();
+        pickLight(w, Compass::W);
+        CHECK(doc->light() == Compass::W);
+        CHECK(w.canvasView()->brushSettings().lightDirection == Compass::W);
+        CHECK(doc->isModified());
+        CHECK(doc->undoStack()->count() == steps);
+        CHECK(doc->undoStack()->isClean() == false);
+
+        REQUIRE(doc->saveProject(path, FileForm::ProjectZip, &error));
+        CHECK_FALSE(doc->isModified());
+    }
+    CHECK(project::read(std::filesystem::path(path.toStdString())).light == Compass::W);
+    MainWindow w;
+    QString error;
+    REQUIRE(w.openFile(path, &error));
+    CHECK(shownLight(w) == Compass::W);
+    CHECK(w.document()->light() == Compass::W);
+    CHECK_FALSE(w.document()->isModified());
+}
+
+TEST_CASE("an undo back to the saved state keeps a project whose light changed modified", "[app][light]") {
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("lit.bwp"));
+    writeLitProject(path, Compass::NW);
+    MainWindow w;
+    Document* doc = w.document();
+    QString error;
+    REQUIRE(w.openFile(path, &error));
+    REQUIRE(doc->setTarget(Target::Irc));
+    pickLight(w, Compass::SE);
+    doc->undoStack()->undo();
+    CHECK(doc->target() == Target::Ansi);
+    CHECK(doc->light() == Compass::SE);
+    CHECK(doc->isModified());
+}
+
+TEST_CASE("a flat file keeps the session's light, and saved as a project writes it", "[app][light]") {
+    QTemporaryDir tmp;
+    MainWindow w;
+    Document* doc = w.document();
+    pickLight(w, Compass::E);
+    QString error;
+    REQUIRE(w.openFile(QString::fromStdString((bwtest::dataDir() / "golden" / "tux.ans").string()), &error));
+    CHECK(shownLight(w) == Compass::E);
+    CHECK(doc->light() == Compass::E);
+    // an .ans has nowhere to keep it: the change doesn't modify the document
+    pickLight(w, Compass::SW);
+    CHECK(doc->light() == Compass::SW);
+    CHECK_FALSE(doc->isModified());
+    // nor does a new canvas take it away
+    doc->clear();
+    CHECK(shownLight(w) == Compass::SW);
+    CHECK(doc->light() == Compass::SW);
+
+    const QString path = tmp.filePath(QStringLiteral("flat.bwp"));
+    REQUIRE(doc->saveProject(path, FileForm::ProjectZip, &error));
+    CHECK(project::read(std::filesystem::path(path.toStdString())).light == Compass::SW);
+
+    // and a project lit from the default, opened after it, shows the default
+    const QString nw = tmp.filePath(QStringLiteral("nw.bwp"));
+    writeLitProject(nw, Compass::NW);
+    REQUIRE(w.openFile(nw, &error));
+    CHECK(shownLight(w) == Compass::NW);
+}
+
+TEST_CASE("a lit project saved as .ans stays the document's file, since the .ans loses the light", "[app][light]") {
+    QTemporaryDir tmp;
+    const QString path = tmp.filePath(QStringLiteral("lit.bwp"));
+    writeLitProject(path, Compass::E);
+    MainWindow w;
+    Document* doc = w.document();
+    QString error;
+    REQUIRE(w.openFile(path, &error));
+    REQUIRE(doc->light() == Compass::E);
+    REQUIRE(w.saveFile(tmp.filePath(QStringLiteral("lit.ans")), &error));
+    // an export, as for a layered project: the project, which holds the
+    // light, stays the document's file, as saved as it was
+    CHECK(doc->form() == FileForm::ProjectZip);
+    CHECK(doc->path() == path);
+    CHECK_FALSE(doc->isModified());
+}
+
+TEST_CASE("opening a Micron page goes on with the session's light", "[app][light]") {
+    QTemporaryDir tmp;
+    const QString page = tmp.filePath(QStringLiteral("p.mu"));
+    {
+        QFile f(page);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("hello\n");
+    }
+    MainWindow w;
+    pickLight(w, Compass::E);
+    QString error;
+    REQUIRE(w.openFile(page, &error));
+    CHECK(w.document()->light() == Compass::E);
 }

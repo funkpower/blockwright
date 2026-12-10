@@ -1061,9 +1061,9 @@ TEST_CASE("a save that fails in --screenshot's copy of --user-library names the 
     std::ostringstream err;
     std::streambuf* was = std::cerr.rdbuf(err.rdbuf());
     // with a trailing slash, as a shell's completion leaves it
-    const int status = screenshot::run(QFile::decodeName((root / "save.json").c_str()),
-                                       QFile::decodeName((root / "out").c_str()),
-                                       QFile::decodeName(user.c_str()) + QLatin1Char('/'));
+    const int status = screenshot::run(QString::fromStdString((root / "save.json").string()),
+                                       QString::fromStdString((root / "out").string()),
+                                       QString::fromStdString(user.string()) + QLatin1Char('/'));
     std::cerr.rdbuf(was);
     CHECK(status == 1);
     CHECK(err.str() == "blockwright: step 3 (save): " + (user / "hi.ans").string() + ": no space left\n");

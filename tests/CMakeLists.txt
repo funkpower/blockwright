@@ -207,6 +207,14 @@ add_test(NAME cli_library
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_library_test.sh
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-library-tmp)
 set_tests_properties(cli_library PROPERTIES ENVIRONMENT "${BW_CLI_ENV}" SKIP_RETURN_CODE 77)
+# packaging/windows/check-msi on MSIs wixl makes; a host script, so it runs in
+# a cross build too (CI's windows job has msitools); skipped without them
+if(CMAKE_HOST_UNIX)
+  add_test(NAME check_msi
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/check_msi_test.sh
+            ${PROJECT_SOURCE_DIR}/packaging/windows/check-msi ${CMAKE_CURRENT_BINARY_DIR}/check-msi-tmp)
+  set_tests_properties(check_msi PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 add_test(NAME cli_library_bind
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_library_bind_test.sh
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-library-bind-tmp)

@@ -10,6 +10,7 @@
 #include "blockwright/brushes/shading.h"
 #include "blockwright/edit.h"
 #include "blockwright/lint.h"
+#include "blockwright/project.h"
 #include "blockwright/ramp.h"
 
 #include <optional>
@@ -34,8 +35,10 @@ struct ShadeOptions {
     // Form: the shape and the Brush dock's Glint toggle
     bw::FormShape form = bw::FormShape::Dome;
     bool glint = false;
-    // Form and Rim: where the light comes from (BrushSettings::lightDirection)
-    bw::Compass light = bw::Compass::NW;
+    // Form and Rim: where the light comes from (BrushSettings::lightDirection):
+    // --light, else a project input's own (takeProjectLight), else
+    // north-west (bw::project::kDefaultLight)
+    std::optional<bw::Compass> light;
     // The selection: the box, the mask (the size of the canvas), both
     // (their intersection) or neither (the whole canvas).
     std::optional<bw::lint::Box> box;
@@ -90,5 +93,9 @@ bw::Mask maskOf(const bw::Canvas& c);
 // rows from the top. Throws Failure when the box is off the canvas or the
 // mask isn't the canvas's size.
 Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o);
+
+// A project input lights the pass from its own light (Project::light,
+// #545) when --light didn't name one.
+void takeProjectLight(ShadeOptions& o, const bw::project::Project& p);
 
 } // namespace bwcli

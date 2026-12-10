@@ -3965,6 +3965,9 @@ TEST_CASE("Remove Stamp says what went when the trash refuses half a stamp", "[l
         CHECK(f.dock->shownNames().isEmpty());
     }
     SECTION("the sidecar can't be put back: the dock says the stamp is half removed and stops listing it") {
+#ifdef _WIN32
+        SKIP("no POSIX file modes on Windows");
+#else
         if (::geteuid() == 0)
             SKIP("root writes every folder");
         struct Unlock {
@@ -3989,11 +3992,15 @@ TEST_CASE("Remove Stamp says what went when the trash refuses half a stamp", "[l
         CHECK(f.dock->shownNames().isEmpty());
         CHECK(f.dock->problemLabel()->text() == QStringLiteral("1 file skipped"));
         CHECK(f.dock->problemLabel()->toolTip().contains(QStringLiteral("pebble.ans")));
+#endif
     }
 }
 
 TEST_CASE("Remove Stamp refuses a stamp whose sidecar can't be read before the trash takes anything",
           "[library][collections]") {
+#ifdef _WIN32
+    SKIP("no POSIX file modes on Windows");
+#else
     if (::geteuid() == 0)
         SKIP("root reads every file");
     CollectionFixture f;
@@ -4042,6 +4049,7 @@ TEST_CASE("Remove Stamp refuses a stamp whose sidecar can't be read before the t
         CHECK(status(f.w).startsWith(QStringLiteral("Removed ")));
         CHECK(f.dock->findCollection(QStringLiteral("Rocks"))->stamps == 0);
     }
+#endif
 }
 
 TEST_CASE("a refused command rescans, so what is gone from the disk goes from the dock", "[library][collections]") {

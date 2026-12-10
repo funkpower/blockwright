@@ -3515,3 +3515,36 @@ TEST_CASE("remapColours of a layer needs one the editor edits, and of a selectio
                      {"name": "swap", "action": "remapColours", "map": "1=2", "scope": "document"})") ==
           "(replayed)");
 }
+
+TEST_CASE("replay lights from the start project's light, and a step's light is the project's (#545)",
+          "[replay][light]") {
+    const steps::Script script = steps::parse(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [
+        {"name": "first", "action": "form"},
+        {"name": "turn", "action": "form", "light": "W"},
+        {"name": "after", "action": "form"}]})");
+    project::Project p = bwcli::replay::start(script, kReplay, kSamples);
+    REQUIRE(p.light == Compass::NW);
+    const auto lights = [&](const project::Project& start) {
+        std::vector<std::pair<Compass, Compass>> seen;  // the brush's and the project's, as each step starts
+        const auto out = bwcli::replay::run(script, start, [&](const bwcli::replay::Moment& m) {
+            if (m.before)
+                seen.emplace_back(m.settings.brush.lightDirection, m.project.light);
+        });
+        seen.emplace_back(Compass::N, out.captures.back().project.light);
+        return seen;
+    };
+    using L = std::pair<Compass, Compass>;
+    const auto nw = lights(p);
+    REQUIRE(nw.size() == 4);
+    CHECK(nw[0] == L{Compass::NW, Compass::NW});
+    CHECK(nw[1] == L{Compass::W, Compass::W});
+    CHECK(nw[2] == L{Compass::W, Compass::W});
+    CHECK(nw[3].second == Compass::W);
+
+    p.light = Compass::E;
+    const auto e = lights(p);
+    REQUIRE(e.size() == 4);
+    CHECK(e[0] == L{Compass::E, Compass::E});
+    CHECK(e[1] == L{Compass::W, Compass::W});
+    CHECK(e[3].second == Compass::W);
+}

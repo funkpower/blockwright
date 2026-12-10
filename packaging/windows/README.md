@@ -57,6 +57,28 @@ entry in Add or Remove Programs). An older MSI over a newer install is
 refused. The component GUIDs `stage.py` derives from each file's path keep
 each file's identity from one build to the next.
 
+## Checking the MSI
+
+`packaging/windows/check-msi [--version V] [--qt DIR] [--with-help] MSI`
+reads the MSI's tables with msitools' `msiinfo` (ProductName, ProductVersion,
+the programs, Qt DLLs and plugins it must hold, and with `--with-help` the
+help bundle), then installs it under wine in a new prefix: both installed
+programs must report the version, `blockwright.exe --list-actions` must make
+the main window (with Qt's offscreen platform plugin from `--qt`, or
+`QT_WIN`, put beside the installed one for the check), and the uninstall
+must remove it. A Windows Qt program makes windows even on the offscreen
+platform, and wine needs an X display for them, so without `DISPLAY` that
+step runs under `xvfb-run`. `--no-wine` checks only the tables.
+
+## CI
+
+The `windows` job in `.forgejo/workflows/ci.yml` runs on the Linux runner in
+`blockwright-ci:windows-<rev>` (`.forgejo/ci/windows.Dockerfile`: this
+toolchain, Qt 6.8.3, wixl, wine and Xvfb). It builds the MSI with
+`scripts/package-windows --no-help-bundle`, runs `check-msi` on it, then
+builds the tests as below and runs the suite under wine and `xvfb-run`. It
+is a release check: a `v*` tag's push, or a run by hand.
+
 ## Tests
 
 A build with the toolchain file and the tests runs them under wine, which

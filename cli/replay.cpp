@@ -1699,6 +1699,8 @@ project::Project startSaying(const steps::Script& script, const fs::path& dir, c
 Outcome run(const steps::Script& script, project::Project project, const Observer& observe) {
     State s;
     s.p = std::move(project);
+    // the editor opens a project lit from its own light (#545)
+    s.brush.lightDirection = s.p.light;
     s.files = &script.files;
     s.presets = &script.presets;
     s.overwrites = &script.userOverwrites;
@@ -1715,6 +1717,9 @@ Outcome run(const steps::Script& script, project::Project project, const Observe
         const std::string stem = stepNumber(st.number, count) + "-" + st.name;
         if (st.capture == steps::Capture::BeforeAfter)
             out.captures.push_back({stem + "-before", s.p});
+        // Tool Options' light is the document's, as in the editor
+        if (st.options.light)
+            s.p.light = *st.options.light;
         if (observe) {
             ToolSettings set = s;
             take(set, st.options);

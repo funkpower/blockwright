@@ -12,11 +12,13 @@
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/form.h"
 #include "blockwright/brushes/shading.h"
+#include "blockwright/project.h"
 #include "blockwright/ramp.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <utility>
@@ -388,6 +390,46 @@ TEST_CASE("cli shade --form dome on a disc mask lays the core's form, adding no 
     AnsiDocument doc = blackDoc(m.width(), m.height());
     bwcli::shadeDocument(doc, formOptions(FormShape::Dome, m));
     CHECK(*rungOf(steel(), doc.canvas.at(11, 6)) > *rungOf(steel(), doc.canvas.at(25, 14)));
+}
+
+TEST_CASE("cli shade --form on a project lit from E gives the cells --light E gives", "[cli][shade][form][light]") {
+    const Mask m = disc(30);
+    project::Project p = project::fromAnsi(blackDoc(m.width(), m.height()));
+    p.light = Compass::E;
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bw-cli-shade-light.bwp";
+    project::writeZip(p, path);
+    const project::Project read = project::read(path);
+    std::filesystem::remove(path);
+    REQUIRE(read.light == Compass::E);
+
+    // no --light: the project's own
+    bwcli::ShadeOptions own = formOptions(FormShape::Dome, m);
+    own.light.reset();
+    bwcli::takeProjectLight(own, read);
+    CHECK(own.light == Compass::E);
+    AnsiDocument byProject = project::toAnsi(read);
+    bwcli::shadeDocument(byProject, own);
+
+    // --light e on the same input
+    AnsiDocument byOption = project::toAnsi(read);
+    bwcli::shadeDocument(byOption, formOptions(FormShape::Dome, m, Compass::E));
+    CHECK(byProject.canvas == byOption.canvas);
+
+    // and not the north-west's
+    AnsiDocument byDefault = project::toAnsi(read);
+    bwcli::shadeDocument(byDefault, formOptions(FormShape::Dome, m, Compass::NW));
+    CHECK_FALSE(byProject.canvas == byDefault.canvas);
+
+    // --light wins over the project's
+    bwcli::ShadeOptions given = formOptions(FormShape::Dome, m, Compass::NW);
+    bwcli::takeProjectLight(given, read);
+    CHECK(given.light == Compass::NW);
+    // and with neither, the default light
+    bwcli::ShadeOptions none = formOptions(FormShape::Dome, m);
+    none.light.reset();
+    AnsiDocument unset = project::toAnsi(read);
+    bwcli::shadeDocument(unset, none);
+    CHECK(unset.canvas == byDefault.canvas);
 }
 
 TEST_CASE("cli shade --form cylinder and plane on a strip and a rectangle", "[cli][shade][form]") {

@@ -178,6 +178,9 @@ struct Snapshot {
     bool operator==(const Snapshot&) const = default;
 };
 
+// The light a project without one is lit from: north-west, the top left.
+inline constexpr Compass kDefaultLight = Compass::NW;
+
 struct Project {
     LayerStack layers;
     bool ice = true;
@@ -207,6 +210,15 @@ struct Project {
     // value that isn't a number is refused. A preference like target: kept
     // under ANSI and Micron, where it does nothing.
     IrcColours ircColours = IrcColours::Mirc99;
+    // Where the light comes from (#545, PLAN §10): the direction every
+    // light-aware brush (form, rim light, texture) lights the piece from,
+    // kept so a reopened piece is lit from the same side. The manifest's
+    // "light", a compass point name (compassPointName: "n", "ne", ... "nw"),
+    // written only when it isn't kDefaultLight; a project without it, or
+    // with a name this build doesn't know, is lit from kDefaultLight, and a
+    // value that isn't a string is refused. A preference like target: it
+    // changes no cell.
+    Compass light = kDefaultLight;
     // The 16 colours its indexed cells show (PLAN §8, Palettes): nothing for
     // the standard kPalette. The manifest's "palette": "cga" for none, or a
     // list of 16 "#rrggbb" strings, written only for a palette other than
