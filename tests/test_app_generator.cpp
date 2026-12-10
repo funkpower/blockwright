@@ -18,6 +18,8 @@
 
 #include "blockwright/canvas_size.h"
 #include "blockwright/generator.h"
+#include "blockwright/palette.h"
+#include "blockwright/prefab.h"
 #include "blockwright/project.h"
 
 #include "box_title.h"
@@ -1663,4 +1665,123 @@ TEST_CASE("Layer > Add Generator Layer while a generator runs refuses before it 
     generator::killRunning();
     REQUIRE(waitFor([&] { return idle(o.w); }, 10000));
     generator::testing::allowRuns();
+}
+
+namespace {
+
+// Sets the CLI a smart prefab's layer runs (generator::bundledCli) to the
+// built one for a test, as the app's main does with the one it ships with.
+struct BundledCli {
+    fs::path old = generator::bundledCli();
+    explicit BundledCli(const fs::path& p = fpath(QStringLiteral(BW_CLI))) { generator::setBundledCli(p); }
+    ~BundledCli() { generator::setBundledCli(old); }
+};
+
+// A 20x6 canvas whose one layer is the sky prefab's (horizon 3), run once,
+// written as a zip at `path`; with `command`, its generator.json names that
+// instead after the run. The layer's id.
+LayerId writeSky(const QString& path, const std::string& command = {}) {
+    project::Project p = project::fromAnsi(parseAnsi("x"));
+    p.sauce.reset();
+    p.layers = LayerStack(20, 6);
+    const LayerId id = generator::add(
+        p, {{"generator.json", prefab::spec("sky")}, {"params.json", R"({"horizon": 3})"}}, "sky");
+    if (!command.empty())
+        p.files[generator::directory(id) + "generator.json"] = R"({"command": )" + command + R"(, "key": 0})";
+    project::writeZip(p, fpath(path));
+    return id;
+}
+
+struct SkyWindow {
+    QTemporaryDir tmp;
+    QString path = tmp.filePath(QStringLiteral("sky.bwp"));
+    LayerId id;
+    MainWindow w;
+
+    explicit SkyWindow(const std::string& command = {}) : id(writeSky(path, command)) {
+        QString error;
+        REQUIRE(w.openFile(path, &error));
+        w.generatorRunner()->setDebounce(0);
+        REQUIRE(w.document()->setActiveLayer(id));
+    }
+};
+
+} // namespace
+
+TEST_CASE("a built-in prefab's layer runs the shipped CLI without the trust question") {
+    BundledCli cli;
+    SkyWindow o;
+    Document& d = *o.w.document();
+    CHECK_FALSE(o.w.generatorsTrusted());
+    Truster trust(QMessageBox::No);
+    REQUIRE(d.requestGeneratorRun(o.id));
+    REQUIRE(waitFor([&] { return o.w.generatorRunner()->started() == 1 && idle(o.w); }));
+    CHECK(trust.asked == 0);
+    CHECK(o.w.statusBar()->currentMessage().contains(QStringLiteral("Ran generator sky")));
+    // the project's other generators are no more trusted than before
+    CHECK_FALSE(o.w.generatorsTrusted());
+    // a changed parameter runs it again, unasked
+    GeneratorForm* form = o.w.layersWidget()->generatorForm();
+    QWidget* field = form->field("horizon");
+    REQUIRE(field);
+    auto* spin = field->findChild<QSpinBox*>();
+    REQUIRE(spin);
+    spin->setValue(5);
+    REQUIRE(waitFor([&] { return o.w.generatorRunner()->started() == 2 && idle(o.w); }));
+    CHECK(trust.asked == 0);
+    const Layer* l = d.layers().find(o.id);
+    REQUIRE(l);
+    // sky down to row 4, the key colour's blanks from the horizon
+    const Cell& sky = l->cells.at(0, 4);
+    CHECK_FALSE((sky.ch == U' ' && sky.bg == Color::indexed(Black)));
+    CHECK(l->cells.at(0, 5).ch == U' ');
+    CHECK(l->cells.at(0, 5).bg == Color::indexed(Black));
+}
+
+TEST_CASE("a prefab-like command with another argument or program or no shipped CLI still asks") {
+    const auto c = GENERATE(as<std::string>{}, R"(["blockwright-cli", "prefab", "sky", "--x"])",
+                            R"(["blockwright-cli", "prefab", "moon"])", R"(["sh", "-c", "exit 3"])",
+                            R"(["/usr/bin/blockwright-cli", "prefab", "sky"])", R"(["./blockwright-cli", "prefab", "sky"])",
+                            std::string("(no shipped CLI)"));
+    INFO(c);
+    const bool noCli = c == "(no shipped CLI)";
+    BundledCli cli;
+    SkyWindow o(noCli ? std::string() : c);
+    if (noCli)
+        generator::setBundledCli({});
+    Truster trust(QMessageBox::No);
+    REQUIRE(o.w.document()->requestGeneratorRun(o.id));
+    REQUIRE(waitFor([&] { return trust.asked == 1; }));
+    QApplication::processEvents();
+    CHECK(o.w.generatorRunner()->started() == 0);
+    CHECK(o.w.statusBar()->currentMessage().contains(QStringLiteral("not trusted")));
+}
+
+TEST_CASE("Add Generator Layer adds a built-in prefab without asking; another directory's is asked about") {
+    BundledCli cli;
+    BarsWindow o;
+    Document& d = *o.w.document();
+    const QString dir = o.tmp.filePath(QStringLiteral("stars"));
+    REQUIRE(QDir().mkpath(dir));
+    {
+        std::ofstream(fpath(dir + QStringLiteral("/generator.json")), std::ios::binary) << prefab::spec("stars");
+    }
+    Truster trust(QMessageBox::No);
+    QString error;
+    const LayerId id = o.w.addGeneratorFrom(dir, &error);
+    CHECK(error.isEmpty());
+    REQUIRE(id != 0);
+    CHECK(trust.asked == 0);
+    CHECK(d.layers().find(id)->props.kind == LayerKind::Generator);
+    CHECK_FALSE(o.w.generatorsTrusted());
+
+    // the same with an extra argument is asked about, and declined adds nothing
+    {
+        std::ofstream(fpath(dir + QStringLiteral("/generator.json")), std::ios::binary | std::ios::trunc)
+            << R"({"command": ["blockwright-cli", "prefab", "stars", "--x"], "key": 0})";
+    }
+    const std::size_t layers = d.layers().size();
+    CHECK(o.w.addGeneratorFrom(dir, &error) == 0);
+    CHECK(trust.asked == 1);
+    CHECK(d.layers().size() == layers);
 }
