@@ -669,6 +669,23 @@ expect "shade --rim" 0 '^rim-lit [1-9][0-9]* cells from NW along steel in 10,2-2
 expect "shade --rim from SE" 0 '^rim-lit [1-9][0-9]* cells from SE along steel in 10,2-29,9$' -- \
   "$cli" shade --rim --light SE --ramp steel --mask "$tmp/block.ans" "$tmp/block.ans" "$tmp/rim-se.ans"
 if cmp -s "$tmp/rim.ans" "$tmp/rim-se.ans"; then bad "shade --rim from NW and SE wrote the same"; else ok "shade --rim follows --light"; fi
+# a project's light (#545): shade on a project without --light lights it
+# from the project's own; --light still wins
+"$cli" unpack "$tmp/black.ans" "$tmp/lit" > /dev/null
+awk '/"nextLayerId"/ { print "    \"light\": \"e\"," } { print }' "$tmp/lit/manifest.json" > "$tmp/lit.json" &&
+  mv "$tmp/lit.json" "$tmp/lit/manifest.json"
+"$cli" pack "$tmp/lit" "$tmp/lit.bwp" > /dev/null
+expect "shade --form on a project lit from E" 0 '^shaded [1-9][0-9]* cells as a dome lit from E along steel in 10,2-29,9$' -- \
+  "$cli" shade --form dome --ramp steel --mask "$tmp/block.ans" "$tmp/lit.bwp" "$tmp/lit-own.ans"
+expect "shade --form --light e on the same project" 0 'lit from E along' -- \
+  "$cli" shade --form dome --light e --ramp steel --mask "$tmp/block.ans" "$tmp/lit.bwp" "$tmp/lit-e.ans"
+expect "shade --form --light nw on the same project" 0 'lit from NW along' -- \
+  "$cli" shade --form dome --light nw --ramp steel --mask "$tmp/block.ans" "$tmp/lit.bwp" "$tmp/lit-nw.ans"
+if cmp -s "$tmp/lit-own.ans" "$tmp/lit-e.ans"; then ok "shade on a project uses its light"; else bad "shade on a project lit from E differs from --light e"; fi
+if cmp -s "$tmp/lit-own.ans" "$tmp/lit-nw.ans"; then bad "--light nw on a project lit from E wrote the same"; else ok "--light wins over a project's light"; fi
+"$cli" pack "$tmp/black.ans" "$tmp/unlit.bwp" > /dev/null
+expect "shade --form on a project without a light is lit from NW" 0 'lit from NW along' -- \
+  "$cli" shade --form dome --ramp steel --mask "$tmp/block.ans" "$tmp/unlit.bwp" "$tmp/unlit.ans"
 expect "shade mask of the wrong size" 2 "--mask .*tux\.ans is 30x17, .*sphere-steel\.ans is 72x34" -- \
   "$cli" shade --form dome --ramp steel --mask "$piece" "$sphere" "$tmp/x.ans"
 expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle or --rim' -- \

@@ -898,7 +898,14 @@ const char* const kForms[] = {"dome", "cylinder", "plane"};
 // then the ladder check of the selection's bounds. The check only reports;
 // the file is written either way.
 int shade(const std::string& in, const std::string& out, ShadeOptions o, const std::optional<std::string>& mask) {
-    bw::AnsiDocument doc = load(in);
+    bw::AnsiDocument doc;
+    if (bw::project::isProject(in)) {
+        const bw::project::Project p = loadProject(in);
+        bwcli::takeProjectLight(o, p);
+        doc = bw::project::toAnsi(p);
+    } else {
+        doc = load(in);
+    }
     if (mask) {
         const bw::AnsiDocument m = load(*mask);
         const bw::Canvas& mc = m.canvas;
@@ -922,7 +929,7 @@ int shade(const std::string& in, const std::string& out, ShadeOptions o, const s
     const bw::lint::Box& box = r.box;
     const std::size_t n = r.edit.changes.size();
     const char* cells = n == 1 ? " cell" : " cells";
-    const char* light = kCompass[static_cast<int>(o.light)];
+    const char* light = kCompass[static_cast<int>(o.light.value_or(bw::project::kDefaultLight))];
     switch (o.mode) {
     case bwcli::ShadeMode::Step:
         std::cout << (o.direction == bw::ShadeDirection::Lighten ? "lightened " : "darkened ") << n << cells << " "
@@ -1939,7 +1946,8 @@ int main(int argc, char** argv) {
     parser.addOption(rimOpt);
     const QCommandLineOption lightOpt(
         QStringLiteral("light"),
-        QStringLiteral("shade --form, --rim: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: NW)"),
+        QStringLiteral("shade --form, --rim: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: a "
+                       "project's own, else NW)"),
         QStringLiteral("point"));
     parser.addOption(lightOpt);
     const QCommandLineOption maskOpt(

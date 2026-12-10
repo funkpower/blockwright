@@ -1045,6 +1045,7 @@ bool MainWindow::openFile(const QString& path, QString* error, std::optional<Tex
         // written over with a project or an .ans (PLAN §17, Opening a page).
         project::Project p = project::fromAnsi(candidate);
         p.target = Target::Micron;
+        p.light = doc_.light();  // a page keeps no light: the session's goes on
         doc_.replace(std::move(p), QString(), FileForm::ProjectZip);
     } else {
         doc_.replace(std::move(candidate), path);
