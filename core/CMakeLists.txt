@@ -10,6 +10,7 @@ add_library(blockwright_core STATIC
   src/brushes/despeckle.cpp
   src/brushes/distance.cpp
   src/brushes/detail.cpp
+  src/brushes/bevel.cpp
   src/brushes/drawing.cpp
   src/brushes/form.cpp
   src/brushes/gradient.cpp

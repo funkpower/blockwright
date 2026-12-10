@@ -258,6 +258,11 @@ long long detailCellsRead() { return cellsRead + lint::cellsRead(); }
 
 bool inShape(const Ramp& ramp, const Cell& cell, bool ice) { return partOf(ramp, cell, ice).has_value(); }
 
+bool isFringe(const Ramp& ramp, const Cell& cell, bool ice) {
+    const auto p = partOf(ramp, cell, ice);
+    return p && p->fringe;
+}
+
 bool onEdge(const Canvas& canvas, const Ramp& ramp, int x, int y, bool ice) {
     if (!canvas.contains(x, y))
         return false;
@@ -1931,62 +1936,8 @@ void RimLightBrush::dab(Stroke& stroke, const Dab& d, int size, double strength)
     if (groups.empty())
         return;
     // The stamp is judged by the findings it would add to the stroke's
-    // start, by the guard. A finding takes back the groups with a cell at it
-    // or next to it, either end of a skip or a wide rung's run, and where no
-    // group is that near every one, as the form brush takes cells back; then
-    // each group taken back is tried alone, in row order, again while one
-    // lights, so a group the stamp tries is left unlit only where lighting
-    // it alone would add a finding.
-    StrokeLint& guard = *st.guard;
-    Canvas& next = *st.next;
-    std::vector<char> on(groups.size(), 1);
-    auto judge = [&](const std::vector<size_t>& trying) {
-        std::vector<std::pair<int, int>> changed;
-        for (size_t g : trying)
-            for (const auto& [p, out] : groups[g]) {
-                next.at(p.first, p.second) = out;
-                changed.push_back(p);
-            }
-        const auto found = guard.judge(next, changed);
-        if (found.empty())
-            guard.keep();
-        else
-            for (const auto& p : changed)
-                next.at(p.first, p.second) = guard.canvas().at(p.first, p.second);
-        return found;
-    };
-    for (;;) {
-        std::vector<size_t> trying;
-        for (size_t g = 0; g < groups.size(); ++g)
-            if (on[g])
-                trying.push_back(g);
-        if (trying.empty())
-            break;
-        const auto found = judge(trying);
-        if (found.empty())
-            break;
-        bool dropped = false;
-        for (size_t g : trying)
-            for (const auto& [p, out] : groups[g]) {
-                const bool near = std::any_of(found.begin(), found.end(), [&](const lint::LadderFinding& f) {
-                    return (std::abs(p.first - f.x) <= 1 && std::abs(p.second - f.y) <= 1) ||
-                           (std::abs(p.first - f.nx) <= 1 && std::abs(p.second - f.ny) <= 1);
-                });
-                if (near) {
-                    on[g] = 0;
-                    dropped = true;
-                    break;
-                }
-            }
-        if (!dropped)
-            std::fill(on.begin(), on.end(), 0);
-    }
-    for (bool more = true; more;) {
-        more = false;
-        for (size_t g = 0; g < groups.size(); ++g)
-            if (!on[g] && judge({g}).empty())
-                on[g] = 1, more = true;
-    }
+    // start, by the guard (keepGroups), as the form brush takes cells back.
+    const std::vector<char> on = keepGroups(*st.guard, *st.next, groups);
     for (size_t g = 0; g < groups.size(); ++g)
         for (const auto& [p, out] : groups[g]) {
             if (on[g]) {
