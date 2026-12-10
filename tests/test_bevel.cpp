@@ -12,6 +12,7 @@
 #include "blockwright/selection.h"
 #include "blockwright/shapes.h"
 
+#include <iostream>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -619,4 +620,20 @@ TEST_CASE("the bevel keeps a symmetric canvas symmetric under a mirror", "[bevel
     INFO(failed << " of 300 strokes broke symmetry; " << any << " stepped something\n" << first);
     CHECK(failed == 0);
     CHECK(any > 30);
+}
+
+
+TEST_CASE("on a solid block with no shade glyph the guard keeps the one-glyph rule", "[bevel]") {
+    // steel's steps either way from a solid w are both ░, the one glyph
+    // the lint refuses a piece's shading to be made of
+    const Canvas c = shape(24, 12, [](int x, int y) { return x >= 5 && x <= 18 && y >= 3 && y <= 8; });
+    Canvas solid = c;
+    for (int y = 3; y <= 8; ++y)
+        for (int x = 5; x <= 18; ++x)
+            solid.at(x, y) = rungCell(steel(), 8);
+    const Canvas open = bevelled(solid, BevelBrush(steel(), Compass::NW, 1, false));
+    CHECK(changedCells(solid, open).size() == 2 * (14 + 6) - 4);
+    const Canvas kept = bevelled(solid, BevelBrush(steel(), Compass::NW));
+    CHECK(lintAdded(solid, kept, steel()).empty());
+    CHECK(changedCells(solid, kept).size() <= 3);
 }

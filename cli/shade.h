@@ -2,7 +2,7 @@
 // `blockwright-cli shade`: one pass of a shading brush over a selection (a
 // box, a mask or both), with the iCE colours the editor's brush would use
 // on the same document: the ramp shade brush's rung step, or the form,
-// despeckle or rim-light brush.
+// despeckle, rim-light or bevel brush.
 
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
@@ -24,6 +24,7 @@ enum class ShadeMode {
     Form,       // the form brush: the selection shaded as a dome, cylinder or plane
     Despeckle,  // the despeckle brush over the selection
     Rim,        // the rim-light brush over the selection
+    Bevel,      // the bevel brush over the selection, the lint kept clean
 };
 
 struct ShadeOptions {
@@ -35,7 +36,9 @@ struct ShadeOptions {
     // Form: the shape and the Brush dock's Glint toggle
     bw::FormShape form = bw::FormShape::Dome;
     bool glint = false;
-    // Form and Rim: where the light comes from (BrushSettings::lightDirection):
+    // Bevel: how many rings deep (bw::kMinBevelWidth-kMaxBevelWidth)
+    int bevelWidth = 1;
+    // Form, Rim and Bevel: where the light comes from (BrushSettings::lightDirection):
     // --light, else a project input's own (takeProjectLight), else
     // north-west (bw::project::kDefaultLight)
     std::optional<bw::Compass> light;
