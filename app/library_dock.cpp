@@ -30,6 +30,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSpinBox>
+#include <QUrl>
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -138,7 +139,8 @@ void StampGrid::fitGridToItems() {
 }
 
 void StampGrid::keyPressEvent(QKeyEvent* e) {
-    if (e->key() == Qt::Key_Delete && e->modifiers() == Qt::NoModifier) {
+    // the key labelled Delete on a Mac sends Backspace
+    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && e->modifiers() == Qt::NoModifier) {
         emit deletePressed();
         e->accept();
         return;
@@ -219,6 +221,10 @@ LibraryDock::LibraryDock(QWidget* parent) : QWidget(parent) {
     grid_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(grid_, &QWidget::customContextMenuRequested, this, &LibraryDock::showGridMenu);
     connect(grid_, &StampGrid::deletePressed, this, &LibraryDock::askRemoveStamp);
+    for (QWidget* w : {grid_->viewport(), categories_->viewport()}) {
+        w->setAcceptDrops(true);
+        w->installEventFilter(this);
+    }
     categories_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(categories_, &QWidget::customContextMenuRequested, this, &LibraryDock::showCategoryMenu);
 }
@@ -1031,6 +1037,72 @@ void LibraryDock::addPicked(const QString& title, const QStringList& files) {
         return;
     QStringList failed;
     QString refusal;
+    addFilesToCollection(collection, files, &failed, &refusal);
+    if (!refusal.isEmpty())
+        bw::warning(this, title, tr("Nothing was added: %1").arg(refusal));
+    else if (!failed.isEmpty())
+        bw::warning(this, title, tr("These files were not added:\n%1").arg(failed.join(QLatin1Char('\n'))));
+}
+
+namespace {
+
+// The local files and folders a drop carries; empty for a drag from the dock
+// itself (a stamp's key) or from anywhere that offers no file URLs.
+QStringList droppedFiles(const QMimeData* mime) {
+    QStringList files;
+    if (!mime || !mime->hasUrls())
+        return files;
+    for (const QUrl& u : mime->urls())
+        if (u.isLocalFile())
+            files << u.toLocalFile();
+    return files;
+}
+
+} // namespace
+
+QString LibraryDock::dropCollection(const QObject* viewport, const QPoint& pos) const {
+    QString name;
+    if (viewport == categories_->viewport()) {
+        const QListWidgetItem* it = categories_->itemAt(pos);
+        if (it && categories_->row(it) > 0)
+            name = it->text();
+    } else {
+        name = pickedCategory();
+    }
+    return !name.isEmpty() && findCollection(name) ? name : QString();
+}
+
+bool LibraryDock::eventFilter(QObject* watched, QEvent* e) {
+    if (watched != grid_->viewport() && watched != categories_->viewport())
+        return QWidget::eventFilter(watched, e);
+    const QEvent::Type type = e->type();
+    if (type != QEvent::DragEnter && type != QEvent::DragMove && type != QEvent::Drop)
+        return QWidget::eventFilter(watched, e);
+    auto* drag = static_cast<QDropEvent*>(e);
+    const QStringList files = droppedFiles(drag->mimeData());
+    if (files.isEmpty())
+        return QWidget::eventFilter(watched, e);  // a stamp's own drag, or none of ours
+    const QPoint pos = drag->position().toPoint();
+    const QString collection = dropCollection(watched, pos);
+    if (collection.isEmpty()) {
+        // the drop cursor says no, and the status bar why (a refused drag
+        // never gets to drop)
+        drag->ignore();
+        if (type == QEvent::DragEnter)
+            refused(tr("Nothing added: files can only be dropped on one of your own collections"));
+        return true;
+    }
+    drag->setDropAction(Qt::CopyAction);
+    drag->accept();
+    if (type == QEvent::Drop)
+        importDropped(collection, files);
+    return true;
+}
+
+void LibraryDock::importDropped(const QString& collection, const QStringList& files) {
+    QStringList failed;
+    QString refusal;
+    const QString title = tr("Add Files to Collection");
     addFilesToCollection(collection, files, &failed, &refusal);
     if (!refusal.isEmpty())
         bw::warning(this, title, tr("Nothing was added: %1").arg(refusal));

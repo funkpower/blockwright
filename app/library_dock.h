@@ -110,7 +110,7 @@ public:
     void fitGridToItems();
 
 signals:
-    // Delete pressed on the grid.
+    // Delete, or Backspace (a Mac's Delete key), pressed on the grid.
     void deletePressed();
 
 protected:
@@ -255,6 +255,9 @@ signals:
     // A rescan finished.
     void rescanned();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* e) override;
+
 private:
     void refill();
     void createActions();
@@ -267,6 +270,11 @@ private:
     void askAddFiles();
     void askAddFolder();
     void addPicked(const QString& title, const QStringList& files);
+    // Files and folders dropped on the grid or the category list: the user
+    // collection they land in (the one under the pointer on the list, the
+    // picked one on the grid), or empty when the drop is refused.
+    QString dropCollection(const QObject* viewport, const QPoint& pos) const;
+    void importDropped(const QString& collection, const QStringList& files);
     void askAddToCollection();
     void askEditStamp();
     void askRemoveStamp();
