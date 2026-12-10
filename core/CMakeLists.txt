@@ -28,6 +28,8 @@ add_library(blockwright_core STATIC
   src/tdf.cpp
   src/generator.cpp
   src/prefab.cpp
+  src/prefab_land.cpp
+  src/prefab_sun_moon.cpp
   src/glyph.cpp
   src/glyph_rows.cpp
   src/glyph_sets.cpp

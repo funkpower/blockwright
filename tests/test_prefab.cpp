@@ -21,6 +21,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -68,7 +70,8 @@ const gen::RunOptions quick{std::chrono::milliseconds(10'000)};
 } // namespace
 
 TEST_CASE("each prefab's generator.json is read by the strict spec reader", "[prefab]") {
-    CHECK(prefab::kinds() == std::vector<std::string>{"sky", "stars"});
+    CHECK(prefab::kinds() ==
+          std::vector<std::string>{"sky", "stars", "sun-moon", "mountains", "tree-line", "ground", "water"});
     for (const std::string& kind : prefab::kinds()) {
         INFO(kind);
         const gen::Spec s = gen::parseSpec(prefab::spec(kind));
@@ -77,17 +80,19 @@ TEST_CASE("each prefab's generator.json is read by the strict spec reader", "[pr
         CHECK_FALSE(s.params.empty());
         CHECK(prefab::isPrefabCommand(s.command));
     }
-    CHECK_THROWS_WITH(prefab::spec("moon"), ContainsSubstring("the kinds are sky or stars"));
+    CHECK_THROWS_WITH(prefab::spec("comet"),
+                      ContainsSubstring("the kinds are sky, stars, sun-moon, mountains, tree-line, ground or water"));
 }
 
 TEST_CASE("a prefab command is exactly blockwright-cli prefab and a known kind", "[prefab][trust]") {
     using C = std::vector<std::string>;
     CHECK(prefab::isPrefabCommand(C{"blockwright-cli", "prefab", "sky"}));
-    CHECK(prefab::isPrefabCommand(C{"blockwright-cli", "prefab", "stars"}));
+    for (const std::string& kind : prefab::kinds())
+        CHECK(prefab::isPrefabCommand(C{"blockwright-cli", "prefab", kind}));
     for (const C& c : {
              C{"blockwright-cli", "prefab", "sky", "--x"},          // an extra argument
              C{"blockwright-cli", "prefab", "stars", "--spec"},     // even one the CLI knows
-             C{"blockwright-cli", "prefab", "moon"},                // an unknown kind
+             C{"blockwright-cli", "prefab", "comet"},               // an unknown kind
              C{"blockwright-cli", "prefab"},                        // no kind
              C{"blockwright-cli", "info", "sky"},                   // another subcommand
              C{"sh", "-c", "blockwright-cli prefab sky"},           // another program
@@ -98,6 +103,8 @@ TEST_CASE("a prefab command is exactly blockwright-cli prefab and a known kind",
              C{"Blockwright-cli", "prefab", "sky"},
              C{"blockwright-cli ", "prefab", "sky"},
              C{"blockwright-cli", "prefab", "Sky"},
+             C{"blockwright-cli", "prefab", "sun"},                 // half a kind's name
+             C{"blockwright-cli", "prefab", "tree"},
              C{},
          }) {
         const std::string what = c.empty() ? std::string("(empty)") : c[0] + " ... (" + std::to_string(c.size()) + ")";
@@ -310,7 +317,7 @@ TEST_CASE("a prefab refuses a value its spec refuses, a bad time and bad input, 
                       ContainsSubstring("the key colour"));
     CHECK_THROWS_WITH(prefab::render("stars", input(10, 5, R"({"colour": 16})")),
                       ContainsSubstring("parameter \"colour\""));
-    CHECK_THROWS_WITH(prefab::render("moon", input(10, 5)), ContainsSubstring("the kinds are sky or stars"));
+    CHECK_THROWS_WITH(prefab::render("comet", input(10, 5)), ContainsSubstring("the kinds are sky, stars,"));
     CHECK_THROWS_WITH(prefab::render("sky", "not json"), ContainsSubstring("not a JSON object"));
     CHECK_THROWS_WITH(prefab::render("sky", R"({"layer": {}})"), ContainsSubstring("no \"canvas\""));
     CHECK_THROWS_WITH(prefab::render("sky", input(0, 5)), ContainsSubstring("the width is 0"));
@@ -320,16 +327,209 @@ TEST_CASE("a prefab refuses a value its spec refuses, a bad time and bad input, 
     CHECK_NOTHROW(prefab::render("stars", input(10, 5, R"({"bright": true})")));
 }
 
-TEST_CASE("sky and stars at 80x25 are these bytes on every platform", "[prefab][golden]") {
+namespace {
+
+// The half-block pixels a cell lights: 2 for a full block, 1 for a half.
+int pixels(const Cell& c) {
+    if (keyBlank(c))
+        return 0;
+    if (c.ch == kFullBlock || (c.ch == U' ' && c.bg != Color::indexed(Black)))
+        return 2;
+    return c.ch == U'▀' || c.ch == U'▄' ? 1 : 2;
+}
+
+int litPixels(const Canvas& c) {
+    int n = 0;
+    for (int y = 0; y < c.height(); ++y)
+        for (int x = 0; x < c.width(); ++x)
+            n += pixels(c.at(x, y));
+    return n;
+}
+
+// How many rows up from the bottom the drawing reaches: the rows below the
+// first row that isn't all key-colour blanks.
+int reach(const Canvas& c) {
+    for (int y = 0; y < c.height(); ++y)
+        for (int x = 0; x < c.width(); ++x)
+            if (!keyBlank(c.at(x, y)))
+                return c.height() - y;
+    return 0;
+}
+
+int blanks(const Canvas& c) {
+    int n = 0;
+    for (int y = 0; y < c.height(); ++y)
+        for (int x = 0; x < c.width(); ++x)
+            n += keyBlank(c.at(x, y));
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("a seed picks the drawing: the same seed the same cells, another seed others", "[prefab]") {
+    for (const char* kind : {"mountains", "tree-line", "ground", "water"}) {
+        INFO(kind);
+        const Canvas a = prefab::render(kind, input(80, 25, R"({"seed": 7})"));
+        CHECK(a == prefab::render(kind, input(80, 25, R"({"seed": 7})")));
+        CHECK_FALSE(a == prefab::render(kind, input(80, 25, R"({"seed": 8})")));
+        CHECK_FALSE(a == prefab::render(kind, input(80, 25, R"({"seed": -7})")));
+    }
+}
+
+TEST_CASE("a sun or moon is a disc and its glow, the rest the key colour", "[prefab][sun-moon]") {
+    for (const char* body : {"sun", "moon"})
+        for (int radius : {1, 4, 9})
+            for (int halo : {0, 3}) {
+                const std::string params = std::string(R"({"body": ")") + body + R"(", "radius": )" +
+                                           std::to_string(radius) + R"(, "halo": )" + std::to_string(halo) +
+                                           R"(, "x": 30, "y": 12})";
+                INFO(params);
+                const Canvas c = prefab::render("sun-moon", input(60, 25, params));
+                CHECK(pixels(c.at(30, 12)) == 2);  // the centre is lit
+                for (int y = 0; y < c.height(); ++y)
+                    for (int x = 0; x < c.width(); ++x) {
+                        const bool far = std::abs(x - 30) > radius + 2 * halo + 2 ||
+                                         std::abs(y - 12) > (radius + 1) / 2 + halo + 1;
+                        if (far)
+                            CHECK(keyBlank(c.at(x, y)));
+                    }
+            }
+    // a sun has no phase; a disc off the layer draws nothing
+    CHECK(prefab::render("sun-moon", input(40, 12, R"({"body": "sun", "phase": 0, "x": 20})")) ==
+          prefab::render("sun-moon", input(40, 12, R"({"body": "sun", "phase": 100, "x": 20})")));
+    CHECK(blanks(prefab::render("sun-moon", input(40, 12, R"({"x": 200, "y": 100})"))) == 40 * 12);
+}
+
+TEST_CASE("a moon's lit part shrinks from full to new", "[prefab][sun-moon]") {
+    for (int radius : {2, 6, 15}) {
+        INFO("radius " << radius);
+        int before = -1, full = 0;
+        for (int phase = 100; phase >= 0; phase -= 5) {
+            INFO("phase " << phase);
+            const Canvas c = prefab::render(
+                "sun-moon", input(80, 40, R"({"halo": 0, "x": 40, "y": 20, "radius": )" + std::to_string(radius) +
+                                              R"(, "phase": )" + std::to_string(phase) + "}"));
+            const int lit = litPixels(c);
+            if (before >= 0)
+                CHECK(lit <= before);
+            if (phase == 100)
+                full = lit;
+            if (phase == 50)
+                CHECK(lit < full);
+            before = lit;
+        }
+        CHECK(full > 0);
+        CHECK(before == 0);  // new: nothing lit
+    }
+}
+
+TEST_CASE("mountains never rise above their height and are filled to the bottom", "[prefab][mountains]") {
+    for (int height : {1, 3, 10, 24, 40})
+        for (int roughness : {0, 50, 100})
+            for (int seed : {1, 2, 3}) {
+                const std::string params = R"({"height": )" + std::to_string(height) + R"(, "roughness": )" +
+                                           std::to_string(roughness) + R"(, "seed": )" + std::to_string(seed) + "}";
+                INFO(params);
+                const Canvas c = prefab::render("mountains", input(80, 25, params));
+                CHECK(reach(c) <= std::min(height, 25));
+                CHECK(reach(c) > 0);
+                for (int x = 0; x < c.width(); ++x) {
+                    bool drawn = false;
+                    for (int y = 0; y < c.height(); ++y) {
+                        if (drawn)
+                            CHECK_FALSE(keyBlank(c.at(x, y)));
+                        drawn |= !keyBlank(c.at(x, y));
+                    }
+                    CHECK(drawn);
+                }
+            }
+}
+
+TEST_CASE("far trees are shorter than near ones; above and between them is the key colour", "[prefab][tree-line]") {
+    for (int seed = 1; seed <= 8; ++seed) {
+        INFO("seed " << seed);
+        const auto at = [&](const char* depth) {
+            return prefab::render("tree-line", input(80, 25, std::string(R"({"density": 100, "depth": ")") + depth +
+                                                                 R"(", "seed": )" + std::to_string(seed) + "}"));
+        };
+        const Canvas far = at("far"), mid = at("mid"), near = at("near");
+        CHECK(reach(far) > 0);
+        CHECK(reach(far) < reach(mid));
+        CHECK(reach(mid) < reach(near));
+        CHECK(reach(near) < 25);
+        for (const Canvas* c : {&far, &mid, &near})
+            CHECK(blanks(*c) > 0);
+    }
+    CHECK(blanks(prefab::render("tree-line", input(80, 25, R"({"density": 0})"))) == 80 * 25);
+    // a short layer cuts the trees, not the ground they stand on
+    const Canvas low = prefab::render("tree-line", input(80, 4, R"({"depth": "near", "density": 100})"));
+    CHECK(reach(low) == 4);
+}
+
+TEST_CASE("ground and water cover every cell", "[prefab][ground][water]") {
+    for (const char* kind : {"ground", "water"})
+        for (const char* ramp : {"grass", "sea", "sunset", "ice", "wood", "steel"})
+            for (bool ice : {true, false})
+                for (int h : {1, 2, 7, 25}) {
+                    INFO(kind << " " << ramp << " ice " << ice << " height " << h);
+                    const Canvas c =
+                        prefab::render(kind, input(40, h, std::string(R"({"ramp": ")") + ramp + R"("})", ice));
+                    CHECK(blanks(c) == 0);
+                    if (!ice)
+                        for (int y = 0; y < c.height(); ++y)
+                            for (int x = 0; x < c.width(); ++x)
+                                CHECK(c.at(x, y).bg.index < 8);
+                }
+    // without texture or ripples each row is one cell repeated
+    for (const auto& [kind, params] : {std::pair{"ground", R"({"texture": false})"},
+                                       std::pair{"water", R"({"ripples": 0})"}}) {
+        INFO(kind);
+        const Canvas c = prefab::render(kind, input(30, 25, params));
+        for (int y = 0; y < c.height(); ++y)
+            for (int x = 1; x < c.width(); ++x)
+                CHECK(c.at(x, y) == c.at(0, y));
+    }
+}
+
+TEST_CASE("the scenery prefabs refuse what they can't draw, saying why", "[prefab]") {
+    const auto refuses = [](const char* kind, const char* params, const std::string& why) {
+        INFO(kind << " " << params);
+        CHECK_THROWS_WITH(prefab::render(kind, input(20, 10, params)), ContainsSubstring(why));
+    };
+    refuses("sun-moon", R"({"body": "star"})", "\"body\" is \"star\", not sun or moon");
+    refuses("sun-moon", R"({"radius": 0})", "parameter \"radius\"");
+    refuses("sun-moon", R"({"radius": 101})", "parameter \"radius\"");
+    refuses("sun-moon", R"({"phase": 101})", "parameter \"phase\"");
+    refuses("sun-moon", R"({"phase": -1})", "parameter \"phase\"");
+    refuses("sun-moon", R"({"halo": 21})", "parameter \"halo\"");
+    refuses("sun-moon", R"({"x": 400})", "parameter \"x\"");
+    refuses("sun-moon", R"({"glow": "plaid"})", "parameter \"glow\"");
+    refuses("mountains", R"({"height": 0})", "parameter \"height\"");
+    refuses("mountains", R"({"roughness": 101})", "parameter \"roughness\"");
+    refuses("mountains", R"({"ramp": "plaid"})", "parameter \"ramp\"");
+    refuses("mountains", R"({"seed": 1.5})", "parameter \"seed\"");
+    refuses("tree-line", R"({"depth": "close"})", "\"depth\" is \"close\", not far, mid or near");
+    refuses("tree-line", R"({"density": 101})", "parameter \"density\"");
+    refuses("ground", R"({"ramp": "plaid"})", "parameter \"ramp\"");
+    refuses("ground", R"({"texture": "yes"})", "parameter \"texture\"");
+    refuses("water", R"({"ripples": 101})", "parameter \"ripples\"");
+    refuses("water", R"({"ramp": 3})", "parameter \"ramp\"");
+}
+
+TEST_CASE("each prefab at 80x25 is these bytes on every platform", "[prefab][golden]") {
     const fs::path dir = bwtest::dataDir() / "prefab";
     CHECK(prefab::renderAns("sky", input(80, 25)) == bwtest::readFile(dir / "sky-80x25.ans"));
     CHECK(prefab::renderAns("stars", input(80, 25, R"({"seed": 42, "density": 40})")) ==
           bwtest::readFile(dir / "stars-80x25.ans"));
+    for (const char* kind : {"sun-moon", "mountains", "tree-line", "ground", "water"}) {
+        INFO(kind);
+        CHECK(prefab::renderAns(kind, input(80, 25)) == bwtest::readFile(dir / (std::string(kind) + "-80x25.ans")));
+    }
 }
 
 TEST_CASE("each prefab at its defaults lints clean but for its key colour and fits an IRC line", "[prefab][lint]") {
     for (const std::string& kind : prefab::kinds())
-        for (const auto& [w, h] : {std::pair{80, 25}, std::pair{120, 60}}) {
+        for (const auto& [w, h] : {std::pair{80, 25}, std::pair{120, 60}, std::pair{120, 25}}) {
             INFO(kind << " " << w << "x" << h);
             const AnsiDocument doc = parseAnsi(prefab::renderAns(kind, input(w, h)));
             const lint::LintReport report = lint::lintCanvas(doc.canvas);

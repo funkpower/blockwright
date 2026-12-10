@@ -1,7 +1,10 @@
 #include "blockwright/prefab.h"
 
+#include "prefab_kit.h"
+
 #include "blockwright/ansi.h"
 #include "blockwright/generator.h"
+#include "blockwright/halfblock.h"
 #include "blockwright/ramp.h"
 #include "blockwright/sauce.h"
 
@@ -16,9 +19,123 @@
 #include <map>
 
 namespace bw::prefab {
+
+namespace detail {
+
+void fail(const std::string& what) { throw PrefabError(what); }
+
+int intParam(const Input& in, const std::string& name) { return int(std::get<double>(in.params.at(name))); }
+bool boolParam(const Input& in, const std::string& name) { return std::get<bool>(in.params.at(name)); }
+const std::string& textParam(const Input& in, const std::string& name) {
+    return std::get<std::string>(in.params.at(name));
+}
+Ramp rampParam(const Input& in, const std::string& name) { return *findRamp(textParam(in, name)); }
+
+Cell blank() {
+    Cell c;
+    c.ch = U' ';
+    c.fg = Color::indexed(Grey);
+    c.bg = Color::indexed(Black);
+    return c;
+}
+
+bool brightBackground(const Cell& c) { return c.bg.isIndexed() && c.bg.index >= 8; }
+
+std::vector<int> bandRungs(int rows, int lo, int hi) {
+    std::vector<int> out;
+    const int n = hi - lo + 1;
+    if (rows <= 0)
+        return out;
+    if (rows <= n) {
+        for (int y = 0; y < rows; ++y)
+            out.push_back(hi - (rows - 1 - y));
+        return out;
+    }
+    std::vector<int> width(std::size_t(n), 0);
+    bool tooWide = false;
+    for (int i = 0; i < n; ++i) {
+        width[std::size_t(i)] = rows * (i + 1) / n - rows * i / n;
+        if ((lo + i) % kRungsPerStep != 0 && width[std::size_t(i)] > 3)
+            tooWide = true;
+    }
+    if (tooWide) {
+        // 3 rows a shade; the solid colours share the rest evenly.
+        int solids = 0;
+        for (int i = 0; i < n; ++i)
+            solids += (lo + i) % kRungsPerStep == 0;
+        const int rest = rows - 3 * (n - solids);
+        int j = 0;
+        for (int i = 0; i < n; ++i) {
+            if ((lo + i) % kRungsPerStep != 0) {
+                width[std::size_t(i)] = 3;
+                continue;
+            }
+            width[std::size_t(i)] = rest * (j + 1) / solids - rest * j / solids;
+            ++j;
+        }
+    }
+    for (int i = 0; i < n; ++i)
+        out.insert(out.end(), std::size_t(width[std::size_t(i)]), lo + i);
+    return out;
+}
+
+Cell rungCellFor(const Ramp& ramp, int r, bool ice) {
+    Cell cell = rungCell(ramp, r);
+    if (!ice && brightBackground(cell)) {
+        // the nearer solid colour; a medium shade goes to the darker
+        const int base = r - r % kRungsPerStep;
+        cell = rungCell(ramp, r % kRungsPerStep <= 2 ? base : base + kRungsPerStep);
+    }
+    return cell;
+}
+
+std::int64_t isqrt(std::int64_t v) {
+    if (v <= 0)
+        return 0;
+    std::int64_t r = 0, bit = std::int64_t(1) << 62;
+    while (bit > v)
+        bit >>= 2;
+    while (bit != 0) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return r;
+}
+
+Pixels::Pixels(int width, int rows)
+    : w(width), h(rows * 2), p(std::size_t(width) * std::size_t(rows) * 2, -1) {}
+
+Canvas Pixels::cells(bool ice) const {
+    const int rows = h / 2;
+    Canvas cv(w, rows);
+    for (int r = 0; r < rows; ++r)
+        for (int x = 0; x < w; ++x) {
+            const int t = at(x, 2 * r), b = at(x, 2 * r + 1);
+            if (t < 0 && b < 0) {
+                cv.at(x, r) = blank();
+                continue;
+            }
+            Cell c = halfBlockCell(HalfPair{std::uint8_t(std::max(t, 0)), std::uint8_t(std::max(b, 0))}, ice);
+            if (c.ch == U' ' && c.bg == Color::indexed(Black)) {
+                // black drawn inside a shape is a black full block, not a hole
+                c.ch = kFullBlock;
+                c.fg = Color::indexed(Black);
+            }
+            cv.at(x, r) = c;
+        }
+    return cv;
+}
+
+} // namespace detail
+
 namespace {
 
-[[noreturn]] void fail(const std::string& what) { throw PrefabError(what); }
+using namespace detail;
 
 std::string kindList() {
     std::string s;
@@ -55,13 +172,65 @@ constexpr std::string_view kStarsSpec = R"json({
 }
 )json";
 
-// What render reads of the input: the cells' size, iCE, and the params as
-// the kind's spec takes them.
-struct Input {
-    int width = 0, height = 0;
-    bool ice = true;
-    std::map<std::string, generator::ParamValue> params;
-};
+constexpr std::string_view kSunMoonSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "sun-moon"],
+  "key": 0,
+  "params": [
+    {"name": "body", "type": "text", "label": "Body (sun or moon)", "default": "moon"},
+    {"name": "radius", "type": "integer", "label": "Radius (columns)", "min": 1, "max": 100, "default": 4},
+    {"name": "phase", "type": "integer", "label": "Moon lit (percent, 100 full, 0 new)", "min": 0, "max": 100, "default": 100},
+    {"name": "glow", "type": "ramp", "label": "Glow ramp", "default": "steel"},
+    {"name": "halo", "type": "integer", "label": "Glow (rows)", "min": 0, "max": 20, "default": 4},
+    {"name": "x", "type": "integer", "label": "Centre column", "min": 0, "max": 399, "default": 60},
+    {"name": "y", "type": "integer", "label": "Centre row", "min": 0, "max": 4999, "default": 5}
+  ]
+}
+)json";
+
+constexpr std::string_view kMountainsSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "mountains"],
+  "key": 0,
+  "params": [
+    {"name": "height", "type": "integer", "label": "Height (rows)", "min": 1, "max": 5000, "default": 10},
+    {"name": "roughness", "type": "integer", "label": "Roughness (0 smooth to 100 jagged)", "min": 0, "max": 100, "default": 50},
+    {"name": "ramp", "type": "ramp", "label": "Light and shadow", "default": "steel"},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
+
+constexpr std::string_view kTreeLineSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "tree-line"],
+  "key": 0,
+  "params": [
+    {"name": "depth", "type": "text", "label": "Depth (far, mid or near)", "default": "mid"},
+    {"name": "density", "type": "integer", "label": "Density (percent)", "min": 0, "max": 100, "default": 70},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
+
+constexpr std::string_view kGroundSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "ground"],
+  "key": 0,
+  "params": [
+    {"name": "ramp", "type": "ramp", "label": "Ramp", "default": "grass"},
+    {"name": "texture", "type": "boolean", "label": "Texture", "default": true},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
+
+constexpr std::string_view kWaterSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "water"],
+  "key": 0,
+  "params": [
+    {"name": "ramp", "type": "ramp", "label": "Ramp", "default": "sea"},
+    {"name": "ripples", "type": "integer", "label": "Ripples per 100 cells", "min": 0, "max": 100, "default": 12},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
 
 int sizeFrom(const QJsonObject& o, const char* key, const std::string& where) {
     const QJsonValue v = o.value(QLatin1String(key));
@@ -110,63 +279,6 @@ Input readInput(std::string_view kind, std::string_view json) {
     return in;
 }
 
-int intParam(const Input& in, const std::string& name) { return int(std::get<double>(in.params.at(name))); }
-const std::string& textParam(const Input& in, const std::string& name) {
-    return std::get<std::string>(in.params.at(name));
-}
-
-Cell blank() {
-    Cell c;
-    c.ch = U' ';
-    c.fg = Color::indexed(Grey);
-    c.bg = Color::indexed(Black);
-    return c;
-}
-
-bool brightBackground(const Cell& c) { return c.bg.isIndexed() && c.bg.index >= 8; }
-
-// The rung of each row above the horizon, top to bottom, from `lo` to `hi`
-// (rungs on one ramp): each rung a band of rows, darkest at the top, with
-// every shade rung at most 3 rows; with fewer rows than rungs, the lightest
-// rungs that fit, one row each.
-std::vector<int> skyRungs(int rows, int lo, int hi) {
-    std::vector<int> out;
-    const int n = hi - lo + 1;
-    if (rows <= 0)
-        return out;
-    if (rows <= n) {
-        for (int y = 0; y < rows; ++y)
-            out.push_back(hi - (rows - 1 - y));
-        return out;
-    }
-    std::vector<int> width(std::size_t(n), 0);
-    bool tooWide = false;
-    for (int i = 0; i < n; ++i) {
-        width[std::size_t(i)] = rows * (i + 1) / n - rows * i / n;
-        if ((lo + i) % kRungsPerStep != 0 && width[std::size_t(i)] > 3)
-            tooWide = true;
-    }
-    if (tooWide) {
-        // 3 rows a shade; the solid colours share the rest evenly.
-        int solids = 0;
-        for (int i = 0; i < n; ++i)
-            solids += (lo + i) % kRungsPerStep == 0;
-        const int rest = rows - 3 * (n - solids);
-        int j = 0;
-        for (int i = 0; i < n; ++i) {
-            if ((lo + i) % kRungsPerStep != 0) {
-                width[std::size_t(i)] = 3;
-                continue;
-            }
-            width[std::size_t(i)] = rest * (j + 1) / solids - rest * j / solids;
-            ++j;
-        }
-    }
-    for (int i = 0; i < n; ++i)
-        out.insert(out.end(), std::size_t(width[std::size_t(i)]), lo + i);
-    return out;
-}
-
 Canvas sky(const Input& in) {
     const Ramp ramp = *findRamp(textParam(in, "ramp"));
     const std::string& time = textParam(in, "time");
@@ -182,19 +294,14 @@ Canvas sky(const Input& in) {
         fail("parameter \"time\" is \"" + time + "\", not dawn, day, dusk or night");
     }
     const int horizon = std::min(intParam(in, "horizon"), in.height);
-    const std::vector<int> rungs = skyRungs(horizon, kRungsPerStep * lo, kRungsPerStep * hi);
+    const std::vector<int> rungs = bandRungs(horizon, kRungsPerStep * lo, kRungsPerStep * hi);
 
     Canvas cv(in.width, in.height);
     for (int y = 0; y < in.height; ++y) {
         Cell cell = blank();
         if (y < int(rungs.size())) {
             const int r = rungs[std::size_t(y)];
-            cell = rungCell(ramp, r);
-            if (!in.ice && brightBackground(cell)) {
-                // the nearer solid colour; a medium shade goes to the darker
-                const int base = r - r % kRungsPerStep;
-                cell = rungCell(ramp, r % kRungsPerStep <= 2 ? base : base + kRungsPerStep);
-            }
+            cell = rungCellFor(ramp, r, in.ice);
             if (solidColour(cell) == std::optional<std::uint8_t>(Black))
                 cell = blank();
         }
@@ -230,10 +337,42 @@ Canvas stars(const Input& in) {
     return cv;
 }
 
+struct Kind {
+    std::string_view name, spec;
+    Canvas (*draw)(const Input&);
+};
+
+// In the order --list prints them.
+const std::vector<Kind>& table() {
+    static const std::vector<Kind> t{
+        {"sky", kSkySpec, sky},
+        {"stars", kStarsSpec, stars},
+        {"sun-moon", kSunMoonSpec, sunMoon},
+        {"mountains", kMountainsSpec, mountains},
+        {"tree-line", kTreeLineSpec, treeLine},
+        {"ground", kGroundSpec, ground},
+        {"water", kWaterSpec, water},
+    };
+    return t;
+}
+
+const Kind& kindOf(std::string_view kind) {
+    requireKnown(kind);
+    for (const Kind& k : table())
+        if (k.name == kind)
+            return k;
+    fail("no prefab");  // not reached: requireKnown threw
+}
+
 } // namespace
 
 const std::vector<std::string>& kinds() {
-    static const std::vector<std::string> k{"sky", "stars"};
+    static const std::vector<std::string> k = [] {
+        std::vector<std::string> out;
+        for (const Kind& t : table())
+            out.emplace_back(t.name);
+        return out;
+    }();
     return k;
 }
 
@@ -247,14 +386,12 @@ bool isPrefabCommand(const std::vector<std::string>& command) {
 }
 
 std::string spec(std::string_view kind) {
-    requireKnown(kind);
-    return std::string(kind == "sky" ? kSkySpec : kStarsSpec);
+    return std::string(kindOf(kind).spec);
 }
 
 Canvas render(std::string_view kind, std::string_view input) {
-    requireKnown(kind);
-    const Input in = readInput(kind, input);
-    return kind == "sky" ? sky(in) : stars(in);
+    const Kind& k = kindOf(kind);
+    return k.draw(readInput(kind, input));
 }
 
 std::string renderAns(std::string_view kind, std::string_view input) {
