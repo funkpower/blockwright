@@ -12,6 +12,8 @@
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
+#include <QPointer>
+#include <QTimer>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -1079,31 +1081,60 @@ bool LibraryDock::eventFilter(QObject* watched, QEvent* e) {
     if (type != QEvent::DragEnter && type != QEvent::DragMove && type != QEvent::Drop)
         return QWidget::eventFilter(watched, e);
     auto* drag = static_cast<QDropEvent*>(e);
-    const QStringList files = droppedFiles(drag->mimeData());
-    if (files.isEmpty())
-        return QWidget::eventFilter(watched, e);  // a stamp's own drag, or none of ours
-    const QPoint pos = drag->position().toPoint();
-    const QString collection = dropCollection(watched, pos);
-    if (collection.isEmpty()) {
-        // the drop cursor says no, and the status bar why (a refused drag
-        // never gets to drop)
+    const QMimeData* mime = drag->mimeData();
+    const QStringList files = droppedFiles(mime);
+    QStringList remote;
+    if (mime && mime->hasUrls())
+        for (const QUrl& u : mime->urls())
+            if (!u.isLocalFile())
+                remote << u.toString();
+    if (files.isEmpty()) {
+        if (remote.isEmpty()) {
+            // a stamp's own drag, or none of ours: the grid takes no drops
+            // (it would add a blank tile), the list keeps its default
+            if (watched != grid_->viewport())
+                return QWidget::eventFilter(watched, e);
+            drag->ignore();
+            return true;
+        }
         drag->ignore();
-        if (type == QEvent::DragEnter)
-            refused(tr("Nothing added: files can only be dropped on one of your own collections"));
+        if (type != QEvent::DragMove)
+            refused(tr("Nothing added: only files on this computer can be dropped"));
         return true;
     }
     drag->setDropAction(Qt::CopyAction);
+    if (type == QEvent::DragEnter) {
+        // a refused enter ends the drag (no move or drop follows), so the
+        // verdict is per row, at each move and again at the drop
+        drag->accept();
+        return true;
+    }
+    const QString collection = dropCollection(watched, drag->position().toPoint());
+    if (collection.isEmpty()) {
+        drag->ignore();
+        refused(tr("Nothing added: files can only be dropped on one of your own collections"));
+        return true;
+    }
     drag->accept();
-    if (type == QEvent::Drop)
-        importDropped(collection, files);
+    if (type == QEvent::Drop) {
+        // answer the drop first; the progress and warning boxes would hold up
+        // the app the files came from
+        QPointer<LibraryDock> self(this);
+        QTimer::singleShot(0, this, [self, collection, files, remote] {
+            if (self)
+                self->importDropped(collection, files, remote);
+        });
+    }
     return true;
 }
 
-void LibraryDock::importDropped(const QString& collection, const QStringList& files) {
+void LibraryDock::importDropped(const QString& collection, const QStringList& files, const QStringList& remote) {
     QStringList failed;
     QString refusal;
     const QString title = tr("Add Files to Collection");
     addFilesToCollection(collection, files, &failed, &refusal);
+    for (const QString& r : remote)
+        failed << tr("%1: not a file on this computer").arg(r);
     if (!refusal.isEmpty())
         bw::warning(this, title, tr("Nothing was added: %1").arg(refusal));
     else if (!failed.isEmpty())

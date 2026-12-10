@@ -274,7 +274,7 @@ private:
     // collection they land in (the one under the pointer on the list, the
     // picked one on the grid), or empty when the drop is refused.
     QString dropCollection(const QObject* viewport, const QPoint& pos) const;
-    void importDropped(const QString& collection, const QStringList& files);
+    void importDropped(const QString& collection, const QStringList& files, const QStringList& remote);
     void askAddToCollection();
     void askEditStamp();
     void askRemoveStamp();
