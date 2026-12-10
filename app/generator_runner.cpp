@@ -45,8 +45,8 @@ GeneratorRunner::GeneratorRunner(Document* doc, QObject* parent)
 
 GeneratorRunner::~GeneratorRunner() = default;
 
-void GeneratorRunner::request(LayerId id, quint64 serial) {
-    pending_[id] = serial;
+void GeneratorRunner::request(LayerId id, quint64 serial, bool prefabOnly) {
+    pending_[id] = Pending{serial, prefabOnly};
     debounce_.start();
 }
 
@@ -66,7 +66,8 @@ void GeneratorRunner::dispatch() {
         pending_.erase(pending_.begin());
     if (pending_.empty())
         return;
-    const auto [id, serial] = *pending_.begin();
+    const LayerId id = pending_.begin()->first;
+    const auto [serial, prefabOnly] = pending_.begin()->second;
     pending_.erase(pending_.begin());
     project::Project p = doc_->project();
     Result r;
@@ -78,9 +79,13 @@ void GeneratorRunner::dispatch() {
     running_ = true;
     ++started_;
     emit runStarted(id);
-    watcher_->setFuture(QtConcurrent::run([p = std::move(p), r = std::move(r)]() mutable {
+    watcher_->setFuture(QtConcurrent::run([p = std::move(p), r = std::move(r), prefabOnly]() mutable {
         const std::lock_guard lock(runLock());
         try {
+            // judged on the project the run reads, so a generator.json
+            // changed since the request can't run untrusted
+            if (prefabOnly && !generator::runsBundledPrefab(generator::layerSpec(p, r.id)))
+                throw generator::GeneratorError("not a built-in prefab, and this project's generators are not trusted");
             r.cells = generator::run(p, r.id);
         } catch (const std::exception& e) {
             r.error = QString::fromStdString(e.what());

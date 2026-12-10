@@ -73,13 +73,18 @@ void MainWindow::createGenerators() {
         trustFromPath_ = false;
     });
     connect(&doc_, &Document::generatorRunWanted, this, [this](LayerId id, quint64 serial) {
-        if (!trustGenerators(id)) {
+        // A smart prefab's layer runs the CLI shipped with Blockwright, not a
+        // program the project names, so it runs without the question
+        // (PLAN §7, Trust); the runner checks it again on what it runs.
+        const std::optional<generator::Spec> spec = doc_.generatorSpec(id, nullptr);
+        const bool prefabOnly = !generatorsTrusted_ && spec && generator::runsBundledPrefab(*spec);
+        if (!prefabOnly && !trustGenerators(id)) {
             statusBar()->showMessage(tr("Generator not run: this project's generators are not trusted; "
                                         "the layer keeps its cells"),
                                      8000);
             return;
         }
-        runner_->request(id, serial);
+        runner_->request(id, serial, prefabOnly);
     });
     connect(runner_, &GeneratorRunner::runStarted, this,
             [this](LayerId) { statusBar()->showMessage(tr("Running generator...")); });
@@ -278,7 +283,9 @@ LayerId MainWindow::addGeneratorFrom(const QString& dir, QString* error) {
     // this once and leaves the project's trust as it was: a deleted or
     // baked generator an undo can bring back is the project's too, so
     // whether the project "had none" can't be told from the layers.
-    if (!askToRun(tr("Run the generator in %1?").arg(where),
+    // A smart prefab's (generator::runsBundledPrefab) runs the CLI shipped
+    // with Blockwright, so it isn't asked.
+    if (!generator::runsBundledPrefab(spec) && !askToRun(tr("Run the generator in %1?").arg(where),
                   tr("Adding a generator layer runs its program on this computer with your permissions, now for "
                      "the layer's cells and again when its form changes. Run it only if you trust where it came "
                      "from."),
