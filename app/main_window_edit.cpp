@@ -300,6 +300,7 @@ void MainWindow::createEditingActions(QMenu* file, QMenu* edit, QMenu* view) {
         {QStringLiteral("eyedropper"), QKeySequence(Qt::CTRL | Qt::Key_I)},
         {QStringLiteral("outline"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)},
         {QStringLiteral("rimLight"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L)},
+        {QStringLiteral("bevel"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W)},
         {QStringLiteral("texture"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P)},
         {QStringLiteral("clone"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)},
         {QStringLiteral("spray"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y)},

@@ -712,13 +712,12 @@ void paintFace(MainWindow& w) {
 
 } // namespace
 
-TEST_CASE("the bevel brush is in the Tools menu and the detail group, with its rows") {
+TEST_CASE("the bevel brush is in the Tools menu and the detail group, on Ctrl+Shift+W, with its rows") {
     FreshBevelSettings fresh;
     MainWindow w;
     REQUIRE(bwtest::showExposed(&w));
     QAction* a = act(w, QStringLiteral("bevelTool"));
-    // no key of its own: Preferences > Shortcuts gives it one
-    CHECK(a->shortcut().isEmpty());
+    CHECK(a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
     bool inMenu = false;
     for (QMenu* m : w.findChildren<QMenu*>())
         if (m->title() == QStringLiteral("&Tools"))
