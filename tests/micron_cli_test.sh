@@ -142,6 +142,23 @@ if "$cli" replay --allow-lossy "$tmp/replay/steps.json" -o "$tmp/replay/out" >/d
   echo "ok   replay starts from a page"
 else fail "replay: a page as the start isn't read as a page"; fi
 
+# --irc --colours 16 folds a page's RGB colours to 0-15, as the packed project does
+printf '`FT123456`BTabcdefHello `F0f0World``\n`Ff00x``\n' >"$tmp/rgb.mu"
+if "$cli" export --irc --colours 16 "$tmp/rgb.mu" "$tmp/rgb16.irc" >/dev/null 2>&1 &&
+  "$cli" pack "$tmp/rgb.mu" "$tmp/rgb.bwp" >/dev/null 2>&1 &&
+  "$cli" export --irc --colours 16 "$tmp/rgb.bwp" "$tmp/rgbp16.irc" >/dev/null 2>&1; then
+  over=$(LC_ALL=C grep -aEo $'\x03[0-9]{1,2}' "$tmp/rgb16.irc" | tr -d $'\x03' | awk '$1 > 15' | wc -l)
+  [ "$over" -eq 0 ] && echo "ok   page --colours 16 has no colour past 15" ||
+    fail "page --colours 16 sends $over colour codes past 15"
+  cmp -s "$tmp/rgb16.irc" "$tmp/rgbp16.irc" && echo "ok   page --colours 16 matches the packed project" ||
+    fail "page --colours 16 differs from the packed project"
+  if "$cli" render --irc --colours 16 "$tmp/rgb.mu" "$tmp/rgb.png" >/dev/null 2>&1 &&
+    "$cli" render --irc --colours 16 "$tmp/rgb.bwp" "$tmp/rgbp.png" >/dev/null 2>&1; then
+    cmp -s "$tmp/rgb.png" "$tmp/rgbp.png" && echo "ok   page render --colours 16 matches the packed project" ||
+      fail "page render --colours 16 differs from the packed project"
+  else fail "render --irc --colours 16 failed"; fi
+else fail "export --irc --colours 16 of a page failed"; fi
+
 "$cli" --help >"$tmp/help" 2>&1
 grep -q -- "export --micron" "$tmp/help" || fail "--help doesn't list export --micron"
 echo "$fails failure(s)"

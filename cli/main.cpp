@@ -179,6 +179,16 @@ bw::AnsiDocument load(const std::string& path) {
     return doc;
 }
 
+// Every cell's colours as the nearest of mIRC 0-15 (irc::fold16).
+void foldTo16(bw::AnsiDocument& doc) {
+    for (int y = 0; y < doc.canvas.height(); ++y)
+        for (int x = 0; x < doc.canvas.width(); ++x) {
+            bw::Cell& c = doc.canvas.at(x, y);
+            c.fg = bw::irc::fold16(c.fg);
+            c.bg = bw::irc::fold16(c.bg);
+        }
+}
+
 // A project as IRC text sends it: its composite as the editor saves it
 // (toAnsi), except that under the IRC or Micron target an RGB colour is sent
 // as it is, not folded by iCE, and, under any target, in `colours` 16 as
@@ -192,12 +202,7 @@ bw::AnsiDocument sentDocument(const bw::project::Project& p, bw::IrcColours colo
     } else if (colours == bw::IrcColours::Mirc16) {
         // toAnsi keeps an RGB foreground, which the encoder would send as
         // the nearest of the 99
-        for (int y = 0; y < doc.canvas.height(); ++y)
-            for (int x = 0; x < doc.canvas.width(); ++x) {
-                bw::Cell& c = doc.canvas.at(x, y);
-                c.fg = bw::irc::fold16(c.fg);
-                c.bg = bw::irc::fold16(c.bg);
-            }
+        foldTo16(doc);
     }
     return doc;
 }
@@ -701,9 +706,11 @@ IrcSend ircSend(const std::string& in, const IrcArgs& args) {
         budget = budget.value_or(p.ircBudget.bytes);
         s.doc = sentDocument(p, args.colours.value_or(bw::sentIrcColours(p.target, p.ircColours)));
     } else {
-        // a flat file holds only the 16 (the parser quantises any other
-        // colour as it reads it), so 16 colours change nothing
+        // .ans and .xb hold only the 16 (the parser quantises as it reads),
+        // but a .mu page keeps RGB colours, so 16 colours folds them here
         s.doc = load(in);
+        if (args.colours.value_or(bw::IrcColours::Mirc99) == bw::IrcColours::Mirc16)
+            foldTo16(s.doc);
     }
     s.budget = budget.value_or(bw::irc::kEfnetWeechatBudget);
     s.opts = args.opts;
