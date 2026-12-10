@@ -275,6 +275,7 @@ private:
     // picked one on the grid), or empty when the drop is refused.
     QString dropCollection(const QObject* viewport, const QPoint& pos) const;
     void importDropped(const QString& collection, const QStringList& files, const QStringList& remote);
+    QString dropStatus_; // what a drag over the dock last put in the status line
     void askAddToCollection();
     void askEditStamp();
     void askRemoveStamp();

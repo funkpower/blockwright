@@ -787,9 +787,13 @@ bool LibraryDock::addToCollection(const std::filesystem::path& stamp, const QStr
 
 int LibraryDock::addFilesToCollection(const QString& collection, const QStringList& files, QStringList* failed,
                                       QString* refusal) {
+    // entries the caller already put in *failed (a drop's non-file URLs) are
+    // refused files too: they count in the status
+    const qsizetype listed = failed->size();
     // the collection itself refused: nothing is tried, so no file is
     // refused; the status says why, and how many files that leaves out
     const auto refuseAll = [&](const QString& why, qsizetype n) {
+        n += listed;
         failed->clear();
         if (refusal)
             *refusal = why;
@@ -1106,17 +1110,28 @@ bool LibraryDock::eventFilter(QObject* watched, QEvent* e) {
     if (type == QEvent::DragEnter) {
         // a refused enter ends the drag (no move or drop follows), so the
         // verdict is per row, at each move and again at the drop
+        dropStatus_.clear();
         drag->accept();
         return true;
     }
     const QString collection = dropCollection(watched, drag->position().toPoint());
+    // the status line follows the row under the pointer; a move says so only
+    // when the verdict changes, the drop always says it
+    const auto say = [&](const QString& text) {
+        if (type == QEvent::Drop || text != dropStatus_)
+            refused(text);
+        dropStatus_ = text;
+    };
     if (collection.isEmpty()) {
         drag->ignore();
-        refused(tr("Nothing added: files can only be dropped on one of your own collections"));
+        say(tr("Nothing added: files can only be dropped on one of your own collections"));
         return true;
     }
     drag->accept();
+    if (type == QEvent::DragMove)
+        say(tr("Drop to add to the collection \"%1\"").arg(collection));
     if (type == QEvent::Drop) {
+        dropStatus_.clear();
         // answer the drop first; the progress and warning boxes would hold up
         // the app the files came from
         QPointer<LibraryDock> self(this);
@@ -1132,9 +1147,10 @@ void LibraryDock::importDropped(const QString& collection, const QStringList& fi
     QStringList failed;
     QString refusal;
     const QString title = tr("Add Files to Collection");
-    addFilesToCollection(collection, files, &failed, &refusal);
+    // listed first, so the status counts them with the files that were refused
     for (const QString& r : remote)
         failed << tr("%1: not a file on this computer").arg(r);
+    addFilesToCollection(collection, files, &failed, &refusal);
     if (!refusal.isEmpty())
         bw::warning(this, title, tr("Nothing was added: %1").arg(refusal));
     else if (!failed.isEmpty())
