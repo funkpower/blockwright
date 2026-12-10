@@ -81,6 +81,7 @@ struct ProjectExtras {
     FontStore fonts;
     Target target = Target::Ansi;
     IrcColours ircColours = IrcColours::Mirc99;  // Project::ircColours
+    Compass light = project::kDefaultLight;      // Project::light
 
     bool operator==(const ProjectExtras&) const = default;
 };
@@ -187,7 +188,8 @@ public:
     bool save(const QString& path, const AnsiOutput& out, QString* error);
     // Whether a flat .ans holds all of the document: one visible cells
     // layer, at (0, 0) and the canvas's size, compositing normally, and no
-    // IRC budget, notes, snapshots or kept files besides it. Its name, id
+    // IRC budget, notes, snapshots or kept files besides it, nor, on a
+    // project, a light other than north-west (light()). Its name, id
     // and locks are not art and don't count, nor are font copies, which no
     // cells layer uses (they're kept for a redo of a text layer).
     bool flatHoldsAll() const;
@@ -234,6 +236,19 @@ public:
     // What IRC text of the document carries: ircColours() under the IRC
     // target, else 99 (sentIrcColours).
     IrcColours sentIrcColours() const { return bw::sentIrcColours(extras_.target, extras_.ircColours); }
+    // Where the light comes from (extras().light, Project::light, #545):
+    // what Tool Options' light shows and the light-aware brushes use. A
+    // project opens with its own; a flat file or a new canvas keeps the one
+    // the document had, the session's, since an .ans has nowhere to keep it.
+    // setLight is not an undo step (like picking the active layer); on a
+    // project (form() not Ansi) it marks the document modified, and an undo
+    // back to the saved state no longer clears that, as markUnsaved. On a
+    // flat document it only changes what a save as a project writes. A
+    // project lit from elsewhere than north-west is not held by a flat
+    // save (flatHoldsAll), so saving it as an .ans leaves it the file. Emits
+    // lightChanged when it changes.
+    Compass light() const { return extras_.light; }
+    void setLight(Compass light);
 
     // The SAUCE record, iCE and the composite as one flat document.
     const AnsiDocument& ansi() const { return doc_; }
@@ -549,6 +564,8 @@ signals:
     // The whole canvas was replaced (open, new): sizes may have changed.
     void reset();
     void modifiedChanged(bool modified);
+    // light() changed (setLight, or a project opened with another).
+    void lightChanged(Compass light);
     // An undo command was done or undone: the cursor goes back to where it
     // was when the edit was made (undo) or where the edit left it (redo).
     void cursorRequested(bw::Cursor cursor);

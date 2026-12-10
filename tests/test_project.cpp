@@ -687,6 +687,84 @@ TEST_CASE("a project keeps its target, and one without the key is ANSI", "[proje
     }
 }
 
+TEST_CASE("a project keeps its light, and one without the key is lit from the north-west", "[project][light]") {
+    Project p = everything();
+    CHECK(p.light == Compass::NW);
+    CHECK(project::kDefaultLight == Compass::NW);
+    Entries e = project::encode(p);
+    // the default light writes no key: the manifest is what an older build wrote
+    const QJsonObject nw = object(e.at("manifest.json"));
+    CHECK_FALSE(nw.contains("light"));
+    CHECK(project::decode(e).light == Compass::NW);
+
+    p.light = Compass::SE;
+    e = project::encode(p);
+    QJsonObject m = object(e.at("manifest.json"));
+    CHECK(m.value("light").toString() == QStringLiteral("se"));
+    // an optional key a reader of the same major ignores: no version bump
+    CHECK(m.value("version") == nw.value("version"));
+    const Project back = project::decode(e);
+    CHECK(back.light == Compass::SE);
+    CHECK(back == p);
+    // a preference, not art: the flat .ans is the same
+    CHECK(project::toAnsi(back).canvas == project::toAnsi(everything()).canvas);
+
+    // every point, by its compass point name
+    for (const Compass c : {Compass::N, Compass::NE, Compass::E, Compass::SE, Compass::S, Compass::SW, Compass::W}) {
+        Project q = everything();
+        q.light = c;
+        const Entries qe = project::encode(q);
+        CHECK(object(qe.at("manifest.json")).value("light").toString().toStdString() == compassPointName(c));
+        CHECK(project::decode(qe).light == c);
+    }
+
+    // a name this build doesn't know is a preference it can't follow: the
+    // default light, and the project opens with every cell it had
+    for (const char* unknown : {"NW", "SE", "north", "south-east", "x", ""}) {
+        INFO(unknown);
+        m["light"] = unknown;
+        e["manifest.json"] = json(m);
+        Project read;
+        REQUIRE_NOTHROW(read = project::decode(e));
+        CHECK(read.light == Compass::NW);
+        CHECK(read.layers == p.layers);
+    }
+    // the key is still a string when it is there: a malformed manifest is refused
+    for (const QJsonValue bad : {QJsonValue(3), QJsonValue(true), QJsonValue(QJsonValue::Null),
+                                 QJsonValue(QJsonArray{"se"})}) {
+        INFO(json(QJsonObject{{"v", bad}}));
+        m["light"] = bad;
+        e["manifest.json"] = json(m);
+        CHECK_THROWS_AS(project::decode(e), ProjectError);
+    }
+}
+
+TEST_CASE("a project's light survives a zip and a directory byte for byte", "[project][light][io]") {
+    const fs::path dir = scratch("light");
+    for (const Compass c : {Compass::NW, Compass::SE}) {
+        INFO(compassPointName(c));
+        Project p = everything();
+        p.light = c;
+        const std::string name(compassPointName(c));
+        project::writeZip(p, dir / (name + ".bwp"));
+        const Project read = project::read(dir / (name + ".bwp"));
+        CHECK(read.light == c);
+        CHECK(read == p);
+        // read and written again, the same bytes
+        project::writeZip(read, dir / (name + "-again.bwp"));
+        CHECK(bwtest::readFile(dir / (name + ".bwp")) == bwtest::readFile(dir / (name + "-again.bwp")));
+        project::writeDirectory(p, dir / name);
+        CHECK(project::read(dir / name).light == c);
+        project::writeZip(project::read(dir / name), dir / (name + "-third.bwp"));
+        CHECK(bwtest::readFile(dir / (name + ".bwp")) == bwtest::readFile(dir / (name + "-third.bwp")));
+    }
+    // the default light's zip is the bytes a project without the field writes
+    Project nw = everything();
+    nw.light = Compass::NW;
+    CHECK(project::zipBytes(nw) == project::zipBytes(everything()));
+    CHECK(bwtest::readFile(dir / "nw.bwp") == project::zipBytes(everything()));
+}
+
 TEST_CASE("decode refuses a manifest and layers that disagree", "[project]") {
     const Project p = everything();
     const Entries good = project::encode(p);

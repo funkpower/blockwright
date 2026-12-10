@@ -474,11 +474,12 @@ void Document::replace(project::Project p, const QString& path, FileForm form) {
     doc_.palette = p.palette;
     resetLayers(std::move(p.layers));
     extras_ = {std::move(p.ircBudget), std::move(p.notes), std::move(p.snapshots), std::move(p.files),
-               std::move(p.fonts), p.target, p.ircColours};
+               std::move(p.fonts), p.target, p.ircColours, p.light};
     countLostBlink_ = false;
     path_ = path;
     form_ = form;
     emit reset();
+    emit lightChanged(extras_.light);
     emit layersChanged();
     emit activeLayerChanged(active_);
     emit pathChanged(path_);
@@ -503,6 +504,7 @@ project::Project Document::project() const {
     p.fonts = extras_.fonts;
     p.target = extras_.target;
     p.ircColours = extras_.ircColours;
+    p.light = extras_.light;
     p.ansEncoding = doc_.encoding;
     if (customPalette(doc_))
         p.palette = doc_.palette;
@@ -701,6 +703,15 @@ void Document::applyIrcColours(IrcColours colours) {
     emit targetChanged();
 }
 
+void Document::setLight(Compass light) {
+    if (light == extras_.light)
+        return;
+    extras_.light = light;
+    if (form_ != FileForm::Ansi)
+        markUnsaved();
+    emit lightChanged(light);
+}
+
 bool Document::setFormat(const DocumentFormat& format, const QString& text) {
     emit commandAboutToPush();
     const DocumentFormat before = this->format();
@@ -827,7 +838,8 @@ void Document::replace(AnsiDocument doc, const QString& path) {
     for (int y = 0; y < cv.height() && !countLostBlink_; ++y)
         for (int x = 0; x < cv.width() && !countLostBlink_; ++x)
             countLostBlink_ = cv.at(x, y).lostBlink;
-    extras_ = {};
+    // an .ans keeps no light: the document goes on with the session's
+    extras_ = {.light = extras_.light};
     path_ = path;
     form_ = FileForm::Ansi;
     emit reset();
@@ -848,8 +860,7 @@ void Document::clear(int width, int height, bool ice, Target target) {
     if (richTarget(target))
         doc_.encoding = TextEncoding::Utf8;
     resetLayers(LayerStack::fromCanvas(doc_.canvas));
-    extras_ = {};
-    extras_.target = target;
+    extras_ = {.target = target, .light = extras_.light};
     countLostBlink_ = false;
     path_.clear();
     form_ = FileForm::Ansi;
@@ -953,6 +964,10 @@ bool Document::flatHoldsAll() const {
     if (stack_.size() != 1 || !(extras_.ircBudget == none.ircBudget && extras_.notes == none.notes &&
                                 extras_.snapshots == none.snapshots && extras_.files == none.files &&
                                 extras_.target == none.target && extras_.ircColours == none.ircColours))
+        return false;
+    // a project's own light is in no .ans (#545); a flat document's is the
+    // session's, which no file keeps either way
+    if (form_ != FileForm::Ansi && extras_.light != none.light)
         return false;
     // an .ans holds a styled layer's look, not its cells and style
     const Layer& l = stack_[0];

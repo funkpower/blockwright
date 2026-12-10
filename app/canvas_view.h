@@ -72,7 +72,10 @@ public:
     // the document and it follows the active layer. A change redoes a drag
     // in progress, so what it shows stays what it lands.
     const BrushSettings& brushSettings() const { return brush_; }
-    void setBrushSettings(const BrushSettings& settings);  // size and strength clamped
+    // Size and strength clamped. The light direction is the document's
+    // (Document::setLight, #545): setting it here sets that, and a project
+    // opening with its own light sets it here.
+    void setBrushSettings(const BrushSettings& settings);
     const Ramp& ramp() const { return ramp_; }
     void setRamp(const Ramp& ramp);  // ignored if rampProblem finds one
     bool lockTransparent() const;

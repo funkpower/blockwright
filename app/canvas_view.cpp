@@ -216,6 +216,7 @@ CanvasView::CanvasView(Document* doc, CanvasRenderer* renderer, QWidget* parent)
     // stylus.
     brush_.strength = 0.25;
     brush_.pressure = PressureTo::Size;
+    brush_.lightDirection = doc_->light();
     ramp_ = *findRamp("steel");
     texture_ = savedTextureOptions();
     // Dead keys and compose sequences arrive as input-method commits.
@@ -290,6 +291,14 @@ CanvasView::CanvasView(Document* doc, CanvasRenderer* renderer, QWidget* parent)
         }
     });
     connect(doc_, &Document::layersChanged, this, &CanvasView::brushSettingsChanged);
+    // A project opens lit from its own light (#545), which Tool Options
+    // then shows.
+    connect(doc_, &Document::lightChanged, this, [this](Compass light) {
+        if (light == brush_.lightDirection)
+            return;
+        brush_.lightDirection = light;
+        brushSettingsChanged();
+    });
     // a reference layer's picture, place or opacity changes no cell
     connect(doc_, &Document::layersChanged, this, qOverload<>(&QWidget::update));
     // nor does art that covers one the way the composite already showed
@@ -326,6 +335,8 @@ void CanvasView::setBrushSettings(const BrushSettings& settings) {
     if (s == brush_)
         return;
     brush_ = s;
+    // the light is the document's (#545): a project keeps it
+    doc_->setLight(s.lightDirection);
     brushSettingsChanged();
 }
 

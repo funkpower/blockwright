@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Checks an MSI that scripts/package-windows made.
+#
+#   packaging/windows/check-msi [--version VERSION] [--qt DIR] [--with-help] [--no-wine]
+#                               MSI
+#
+#   --version  the ProductVersion the MSI must carry, and the version both
+#              installed programs must report (default: the one in its name,
+#              blockwright-<version>-x86_64.msi)
+#   --with-help  the MSI must hold the help bundle (a release's does)
+#   --no-wine  check only the tables, without installing
+#   --qt DIR   the Qt for Windows it was built with (env QT_WIN), for its
+#              offscreen platform plugin
+#
+# Reads the MSI's tables with msitools' msiinfo: its ProductName, its
+# ProductVersion, and the programs, Qt libraries and plugins it must hold.
+# Then, under wine in a new prefix that is removed afterwards, it installs the
+# MSI with msiexec, runs the installed blockwright-cli.exe --version and
+# blockwright.exe --version, has blockwright.exe make its main window
+# (--list-actions, on Qt's offscreen platform, with --qt), uninstalls it and checks
+# Program Files\Blockwright is gone. Used by the "windows" CI job and
+# at a release (packaging/RELEASING.md § 7).
+set -euo pipefail
+
+die() { echo "check-msi: $*" >&2; exit 1; }
+usage() { sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
+version=
+wine=1
+msi=
+with_help=
+qt_win=${QT_WIN:-}
+while (($#)); do
+  case $1 in
+    --version) version=$2; shift 2 ;;
+    --no-wine) wine=; shift ;;
+    --with-help) with_help=1; shift ;;
+    --qt) qt_win=$2; shift 2 ;;
+    -h|--help) usage ;;
+    -*) echo "check-msi: unknown option $1" >&2; usage 2 >&2 ;;
+    *) [[ -z $msi ]] || die "one MSI at a time"; msi=$1; shift ;;
+  esac
+done
+[[ -n $msi ]] || usage 2 >&2
+[[ -f $msi ]] || die "$msi: no such file"
+command -v msiinfo >/dev/null || die "no msiinfo (msitools)"
+if [[ -z $version ]]; then
+  version=$(basename "$msi" | sed -n 's/^blockwright-\([0-9][0-9.]*\)-x86_64\.msi$/\1/p')
+  [[ -n $version ]] || die "$msi: no version in its name; pass --version"
+fi
+
+property() {
+  msiinfo export "$msi" Property | awk -F '\t' -v k="$1" '$1 == k { print $2 }' | tr -d '\r'
+}
+name=$(property ProductName)
+[[ $name == Blockwright ]] || die "ProductName is '$name', not Blockwright"
+got=$(property ProductVersion)
+[[ $got == "$version" ]] || die "ProductVersion is '$got', not $version"
+
+# The File table's FileName column is "SHORT|Long name" or just the name.
+files=$(msiinfo export "$msi" File | awk -F '\t' 'NR > 3 { n = $3; sub(/.*\|/, "", n); print tolower(n) }')
+for f in blockwright.exe blockwright-cli.exe qt6core.dll qt6gui.dll qt6widgets.dll qt6svg.dll \
+         qwindows.dll qpdf.dll qsvg.dll ${with_help:+bundle.json}; do
+  grep -qxF "$f" <<<"$files" || die "the MSI holds no $f"
+done
+# grep -c, not wc -l: BSD wc pads the count with spaces.
+echo "check-msi: $(basename "$msi"): Blockwright $version, $(grep -c . <<<"$files") files"
+[[ -n $wine ]] || exit 0
+
+command -v wine >/dev/null || die "no wine (or pass --no-wine)"
+prefix=$(mktemp -d "${TMPDIR:-/tmp}/check-msi.XXXXXX")
+stop() { WINEPREFIX=$prefix wineserver -k 2>/dev/null || true; rm -rf "$prefix"; }
+trap stop EXIT
+export WINEPREFIX=$prefix WINEDEBUG=${WINEDEBUG:--all} WINEDLLOVERRIDES=${WINEDLLOVERRIDES:-mscoree,mshtml=}
+wine wineboot -i >/dev/null 2>&1 || die "wineboot failed"
+# msiexec takes a Windows path; wine maps / to Z:.
+win_msi="Z:$(cd "$(dirname "$msi")" && pwd)/$(basename "$msi")"
+wine msiexec /i "${win_msi//\//\\}" /qn >/dev/null 2>&1 || die "msiexec /i failed"
+wineserver -w
+dir="$prefix/drive_c/Program Files/Blockwright"
+[[ -f $dir/bin/blockwright-cli.exe && -f $dir/bin/blockwright.exe ]] || die "the install has no bin\\blockwright-cli.exe or bin\\blockwright.exe"
+
+for p in blockwright-cli blockwright; do
+  out=$(wine "$dir/bin/$p.exe" --version 2>/dev/null | tr -d '\r') \
+    || die "$p.exe --version failed"
+  # The first line is "blockwright <version> (<commit>)": the second word must
+  # be the version itself, so 0.1.2 doesn't pass a program that says 0.1.23.
+  [[ $(awk 'NR == 1 { print $2 }' <<<"$out") == "$version" ]] \
+    || die "$p.exe --version says '$(head -n 1 <<<"$out")', not $version"
+  echo "check-msi: installed $p.exe: $(head -n 1 <<<"$out")"
+done
+# --list-actions makes the main window, on Qt's offscreen platform, and prints
+# its actions as JSON. The MSI ships only the qwindows platform plugin, so
+# the offscreen one from the Qt it was built with (--qt, or QT_WIN) goes
+# beside it for the check and is removed before the uninstall; every other
+# DLL is the installed one. Even offscreen, a Windows Qt program makes
+# windows (its event dispatcher's message window), and wine needs an X
+# display for them: without DISPLAY this runs under xvfb-run.
+if [[ -n $qt_win && -f $qt_win/plugins/platforms/qoffscreen.dll ]]; then
+  x=()
+  if [[ -z ${DISPLAY:-} ]]; then
+    command -v xvfb-run >/dev/null || die "no DISPLAY and no xvfb-run, for blockwright.exe --list-actions"
+    x=(xvfb-run -a)
+  fi
+  cp "$qt_win/plugins/platforms/qoffscreen.dll" "$dir/bin/platforms/"
+  timeout 300 "${x[@]}" wine "$dir/bin/blockwright.exe" --list-actions 2>/dev/null | tr -d '\r' \
+    >"$prefix/actions.json" || die "blockwright.exe --list-actions failed"
+  rm "$dir/bin/platforms/qoffscreen.dll"
+  n=$(python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print(len(d if isinstance(d, list) else d.get("actions", d)))' \
+    "$prefix/actions.json") || die "blockwright.exe --list-actions printed no JSON"
+  [[ $n -gt 0 ]] || die "blockwright.exe --list-actions listed no actions"
+  echo "check-msi: installed blockwright.exe made its main window: $n actions"
+else
+  echo "check-msi: no qoffscreen.dll (set --qt or QT_WIN): main window not checked"
+fi
+
+wine msiexec /x "${win_msi//\//\\}" /qn >/dev/null 2>&1 || die "msiexec /x failed"
+wineserver -w
+[[ ! -e $dir/bin/blockwright.exe ]] || die "uninstalling left bin\\blockwright.exe behind"
+echo "check-msi: installed, ran and uninstalled under wine"
