@@ -1757,6 +1757,26 @@ TEST_CASE("a prefab-like command with another argument or program or no shipped 
     CHECK(o.w.statusBar()->currentMessage().contains(QStringLiteral("not trusted")));
 }
 
+TEST_CASE("the runner re-checks a prefab-only request against the spec it runs, and fails one that is not a built-in prefab") {
+    BundledCli cli;
+    // the layer's generator.json names a program of the project's own, as if it
+    // changed after the request was judged to be a prefab's
+    SkyWindow o(R"(["sh", "-c", "exit 3"])");
+    int finished = 0;
+    bool applied = true;
+    QString error;
+    QObject::connect(o.w.generatorRunner(), &GeneratorRunner::runFinished, &o.w,
+                     [&](LayerId, bool ok, const QString& e) {
+                         ++finished;
+                         applied = ok;
+                         error = e;
+                     });
+    o.w.generatorRunner()->request(o.id, 1, /*prefabOnly=*/true);
+    REQUIRE(waitFor([&] { return finished == 1; }));
+    CHECK_FALSE(applied);
+    CHECK(error.contains(QStringLiteral("not a built-in prefab")));
+}
+
 TEST_CASE("Add Generator Layer adds a built-in prefab without asking; another directory's is asked about") {
     BundledCli cli;
     BarsWindow o;
