@@ -354,6 +354,7 @@ composite) without a display:
 | `add-generator <project> <dir>` | add a generator layer from a directory with a `generator.json` |
 | `run-generators <project>` | run the project's visible generator layers (or each `--layer`, hidden or not) again and save their output |
 | `import-scene <scene.py> <out>` | make a project from a Python scene, a generator layer per scene layer |
+| `prefab <kind>` | draw a built-in smart prefab (`sky`, `stars`) from a generator layer's input on stdin as a .ans on stdout; `--list` names the kinds, `prefab <kind> --spec` prints its generator.json |
 | `replay <steps.json> -o <dir>` | apply a steps file through the editor's tools and write the canvas after each step |
 
 `blockwright-cli --help` gives every option and `replay --help` the steps

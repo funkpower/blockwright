@@ -173,6 +173,23 @@ doesn't name the scene's path;
 set the SAUCE author and date, and make a SAUCE record when the scene's title
 gave none.
 .TP
+.BI prefab " kind"
+Draw a built\-in smart prefab
+.RB ( sky
+or
+.BR stars ):
+read a generator layer's input on standard input and write the layer's cells
+as a CP437 .ans on standard output. The same input always gives the same
+bytes.
+.B "prefab \-\-list"
+names the kinds, and
+.BI "prefab " kind " \-\-spec"
+prints the kind's generator.json for
+.BR add\-generator .
+A generator layer whose command is exactly
+.BI "blockwright\-cli prefab " kind
+runs the CLI installed with Blockwright and is not asked about.
+.TP
 .BI replay " steps.json " \-o " dir"
 Apply a steps file's edits to its start (a file, a bundled sample or a blank
 canvas) through the editor's brushes, shapes, selection and layer operations,
