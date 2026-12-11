@@ -3596,3 +3596,41 @@ TEST_CASE("replay lights from the start project's light, and a step's light is t
     CHECK(e[1] == L{Compass::W, Compass::W});
     CHECK(e[3].second == Compass::W);
 }
+
+TEST_CASE("the Windows write probe retries a taken name and counts only a probe it made itself (#582)",
+          "[cli][replay]") {
+    namespace fs = std::filesystem;
+    const fs::path at = "folder";
+    const std::string base = ".blockwright-write-check-42";
+
+    std::vector<std::string> tried;
+    SECTION("a free name is made at once") {
+        CHECK(bwcli::replay::writeProbe(at, 42, [&](const fs::path& p) {
+            tried.push_back(p.filename().string());
+            return true;
+        }));
+        CHECK(tried == std::vector<std::string>{base});
+    }
+    SECTION("a name that already exists is not proof; the next name is tried") {
+        CHECK(bwcli::replay::writeProbe(at, 42, [&](const fs::path& p) {
+            tried.push_back(p.filename().string());
+            return p.filename() != base;
+        }));
+        REQUIRE(tried.size() == 2);
+        CHECK(tried[0] == base);
+        CHECK(tried[1] != base);
+        CHECK(tried[1].rfind(base, 0) == 0);
+    }
+    SECTION("every name taken: the folder is not judged writable") {
+        CHECK_FALSE(bwcli::replay::writeProbe(at, 42, [&](const fs::path& p) {
+            tried.push_back(p.filename().string());
+            return false;
+        }));
+        CHECK(tried.size() > 1);
+        CHECK(std::set<std::string>(tried.begin(), tried.end()).size() == tried.size());
+    }
+    SECTION("any other error propagates") {
+        CHECK_THROWS_AS(bwcli::replay::writeProbe(at, 42, [](const fs::path&) -> bool { throw std::runtime_error("denied"); }),
+                        std::runtime_error);
+    }
+}

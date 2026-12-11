@@ -1541,19 +1541,36 @@ void checkUserLibrary(const fs::path& dir, bool written) {
     // Windows keeps who may write a folder in its access list, which only a
     // write shows: a file is made there, and goes when it is closed (#553).
     if (written) {
-        const fs::path probe = at / (".blockwright-write-check-" + std::to_string(::GetCurrentProcessId()));
-        const HANDLE h = ::CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
-                                       FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
-                                       nullptr);
-        if (h != INVALID_HANDLE_VALUE)
-            ::CloseHandle(h);
-        else if (const DWORD err = ::GetLastError(); err != ERROR_FILE_EXISTS)
+        const bool made = writeProbe(at, ::GetCurrentProcessId(), [&where](const fs::path& probe) {
+            const HANDLE h = ::CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                                           FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY |
+                                               FILE_FLAG_DELETE_ON_CLOSE,
+                                           nullptr);
+            if (h != INVALID_HANDLE_VALUE) {
+                ::CloseHandle(h);
+                return true;
+            }
+            const DWORD err = ::GetLastError();
+            if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS)
+                return false;
             throw Failure{where + "can't be written: " + windowsMessage(err)};
+        });
+        if (!made)
+            throw Failure{where + "can't be written: no free name for the write check"};
     }
 #endif
 }
 
 } // namespace
+
+bool writeProbe(const fs::path& at, unsigned long id, const std::function<bool(const fs::path&)>& create) {
+    constexpr int attempts = 8;
+    const std::string base = ".blockwright-write-check-" + std::to_string(id);
+    for (int i = 0; i < attempts; ++i)
+        if (create(at / (i == 0 ? base : base + "-" + std::to_string(i))))
+            return true;
+    return false;
+}
 
 void load(steps::Script& script, const fs::path& dir, const fs::path& libraryDir, const fs::path& userLibraryDir) {
     const bool saves = std::any_of(script.steps.begin(), script.steps.end(),

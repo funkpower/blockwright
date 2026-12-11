@@ -53,6 +53,17 @@ struct Outcome {
 // `dir`, the steps file's directory (#422).
 std::filesystem::path resolve(const std::filesystem::path& dir, const std::string& path);
 
+// The Windows writability check (#582): makes a probe file in `at` through
+// `create`, which makes the file named by its argument and says whether it
+// made it (true) or the name already existed (false); any other error it
+// throws. An existing entry proves nothing about the folder, so a name taken
+// is retried under another (".blockwright-write-check-<id>", then "-<id>-1",
+// "-<id>-2", ...) a few times. True only when a probe this call made itself
+// went through; false when every name was taken. Not Windows-only, so tests
+// can run it anywhere.
+bool writeProbe(const std::filesystem::path& at, unsigned long id,
+                const std::function<bool(const std::filesystem::path&)>& create);
+
 // The start the script names: an .ans, XBIN, BIN or project file (relative
 // to `dir`, the steps file's directory, through resolve; an absolute path
 // is refused), a sample in `samplesDir` by its directory or .bwp name (with
