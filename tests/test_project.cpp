@@ -3997,3 +3997,29 @@ TEST_CASE("A project directory's read errors name the entry, not the project's p
     }
 }
 #endif
+
+#ifndef _WIN32
+TEST_CASE("A project directory with an unlistable subdirectory names it (#687)", "[project]") {
+    if (::geteuid() == 0)
+        SKIP("root lists any directory");
+    const fs::path dir = scratch("unlistable");
+    project::Project p;
+    p.layers = LayerStack(4, 2);
+    p.layers.add(makeLayer(LayerKind::Cells, 4, 2, "a"));
+    project::writeDirectory(p, dir / "pdir.bwp");
+    const fs::path sub = dir / "pdir.bwp" / "layers";
+    REQUIRE(::chmod(sub.c_str(), 0311) == 0);  // searchable, not listable
+    if (::access(sub.c_str(), R_OK) != 0) {
+        std::string error;
+        try {
+            project::read(dir / "pdir.bwp");
+        } catch (const ProjectError& e) {
+            error = e.what();
+        }
+        ::chmod(sub.c_str(), 0755);
+        CHECK(error == "can't read layers: Permission denied");
+    } else {
+        ::chmod(sub.c_str(), 0755);
+    }
+}
+#endif

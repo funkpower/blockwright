@@ -1411,11 +1411,20 @@ Entries readDirectory(const fs::path& root) {
     fs::recursive_directory_iterator it(root, ec), end;
     if (ec)
         fail("can't read it: " + ec.message());
+    // The directory the next increment lists: the last entry when it is a
+    // directory being descended into, else the one holding it. A failed
+    // increment leaves `it` at end, so the loop ends without a test of `ec`.
+    std::string listing;
     for (; it != end; it.increment(ec)) {
         if (ec)
-            fail("can't read it: " + ec.message());
+            fail("can't read " + (listing.empty() ? std::string("it") : listing) + ": " + ec.message());
         const fs::directory_entry& e = *it;
         const std::string name = e.path().lexically_relative(root).generic_string();
+        std::error_code dirEc;
+        const bool descends = it.recursion_pending() && e.is_directory(dirEc) && !hiddenPath(name);
+        listing = descends ? name : e.path().parent_path().lexically_relative(root).generic_string();
+        if (listing == ".")
+            listing.clear();
         // never part of the project, whatever it is: not opened, followed or
         // looked into
         if (hiddenPath(name)) {
@@ -1438,6 +1447,8 @@ Entries readDirectory(const fs::path& root) {
             testing::directoryStep("read", e.path());
         out.emplace(name, readWhole(e.path(), name, std::size_t(size)));
     }
+    if (ec)  // the last increment failed: `it` is at end, not at the entry
+        fail("can't read " + (listing.empty() ? std::string("it") : listing) + ": " + ec.message());
     return out;
 }
 
