@@ -31,6 +31,13 @@ using namespace bw;
 
 namespace {
 
+std::filesystem::path scratch(const std::string& name) {
+    const std::filesystem::path dir = std::filesystem::path(BW_TEST_TMP) / "cli-shade" / name;
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
 Ramp fire() { return *findRamp("fire"); }  // Black Red LightRed Yellow White
 
 // A row of every rung of the ramp, then a blank, as a file with iCE colours
@@ -400,7 +407,7 @@ TEST_CASE("cli shade --form on a project lit from E gives the cells --light E gi
     const Mask m = disc(30);
     project::Project p = project::fromAnsi(blackDoc(m.width(), m.height()));
     p.light = Compass::E;
-    const std::filesystem::path path = std::filesystem::temp_directory_path() / "bw-cli-shade-light.bwp";
+    const std::filesystem::path path = scratch("form-light") / "light.bwp";
     project::writeZip(p, path);
     const project::Project read = project::read(path);
     std::filesystem::remove(path);
