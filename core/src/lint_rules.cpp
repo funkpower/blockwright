@@ -561,7 +561,7 @@ void ircFold(const Canvas& canvas, bool ice, std::vector<Finding>& out) {
             if (raw.transparent || raw.ch.isContinuation())
                 continue;
             const Cell c = irc::sentCell(raw, ice, Target::Irc);
-            const bool showsFg = !blankGlyph(c.ch), showsBg = c.ch != Glyph(kFullBlock);
+            const bool showsFg = !blankGlyph(c.ch) || attr::showsOnBlank(c.attrs), showsBg = c.ch != Glyph(kFullBlock);
             const std::uint8_t fg = irc::mircColor(c.fg), bg = irc::mircColor(c.bg);
             if (!((showsFg && fg > 15) || (showsBg && bg > 15)))
                 continue;
