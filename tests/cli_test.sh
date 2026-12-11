@@ -1715,6 +1715,16 @@ expect "render --from irc refuses a project input" 2 '--from irc reads IRC text,
 if [[ -e "$tmp/q.ans" || -e "$tmp/q.png" ]]; then bad "--from irc on a project wrote an output"; else ok "--from irc on a project writes nothing"; fi
 printf 'A\033[31mB\007C\tD\010E\n' >"$tmp/irc-ctl.txt"
 expect "convert --from irc warns of control bytes dropped" 0 'irc-ctl\.txt: 3 control bytes dropped, the first on line 1' -- "$cli" convert --from irc "$tmp/irc-ctl.txt" "$tmp/irc-ctl.ans"
+# (#626) a piece exported, read back and exported again gives the same bytes:
+# its margin sent on mIRC black stays, and its half blocks turn back
+"$cli" export --irc --budget 512 "$data/pieces/ddos-king.ans" "$tmp/irc-rt.a.txt" >/dev/null 2>&1
+"$cli" convert --from irc "$tmp/irc-rt.a.txt" "$tmp/irc-rt.b.ans" >/dev/null 2>&1
+"$cli" export --irc --budget 512 "$tmp/irc-rt.b.ans" "$tmp/irc-rt.c.txt" >/dev/null 2>&1
+if [[ -s "$tmp/irc-rt.a.txt" ]] && cmp -s "$tmp/irc-rt.a.txt" "$tmp/irc-rt.c.txt"; then
+  ok "export --irc, convert --from irc and export --irc again give the same bytes"
+else
+  bad "the IRC round trip of ddos-king changed: $(cmp "$tmp/irc-rt.a.txt" "$tmp/irc-rt.c.txt" 2>&1)"
+fi
 
 echo "$fails failure(s)"
 [[ $fails -eq 0 ]]

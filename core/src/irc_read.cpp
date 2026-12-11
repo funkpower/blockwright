@@ -15,6 +15,9 @@ namespace bw::irc {
 
 namespace {
 
+// mIRC 1, black: the background the encoder sends the margin idiom on.
+constexpr std::uint8_t kMircBlack = 1;
+
 bool hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
 // Six hex digits at `i`.
@@ -137,27 +140,31 @@ constexpr int kSettleTries = 64;
 // it without reaching the cap.
 constexpr std::size_t kScanFirst = 64 * 1024;
 
-// The row's half blocks turned the way an .ans draws them, and then, where
-// both ways would do, the way that writes `line` back as it was read.
-// Text IRC shows the same either way doesn't say which way a cell was, and
-// the encoder, choosing between codes of the same length, keeps to the way
-// it was given; a line it wrote reads back to cells that write it again.
-// A line that lost something can't be written again (`whole` false): only
-// its half blocks are turned. Each encoding takes the row's cells from
-// `budget`, the document's; once it can't, the half blocks stay as turned.
+// The row's half blocks turned the way an .ans draws them, and then the
+// way that writes `line` back as it was read. Text IRC shows the same
+// either way doesn't say which way a cell was, and the encoder, choosing
+// between codes of the same length, keeps to the way it was given; a line
+// it wrote reads back to cells that write it again, a bright background
+// too (the document is iCE). A line that lost something can't be written
+// again (`whole` false): only its half blocks are turned. Each encoding
+// takes the row's cells from `budget`, the document's. A line the search
+// doesn't match, budget spent or tries used up, keeps no bright background
+// it tried: those half blocks go back the .ans way.
 void settle(std::vector<Cell>& row, std::string_view line, const std::vector<ShownCell>& shown, bool whole,
             std::size_t& budget) {
-    std::vector<std::size_t> either;
+    std::vector<std::size_t> halves;
     for (std::size_t x = 0; x < row.size(); ++x) {
-        Cell& c = row[x];
-        if (!otherHalf(c.ch) || (c.attrs & attr::Formatting))
-            continue;
-        if (!low(c.bg) && low(c.fg))
-            turn(c);
-        else if (low(c.bg) == low(c.fg))
-            either.push_back(x);
+        const Cell& c = row[x];
+        if (otherHalf(c.ch) && !(c.attrs & attr::Formatting))
+            halves.push_back(x);
     }
-    if (!whole || either.empty())
+    const auto ansWay = [&row, &halves]() {
+        for (std::size_t x : halves)
+            if (!low(row[x].bg) && low(row[x].fg))
+                turn(row[x]);
+    };
+    ansWay();
+    if (!whole || halves.empty())
         return;
     const auto encode = [&row, &budget]() -> std::optional<std::string> {
         if (budget < row.size()) {
@@ -179,19 +186,40 @@ void settle(std::vector<Cell>& row, std::string_view line, const std::vector<Sho
         std::size_t at = 0;
         while (at + 1 < shown.size() && shown[at].end <= match)
             ++at;
-        std::vector<std::size_t> order = either;
-        std::stable_sort(order.begin(), order.end(), [at](std::size_t a, std::size_t b) {
-            const auto d = [at](std::size_t x) { return x > at ? x - at : at - x; };
+        // A run of adjacent half blocks alike in glyph and colours turns
+        // as one first: the encoder writes such a run as one, so turning
+        // one of its cells alone makes the line longer and never matches.
+        // Then each cell of a longer run alone, as it was before.
+        std::vector<std::pair<std::size_t, std::size_t>> units;  // [first, last]
+        for (std::size_t i = 0; i < halves.size();) {
+            std::size_t j = i;
+            while (j + 1 < halves.size() && halves[j + 1] == halves[j] + 1 && row[halves[j + 1]] == row[halves[i]])
+                ++j;
+            units.emplace_back(halves[i], halves[j]);
+            if (j > i)
+                for (std::size_t k = i; k <= j; ++k)
+                    units.emplace_back(halves[k], halves[k]);
+            i = j + 1;
+        }
+        std::stable_sort(units.begin(), units.end(), [at](const auto& a, const auto& b) {
+            const auto d = [at](const std::pair<std::size_t, std::size_t>& u) {
+                return at < u.first ? u.first - at : at > u.second ? at - u.second : std::size_t(0);
+            };
             return d(a) < d(b);
         });
+        const auto turnUnit = [&row](std::pair<std::size_t, std::size_t> u) {
+            for (std::size_t x = u.first; x <= u.second; ++x)
+                turn(row[x]);
+        };
         bool better = false;
-        for (const std::size_t x : order) {
+        for (const auto& u : units) {
             if (tries-- <= 0)
                 break;
-            turn(row[x]);
+            turnUnit(u);
             const std::optional<std::string> next = encode();
             if (!next) {
-                turn(row[x]);
+                turnUnit(u);
+                ansWay();
                 return;
             }
             const std::size_t m = next->size() == line.size() ? common(*next, line) : 0;
@@ -200,10 +228,32 @@ void settle(std::vector<Cell>& row, std::string_view line, const std::vector<Sho
                 better = true;
                 break;
             }
-            turn(row[x]);
+            turnUnit(u);
         }
         if (!better)
             break;
+    }
+    if (match < line.size())
+        ansWay();
+}
+
+// The row's margin kept. The encoder drops a row's trailing black spaces,
+// which a client shows on its own background, and writes the margin idiom
+// (black cells ending on a black █) as spaces on mIRC 1, which read back as
+// those same black spaces. So the last of the trailing spaces that was sent
+// on mIRC 1 reads as a black █, and the row writes its margin again. A row
+// that ends on the client's own background sent no margin and gets none.
+void margin(std::vector<Cell>& row, const std::vector<bool>& sentBlack) {
+    const Color black = Color::indexed(Black);
+    for (std::size_t x = row.size(); x-- > 0;) {
+        Cell& c = row[x];
+        if (c.ch != Glyph(U' ') || c.bg != black || attr::showsOnBlank(c.attrs))
+            return;
+        if (sentBlack[x]) {
+            c.ch = Glyph(U'█');
+            c.fg = black;
+            return;
+        }
     }
 }
 
@@ -267,6 +317,9 @@ AnsiDocument readIrcText(std::string_view text, const TextReadOptions& opts) {
 
         std::vector<Cell> row;
         row.reserve(std::min<std::size_t>(shown.size(), kMaxColumns));
+        // the cells sent as plain spaces on mIRC 1, the margin idiom's black
+        std::vector<bool> sentBlack;
+        sentBlack.reserve(row.capacity());
         bool tab = false;  // a TAB read as spaces: the line won't write again as it was
         for (const ShownCell& s : shown) {
             if (int(row.size()) == kMaxColumns) {
@@ -295,13 +348,16 @@ AnsiDocument readIrcText(std::string_view text, const TextReadOptions& opts) {
                 // is a stop)
                 tab = true;
                 c.ch = Glyph(U' ');
-                do
+                do {
                     row.push_back(c);
-                while (row.size() % 8);
+                    sentBlack.push_back(!s.reversed && s.cell.bg == kMircBlack && !c.attrs);
+                } while (row.size() % 8);
                 continue;
             }
             row.push_back(c);
+            sentBlack.push_back(c.ch == Glyph(U' ') && !s.reversed && s.cell.bg == kMircBlack && !c.attrs);
         }
+        margin(row, sentBlack);
         settle(row, line, shown, !tab && losses(irc) == lostBefore && !dl.marksDropped && !dl.poolRefused, budget);
         rows.push_back(std::move(row));
     }

@@ -101,6 +101,166 @@ TEST_CASE("every golden IRC file reads back to cells export --irc writes byte fo
     }
 }
 
+TEST_CASE("every piece and golden .ans exported to IRC reads back to cells that write it again", "[irc][read]") {
+    std::vector<fs::path> files;
+    for (const char* dir : {"pieces", "golden"})
+        for (const auto& e : fs::directory_iterator(dataDir() / dir))
+            if (e.path().extension() == ".ans")
+                files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    REQUIRE(files.size() >= 15);
+    for (const fs::path& f : files) {
+        DYNAMIC_SECTION(f.parent_path().filename().string() << "/" << f.filename().string()) {
+            const std::vector<std::string> first = irc::exportCanvas(parseAnsi(readFile(f)).canvas);
+            const std::string text = irc::joinLines(first);
+            const AnsiDocument doc = irc::readIrcText(text);
+            CHECK_FALSE(doc.readLoss.lossy());
+            const std::vector<std::string> again = irc::exportCanvas(doc.canvas);
+            REQUIRE(again.size() == first.size());
+            for (std::size_t i = 0; i < first.size(); ++i) {
+                INFO("line " << i + 1);
+                CHECK(again[i] == first[i]);
+            }
+        }
+    }
+}
+
+TEST_CASE("trailing spaces sent on mIRC black read as the margin idiom and write again", "[irc][read]") {
+    SECTION("^C4,1 then three spaces before ^O: the last reads as a black █") {
+        const std::string line = "\x03" "4,1▄   \x0f";
+        const auto r = row0(line);
+        REQUIRE(r.size() == 4);
+        CHECK(r[0] == cell(U'▄', Color::indexed(LightRed), kBlack));
+        CHECK(r[1] == cell(U' ', Color::indexed(LightRed), kBlack));
+        CHECK(r[2] == cell(U' ', Color::indexed(LightRed), kBlack));
+        CHECK(r[3] == cell(U'█', kBlack, kBlack));
+        CHECK(irc::joinLines(irc::exportCanvas(irc::readIrcText(line + "\n").canvas)) == line + "\n");
+    }
+    SECTION("at the line's end, without ^O: written again with its ^O") {
+        const std::string line = "\x03" "4,1▄  ";
+        const auto r = row0(line);
+        REQUIRE(r.size() == 3);
+        CHECK(r[2] == cell(U'█', kBlack, kBlack));
+        CHECK(irc::joinLines(irc::exportCanvas(irc::readIrcText(line + "\n").canvas)) == line + "\x0f\n");
+    }
+    SECTION("the margin cells the encoder wrote from an .ans row ending on a black █") {
+        std::vector<Cell> cells{cell(U'▄', Color::indexed(LightRed), kBlack), cell(U' ', kGrey, kBlack),
+                                cell(U' ', kGrey, kBlack), cell(U'█', kBlack, kBlack)};
+        const std::string line = irc::encodeRow(cells);
+        CHECK(line.ends_with("   \x0f"));
+        CHECK(irc::joinLines(irc::exportCanvas(irc::readIrcText(line + "\n").canvas)) == line + "\n");
+    }
+    SECTION("plain spaces with no ^C: the client's own background, still trimmed") {
+        const auto r = row0("x   ");
+        REQUIRE(r.size() == 4);
+        CHECK(r[3] == cell(U' ', kGrey, kBlack));
+        const std::vector<Cell> x{cell(U'x', kGrey, kBlack)};
+        CHECK(irc::joinLines(irc::exportCanvas(irc::readIrcText("x   \n").canvas)) == irc::encodeRow(x) + "\n");
+    }
+    SECTION("spaces after ^O, or on ^C99 or ^C alone, are the client's own: no margin") {
+        for (const std::string line : {"\x03" "4,1▄\x0f   ", "\x03" "4,99▄   ", "\x03" "4,1▄\x03   "}) {
+            INFO(line);
+            const auto r = row0(line);
+            REQUIRE(r.size() == 4);
+            CHECK(r[3].ch == Glyph(U' '));
+        }
+    }
+    SECTION("a margin sent on mIRC 1 before trailing spaces in the client's own: the last sent cell") {
+        const auto r = row0("\x03" "4,1▄ \x0f  ");
+        REQUIRE(r.size() == 4);
+        CHECK(r[1] == cell(U'█', kBlack, kBlack));
+        CHECK(r[2].ch == Glyph(U' '));
+        CHECK(r[3].ch == Glyph(U' '));
+    }
+    SECTION("an underlined space, which the encoder keeps, is left as it was") {
+        const auto r = row0("\x03" "4,1▄ \x1f \x1f");
+        REQUIRE(r.size() == 3);
+        CHECK(r[1] == cell(U' ', Color::indexed(LightRed), kBlack));
+        CHECK(r[2] == cell(U' ', Color::indexed(LightRed), kBlack, attr::Underline));
+    }
+}
+
+TEST_CASE("a run of like half blocks turns as one to write its line again", "[irc][read]") {
+    // mIRC 15 on 14 is grey on dark grey: the .ans way puts the bright one in
+    // the foreground, ▐ in dark grey on grey, and turning one cell of the run
+    // alone writes a longer line, so the run turns back as one
+    const Color grey = Color::indexed(Grey), dark = Color::indexed(DarkGrey);
+    SECTION("▌▌▌▌ in grey on dark grey") {
+        std::vector<Cell> cells{cell(U'x', Color::indexed(Green), Color::indexed(Blue))};
+        for (int k = 0; k < 4; ++k)
+            cells.push_back(cell(U'▌', grey, dark));
+        cells.push_back(cell(U' ', Color::indexed(Magenta), Color::indexed(Magenta)));
+        cells.push_back(cell(U'y', Color::indexed(White), Color::indexed(Brown)));
+        const std::string line = irc::encodeRow(cells);
+        CHECK(line.find("\x03" "15,14▌▌▌▌") != std::string::npos);
+        CHECK(irc::joinLines(irc::exportCanvas(irc::readIrcText(line + "\n").canvas)) == line + "\n");
+    }
+    SECTION("▐▐▐▐ in dark grey on grey") {
+        std::vector<Cell> cells{cell(U'x', Color::indexed(Green), Color::indexed(Blue))};
+        for (int k = 0; k < 4; ++k)
+            cells.push_back(cell(U'▐', dark, grey));
+        cells.push_back(cell(U' ', Color::indexed(Magenta), Color::indexed(Magenta)));
+        cells.push_back(cell(U'y', Color::indexed(White), Color::indexed(Brown)));
+        const std::string line = irc::encodeRow(cells);
+        CHECK(irc::joinLines(irc::exportCanvas(irc::readIrcText(line + "\n").canvas)) == line + "\n");
+    }
+}
+
+TEST_CASE("a line the search can't match keeps every half block the .ans way", "[irc][read]") {
+    // mIRC 15 on 14 is grey on dark grey, a bright background; the .ans way
+    // is ▐ in dark grey on grey. A stray bare ^C and a missing ^O cost a
+    // byte each, so the encoding is the line's length but never the line.
+    const Color grey = Color::indexed(Grey), dark = Color::indexed(DarkGrey);
+    const auto brightBackgrounds = [](const Canvas& c) {
+        int n = 0;
+        for (int y = 0; y < c.height(); ++y)
+            for (int x = 0; x < c.width(); ++x) {
+                const Cell& k = c.at(x, y);
+                if ((k.ch == Glyph(U'▌') || k.ch == Glyph(U'▐') || k.ch == Glyph(U'▀') || k.ch == Glyph(U'▄')) &&
+                    k.bg.isIndexed() && k.bg.index >= 8)
+                    ++n;
+            }
+        return n;
+    };
+    SECTION("one line") {
+        const std::string line = "\x03" "15,14▌\x03\x03" "4,1x ";
+        const AnsiDocument doc = irc::readIrcText(line + "\n");
+        const std::vector<std::string> out = irc::exportCanvas(doc.canvas);
+        REQUIRE(out.size() == 1);
+        CHECK(out[0].size() == line.size());
+        CHECK(out[0] != line);
+        CHECK(doc.canvas.at(0, 0) == cell(U'▐', dark, grey));
+        CHECK(brightBackgrounds(doc.canvas) == 0);
+    }
+    SECTION("many lines, between lines the encoder wrote") {
+        std::string unmatched;
+        for (int k = 0; k < 32; ++k)
+            unmatched += "\x03" "4,1x\x03" "15,14▌";
+        unmatched += "\x03\x03" "4,1x ";
+        std::vector<Cell> cells{cell(U'x', Color::indexed(Green), Color::indexed(Blue))};
+        for (int k = 0; k < 4; ++k)
+            cells.push_back(cell(U'▌', grey, dark));
+        cells.push_back(cell(U'y', Color::indexed(White), Color::indexed(Brown)));
+        const std::string written = irc::encodeRow(cells);
+        const std::string text = unmatched + "\n" + written + "\n" + unmatched + "\n" + unmatched + "\n" + written +
+                                 "\n" + unmatched + "\n";
+        const AnsiDocument doc = irc::readIrcText(text);
+        const std::vector<std::string> out = irc::exportCanvas(doc.canvas);
+        REQUIRE(out.size() == 6);
+        for (int y : {0, 2, 3, 5}) {
+            INFO("line " << y);
+            CHECK(out[std::size_t(y)].size() == unmatched.size());
+            CHECK(out[std::size_t(y)] != unmatched);
+            for (int x = 1; x < 64; x += 2)
+                CHECK(doc.canvas.at(x, y) == cell(U'▐', dark, grey));
+        }
+        // the lines the encoder wrote keep their bright background and write again
+        CHECK(out[1] == written);
+        CHECK(out[4] == written);
+        CHECK(brightBackgrounds(doc.canvas) == 8);
+    }
+}
+
 TEST_CASE("colour codes read as palette colours, mIRC RGB and the client's own", "[irc][read]") {
     SECTION("0-15 are the palette colours of the same name") {
         // ^C4,2 is light red on blue; ^C0,1 white on black; ^C15,14 grey on dark grey
@@ -461,6 +621,12 @@ TEST_CASE("a TAB reads as spaces to the next stop and other control bytes are dr
         CHECK(doc.canvas.at(8, 0).ch == Glyph(U'c'));
         CHECK(doc.canvas.at(8, 1).ch == Glyph(U'z'));
         CHECK_FALSE(doc.readLoss.lossy());
+    }    SECTION("a TAB's spaces on mIRC 1 count as sent there: the margin █ is the line's last cell") {
+        const AnsiDocument doc = irc::readIrcText("\x03" "0,1 x \t\n");
+        REQUIRE(doc.canvas.width() == 8);
+        for (int x = 2; x < 7; ++x)
+            CHECK(doc.canvas.at(x, 0).ch == Glyph(U' '));
+        CHECK(doc.canvas.at(7, 0) == cell(U'█', kBlack, kBlack));
     }
 }
 
