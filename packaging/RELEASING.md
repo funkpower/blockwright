@@ -244,6 +244,30 @@ as in [README.md § Flatpak](README.md#flatpak). Upload
 `blockwright-<version>-x86_64.flatpak` and its `.sha256`. Nothing goes to
 Flathub.
 
+Before uploading them, check that both start on a clean Ubuntu 24.04, one
+container at a time (docker or podman, with network):
+
+```sh
+scripts/check-launch appimage dist/blockwright-<version>-x86_64.AppImage
+scripts/check-launch flatpak dist/blockwright-<version>-x86_64.flatpak
+```
+
+Each starts a new `ubuntu:24.04` container with no display and runs the
+package as a user who isn't root, with `QT_QPA_PLATFORM=offscreen`: the
+AppImage with only the libraries [README.md § AppImage](README.md#appimage)
+says a minimal system provides, with `--appimage-extract-and-run` and
+extracted; the Flatpak installed into a per-user installation, with its
+runtime from Flathub. It checks that `blockwright --version` and
+`blockwright-cli --version` report the version in the file's name and the
+commit of the tag `v<version>` (`--commit` names another), that the editor
+opens a piece offscreen, takes a picture of its window (`--screenshot`) and
+exits 0, that `blockwright-cli render` writes a PNG, and that `ldd` finds
+every library of the package's programs and libraries. It prints each check
+and one `PASS` or `FAIL` line per artifact; it exits 0 when every check
+passes, 1 when one fails, 2 on a usage error and 3 when it couldn't run
+(no container engine, or the image or a package couldn't be fetched).
+`--help` gives the details. It isn't run in CI.
+
 ## 6. macOS (dmg and Homebrew cask)
 
 On a Mac at the tag, with Qt 6.8.3 (an LTS release that runs on macOS 12, the
@@ -270,7 +294,9 @@ and runs the suite under wine; every step must pass.
   and `blockwright-cli --version`, and open Help > Manual, which opens in the
   help window, not the browser: `yay -S blockwright` on Arch, the dmg and
   `brew install --cask funkpower/tap/blockwright` on a Mac, the MSI on
-  Windows, the AppImage (`--version` and `--cli --version`) on a current Linux,
+  Windows, the AppImage (`--version` and `--cli --version`) on a current Linux
+  (`scripts/check-launch` on both release assets, downloaded from the release,
+  checks the AppImage and the Flatpak on Ubuntu 24.04 as in section 5),
   `sudo add-apt-repository ppa:funkpower/blockwright && sudo apt install blockwright`
   on Ubuntu 26.04, and
   `sudo dnf copr enable funkpower/blockwright && sudo dnf install blockwright`

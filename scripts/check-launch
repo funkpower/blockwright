@@ -1,0 +1,390 @@
+#!/bin/sh
+# Launch check of the AppImage or the Flatpak on a clean Ubuntu 24.04 container.
+#
+#   scripts/check-launch [--version VERSION] [--commit COMMIT] [--image IMAGE]
+#                        <appimage|flatpak> ARTIFACT
+#
+#   appimage   ARTIFACT is blockwright-<version>-x86_64.AppImage
+#              (scripts/package-appimage)
+#   flatpak    ARTIFACT is blockwright-<version>-x86_64.flatpak
+#              (scripts/package-flatpak)
+#   --version  the version both programs must report (default: the one in
+#              ARTIFACT's name)
+#   --commit   the commit they must report, as a hash or a ref (default: the
+#              tag v<version> where this repository has it, else any commit)
+#   --image    the container image (default ubuntu:24.04)
+#
+# Starts a new container from the image (docker, or podman where there is no
+# docker; BW_CONTAINER names one), with no display, and runs the package
+# there as a user who is not root, with QT_QPA_PLATFORM=offscreen:
+#
+# - appimage: installs only the libraries packaging/README.md § AppImage says
+#   a minimal system must provide (libgl1, libegl1, libfontconfig1,
+#   libx11-xcb1, libwayland-client0), then runs the AppImage with
+#   --appimage-extract-and-run (containers have no FUSE) and, extracted with
+#   --appimage-extract, its AppRun. Each way: blockwright --version and
+#   blockwright-cli --version (--cli) report VERSION and the commit, the
+#   editor opens tests/data/golden/tux.ans in its main window, takes a picture
+#   of it (--screenshot) and exits 0, and blockwright-cli render writes a
+#   PNG of the piece. Then ldd finds every library each ELF file in the
+#   extracted tree needs.
+# - flatpak: installs flatpak and starts a system bus (Ubuntu's flatpak asks
+#   it about parental controls), adds Flathub to a per-user installation and
+#   installs the bundle there, which fetches its runtime from Flathub. Then
+#   the same checks through flatpak run, and ldd inside the sandbox on every
+#   ELF file in the app's /app.
+#
+# The container gets network (Ubuntu's archive, Flathub). The Flatpak's
+# sandbox (bubblewrap) needs user namespaces and its own /proc in the
+# container, so the flatpak check runs it with seccomp, AppArmor and the
+# masked /proc paths unconfined. systempaths=unconfined also drops the
+# read-only mounts over /proc/sys, /proc/sysrq-trigger, /proc/bus and
+# /proc/irq, so the Flatpak's container can write there.
+#
+# Every step in the container has a time limit (timeout from GNU coreutils,
+# which the Ubuntu image has; the host side needs none): a program that hangs
+# fails its check, a setup step that hangs (apt-get, adding Flathub, installing
+# the bundle) ends the run with exit 3. Ctrl-C, SIGTERM and SIGHUP stop the
+# run and remove the container and the temporary directory; SIGKILL can't be
+# caught and leaves them (docker rm -f check-launch-<pid>).
+#
+# Each check is printed on stderr as it runs (ok / FAIL), and one line on
+# stdout sums the artifact up:
+#   PASS appimage blockwright-0.1.2-x86_64.AppImage on ubuntu:24.04: 0.1.2 (fb62a10), 10 checks
+#   FAIL flatpak blockwright-0.1.2-x86_64.flatpak on ubuntu:24.04: 2 of 6 failed: ...
+#
+# Exit status: 0 every check passed, 1 a check failed, 2 usage, 3 the check
+# couldn't run (no container engine, the image or a package couldn't be
+# fetched).
+
+usage() { sed -n '2,/^$/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-0}"; }
+die() { echo "check-launch: $*" >&2; exit 3; }
+misuse() {
+  echo "check-launch: $*" >&2
+  echo "usage: scripts/check-launch [--version VERSION] [--commit COMMIT] [--image IMAGE] <appimage|flatpak> ARTIFACT (see --help)" >&2
+  exit 2
+}
+app_id=online.pumpin.funkpower.blockwright
+flathub=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+# --- In the container -------------------------------------------------------
+# --inside KIND ARTIFACT VERSION COMMIT runs as root in the container: it
+# installs what KIND needs and runs --checks as the user bw. --checks prints
+# each check on stderr and the summary line's tail on stdout. Neither is
+# meant to be run by hand (BW_CHECK_DIR and BW_CHECK_TIMEOUT, in seconds, stand
+# in for /check and the time limits in tests).
+
+# timeout's status when it stopped the command: 124, or 137 after SIGKILL
+timed_out() { [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; }
+
+inside() {
+  kind=$1 artifact=$2 version=$3 commit=$4
+  export DEBIAN_FRONTEND=noninteractive
+  log=/tmp/setup.log
+  t_setup=${BW_CHECK_TIMEOUT:-1200}
+  case $kind in
+    appimage) pkgs="libgl1 libegl1 libfontconfig1 libx11-xcb1 libwayland-client0" ;;
+    flatpak) pkgs="flatpak ca-certificates dbus" ;;
+  esac
+  echo "== $(. /etc/os-release && echo "$PRETTY_NAME"): apt-get install $pkgs" >&2
+  # shellcheck disable=SC2086
+  timeout -k 5 "$t_setup" sh -c 'apt-get update && apt-get install -y --no-install-recommends "$@"' sh $pkgs >"$log" 2>&1
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    tail -n 20 "$log" >&2
+    if timed_out "$rc"; then echo "apt-get install $pkgs timed out after ${t_setup}s"; else echo "apt-get install $pkgs failed"; fi
+    exit 3
+  fi
+  # Ubuntu's flatpak asks malcontent, over the system bus, for parental
+  # controls before it installs an app, and fails with no bus to ask.
+  if [ "$kind" = flatpak ]; then
+    mkdir -p /run/dbus && dbus-daemon --system --fork >/dev/null || { echo "no system bus"; exit 3; }
+  fi
+  useradd -m bw || exit 3
+  exec runuser -u bw -- sh "$0" --checks "$kind" "$artifact" "$version" "$commit"
+}
+
+checks() {
+  kind=$1 artifact=$2 version=$3 commit=$4
+  tmp=$(mktemp -d) || exit 3
+  cd "$tmp" || exit 3
+  checkdir=${BW_CHECK_DIR:-/check}
+  t_run=${BW_CHECK_TIMEOUT:-60} t_ldd=${BW_CHECK_TIMEOUT:-300} t_setup=${BW_CHECK_TIMEOUT:-1200}
+  export QT_QPA_PLATFORM=offscreen LC_ALL=C.UTF-8
+  export XDG_RUNTIME_DIR="$tmp/xdg"
+  mkdir -m 700 "$XDG_RUNTIME_DIR"
+  n=0 failed=0 failures=''
+  ok() { n=$((n + 1)); echo "ok   $1" >&2; }
+  bad() {
+    n=$((n + 1)) failed=$((failed + 1)) failures="$failures${failures:+; }$1"
+    echo "FAIL $1" >&2
+    [ -z "${2-}" ] || printf '%s\n' "$2" | sed -n '1,15s/^/     /p' >&2
+  }
+
+  # The editor opens the piece in its main window, takes one picture of
+  # the window and exits.
+  cp "$checkdir/tux.ans" "$tmp/" || exit 3
+  cat >"$tmp/steps.json" <<'EOF'
+{"version": 1, "start": {"file": "tux.ans"}, "window": [800, 600],
+ "steps": [{"name": "window", "action": "deselect", "screenshot": {}}]}
+EOF
+
+  # The first line of --version: "<program> <version> (<commit>)", the
+  # commit a prefix of the expected one or the other way round.
+  version_line=
+  check_version() {  # <label> <program> <command...>
+    label=$1 prog=$2
+    shift 2
+    out=$(timeout -k 5 "$t_run" "$@" --version 2>&1)
+    rc=$?
+    if timed_out "$rc"; then
+      bad "$label: $prog --version timed out after ${t_run}s"
+      return
+    fi
+    line=$(printf '%s\n' "$out" | grep "^$prog " | head -n 1)
+    got_version=$(printf '%s\n' "$line" | sed -n "s/^$prog \\([^ ]*\\) (\\([0-9a-f]*\\))\$/\\1/p")
+    got_commit=$(printf '%s\n' "$line" | sed -n "s/^$prog \\([^ ]*\\) (\\([0-9a-f]*\\))\$/\\2/p")
+    if [ "$rc" -ne 0 ] || [ "$got_version" != "$version" ] || [ "${#got_commit}" -lt 7 ]; then
+      bad "$label: $prog --version (exit $rc) is not $version (<commit>)" "$(printf '%s\n' "$out" | head -n 2)"
+      return
+    fi
+    case $commit in
+      any) ;;
+      "$got_commit"*) ;;
+      *) case $got_commit in
+           "$commit"*) ;;
+           *) bad "$label: $prog --version names commit $got_commit, not $commit"; return ;;
+         esac ;;
+    esac
+    ok "$label: $line"
+    version_line=${line#"$prog "}
+  }
+  is_png() { [ -s "$1" ] && [ "$(od -An -c -j1 -N3 "$1" | tr -d ' \n')" = PNG ]; }
+  check_window() {  # <label> <dir> <command...>: the editor, a picture into <dir>
+    label=$1 dir=$2
+    shift 2
+    rm -rf "$dir"
+    out=$(timeout -k 5 "$t_run" "$@" --screenshot "$tmp/steps.json" -o "$dir" 2>&1)
+    rc=$?
+    if timed_out "$rc"; then
+      bad "$label: the editor timed out after ${t_run}s"
+    elif [ "$rc" -eq 0 ] && is_png "$dir/01-window.png"; then
+      ok "$label: the editor opens tux.ans offscreen, takes a picture of its window and exits 0"
+    else
+      bad "$label: the editor (exit $rc) made no picture of its window" "$out"
+    fi
+  }
+  check_render() {  # <label> <png> <command...>: blockwright-cli
+    label=$1 png=$2
+    shift 2
+    rm -f "$png"
+    out=$(timeout -k 5 "$t_run" "$@" render "$tmp/tux.ans" "$png" 2>&1)
+    rc=$?
+    if timed_out "$rc"; then
+      bad "$label: blockwright-cli render timed out after ${t_run}s"
+    elif [ "$rc" -eq 0 ] && is_png "$png"; then
+      ok "$label: blockwright-cli render tux.ans writes a PNG ($(wc -c <"$png" | tr -d ' ') bytes)"
+    else
+      bad "$label: blockwright-cli render (exit $rc) wrote no PNG" "$out"
+    fi
+  }
+  # ldd on every ELF file under a directory, in a shell <sh...> starts
+  check_ldd() {  # <label> <dir> <sh...>
+    label=$1 dir=$2
+    shift 2
+    # shellcheck disable=SC2016
+    out=$(timeout -k 5 "$t_ldd" "$@" -c '
+      find "$1" -type f \( -name "*.so*" -o -perm -u+x \) | while IFS= read -r f; do
+        [ "$(head -c 4 "$f" | od -An -c | tr -d " ")" = 177ELF ] || continue
+        echo "ELF $f"
+        ldd "$f" 2>&1 | sed -n "s|^[[:space:]]*\([^ ]*\) => not found.*|MISSING ${f#"$1"/}: \1|p; s|^[[:space:]]*\(.*version .* not found.*\)|MISSING ${f#"$1"/}: \1|p"
+      done' sh "$dir" 2>&1)
+    rc=$?
+    if timed_out "$rc"; then
+      bad "$label: ldd under $dir timed out after ${t_ldd}s"
+      return
+    fi
+    elves=$(printf '%s\n' "$out" | grep -c '^ELF ')
+    missing=$(printf '%s\n' "$out" | sed -n 's/^MISSING //p')
+    if [ "$elves" -eq 0 ]; then
+      bad "$label: ldd found no ELF files under $dir" "$out"
+    elif [ -n "$missing" ]; then
+      bad "$label: libraries or symbol versions not found" "$missing"
+    else
+      ok "$label: ldd finds every library of the $elves ELF files under $dir"
+    fi
+  }
+
+  case $kind in
+    appimage)
+      # AppImageLauncher's binfmt_misc handler, registered on a host,
+      # applies in its containers too and runs every AppImage under its own
+      # path. It matches the magic bytes at offset 8, which the runtime never
+      # reads: run a copy without them.
+      app=$tmp/$(basename "$artifact")
+      cp "$artifact" "$app" && chmod +x "$app" || exit 3
+      [ "$(od -An -c -j8 -N2 "$app" | tr -d ' \n')" = AI ] &&
+        printf '\0\0\0' | dd of="$app" bs=1 seek=8 conv=notrunc 2>/dev/null
+      check_version "extract-and-run" blockwright "$app" --appimage-extract-and-run
+      check_version "extract-and-run" blockwright-cli "$app" --appimage-extract-and-run --cli
+      check_window "extract-and-run" "$tmp/shots" "$app" --appimage-extract-and-run
+      check_render "extract-and-run" "$tmp/tux.png" "$app" --appimage-extract-and-run --cli
+      if timeout -k 5 "$t_run" "$app" --appimage-extract >/dev/null 2>&1 && [ -x "$tmp/squashfs-root/AppRun" ]; then
+        ok "--appimage-extract writes squashfs-root/AppRun"
+        root=$tmp/squashfs-root
+        check_version "extracted" blockwright "$root/AppRun"
+        check_version "extracted" blockwright-cli "$root/AppRun" --cli
+        check_window "extracted" "$tmp/shots2" "$root/AppRun"
+        check_render "extracted" "$tmp/tux2.png" "$root/AppRun" --cli
+        check_ldd "extracted" "$root" sh
+      else
+        bad "--appimage-extract left no squashfs-root/AppRun"
+      fi
+      ;;
+    flatpak)
+      out=$(timeout -k 5 "$t_setup" flatpak --user remote-add --if-not-exists flathub "$flathub" 2>&1)
+      rc=$?
+      if [ "$rc" -ne 0 ]; then
+        echo "flatpak remote-add flathub: $out" >&2
+        if timed_out "$rc"; then echo "adding flathub timed out after ${t_setup}s"; else echo "flathub couldn't be added"; fi
+        exit 3
+      fi
+      echo "== flatpak install --user $(basename "$artifact") (and its runtime from Flathub)" >&2
+      out=$(timeout -k 5 "$t_setup" flatpak --user install -y --noninteractive --bundle "$artifact" 2>&1)
+      rc=$?
+      if timed_out "$rc"; then
+        echo "flatpak install: $(printf '%s\n' "$out" | tail -n 5)" >&2
+        echo "flatpak install --user --bundle timed out after ${t_setup}s"
+        exit 3
+      elif [ "$rc" -eq 0 ]; then
+        ok "flatpak install --user --bundle $(basename "$artifact")"
+      else
+        bad "flatpak install --user --bundle $(basename "$artifact")" "$(printf '%s\n' "$out" | tail -n 15)"
+        echo "$failed of $n failed: $failures"
+        exit 1
+      fi
+      set -- flatpak run --user --filesystem="$tmp" --env=QT_QPA_PLATFORM=offscreen
+      check_version "flatpak run" blockwright "$@" "$app_id"
+      check_version "flatpak run" blockwright-cli "$@" --command=blockwright-cli "$app_id"
+      check_window "flatpak run" "$tmp/shots" "$@" "$app_id"
+      check_render "flatpak run" "$tmp/tux.png" "$@" --command=blockwright-cli "$app_id"
+      check_ldd "flatpak run" /app flatpak run --user --command=sh "$app_id"
+      ;;
+  esac
+
+  if [ "$failed" -eq 0 ]; then
+    echo "$version_line, $n checks"
+    exit 0
+  fi
+  echo "$failed of $n failed: $failures"
+  exit 1
+}
+
+case ${1-} in
+  --inside) shift; [ $# -eq 4 ] || exit 3; inside "$@" ;;
+  --checks) shift; [ $# -eq 4 ] || exit 3; checks "$@" ;;
+esac
+
+# --- On the host -------------------------------------------------------------
+
+version='' commit='' image=ubuntu:24.04 kind='' artifact=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --version|--commit|--image)
+      [ $# -ge 2 ] || misuse "$1 needs a value"
+      case $1 in
+        --version) version=$2 ;;
+        --commit) commit=$2 ;;
+        --image) image=$2 ;;
+      esac
+      shift 2 ;;
+    -h|--help) usage ;;
+    -*) misuse "unknown option $1" ;;
+    *)
+      if [ -z "$kind" ]; then
+        kind=$1
+      elif [ -z "$artifact" ]; then
+        artifact=$1
+      else
+        misuse "one artifact at a time"
+      fi
+      shift ;;
+  esac
+done
+case $kind in
+  appimage) suffix=AppImage ;;
+  flatpak) suffix=flatpak ;;
+  '') misuse "no package kind" ;;
+  *) misuse "'$kind' is not appimage or flatpak" ;;
+esac
+[ -n "$artifact" ] || misuse "no artifact"
+[ -f "$artifact" ] || { echo "check-launch: $artifact: no such file" >&2; exit 2; }
+name=$(basename "$artifact")
+if [ -z "$version" ]; then
+  version=$(printf '%s\n' "$name" | sed -n "s/^blockwright-\\([0-9][0-9.]*\\)-x86_64\\.$suffix\$/\\1/p")
+  [ -n "$version" ] || { echo "check-launch: $name: no version in its name (blockwright-<version>-x86_64.$suffix); pass --version" >&2; exit 2; }
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(dirname "$here")
+if [ -n "$commit" ]; then
+  # a ref this repository knows becomes its hash; anything else must be hex
+  full=$(git -C "$repo" rev-parse --verify -q "$commit^{commit}" 2>/dev/null)
+  if [ -n "$full" ]; then
+    commit=$full
+  else
+    case $commit in
+      *[!0-9a-f]*|??????|?????|????|???|??|?)
+        echo "check-launch: --commit $commit is no commit here nor a hash of 7 or more hex digits" >&2; exit 2 ;;
+    esac
+  fi
+else
+  commit=$(git -C "$repo" rev-parse --verify -q "v$version^{commit}" 2>/dev/null) || commit=any
+  [ -n "$commit" ] || commit=any
+fi
+data=$repo/tests/data/golden/tux.ans
+[ -f "$data" ] || die "no $data"
+
+engine=${BW_CONTAINER:-}
+if [ -z "$engine" ]; then
+  for e in docker podman; do
+    command -v "$e" >/dev/null 2>&1 && { engine=$e; break; }
+  done
+fi
+[ -n "$engine" ] && command -v "$engine" >/dev/null 2>&1 || die "no docker or podman on PATH"
+
+work='' pid=''
+container=check-launch-$$
+cleanup() {
+  [ -z "$pid" ] || kill "$pid" 2>/dev/null
+  "$engine" rm -f "$container" >/dev/null 2>&1
+  [ -z "$work" ] || rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-launch.XXXXXX") || die "mktemp failed"
+# What the container sees as /check, read-only
+mkdir "$work/check" && cp "$artifact" "$work/check/$name" && cp "$0" "$work/check/check-launch" &&
+  cp "$data" "$work/check/tux.ans" && chmod -R a+rX "$work" || die "copying into $work failed"
+
+extra=
+[ "$kind" = flatpak ] &&
+  extra="--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined"
+echo "== $kind $name on $image ($engine), expecting $version ($commit)" >&2
+# shellcheck disable=SC2086
+# In the background and waited for, so a signal reaches the trap at once: a
+# shell runs a trap only after its foreground command ends.
+"$engine" run --rm --name "$container" --cpus 2 --memory 4g $extra \
+  -v "$work/check":/check:ro "$image" \
+  sh /check/check-launch --inside "$kind" "/check/$name" "$version" "$commit" >"$work/result" &
+pid=$!
+wait "$pid"
+rc=$?
+pid=''
+result=$(tail -n 1 "$work/result")
+case $rc in
+  0) echo "PASS $kind $name on $image: $result"; exit 0 ;;
+  1) echo "FAIL $kind $name on $image: $result"; exit 1 ;;
+  *) echo "ERROR $kind $name on $image: ${result:-the container exited $rc}"; exit 3 ;;
+esac

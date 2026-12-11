@@ -274,6 +274,13 @@ system, and checks that every bundled library has its notice; with
 `-DBW_APPIMAGE=<file>`, `ctest` runs it as the `appimage` test, which skips
 the Wayland run where weston isn't installed. `appimage_apprun` tests `packaging/linux/AppRun`.
 
+`scripts/check-launch appimage <AppImage>` runs it on a clean Ubuntu 24.04
+container with only the five libraries above installed: `--version` of both
+programs, the editor offscreen (`--screenshot`), `blockwright-cli render`,
+each through `--appimage-extract-and-run` and from the extracted tree, and
+`ldd` on every ELF file in it ([RELEASING.md § 5](RELEASING.md#5-appimage)).
+On 0.1.2 nothing was missing.
+
 ### Flatpak
 
 `packaging/flatpak/online.pumpin.funkpower.blockwright.yml` builds
@@ -318,6 +325,22 @@ with the release tarball and its sha256, as the comment there shows. The
 static check `flatpak_manifest` (and `flatpak_manifest_self_test`, which
 breaks copies of the manifest) runs in `ctest` without network. The app is
 not on Flathub.
+
+`scripts/check-launch flatpak <bundle>` installs the bundle into a per-user
+installation on a clean Ubuntu 24.04 container and runs the same checks as
+for the AppImage through `flatpak run`, with `ldd` in the sandbox on every
+ELF file in `/app`. Ubuntu's `flatpak` asks malcontent, over the system bus,
+about parental controls before it installs an app, and fails with "Could
+not connect" where there is no system bus (a container): the check starts
+one. The sandbox needs user namespaces and its own `/proc`, so the check
+runs that container with seccomp, AppArmor and the masked `/proc` paths
+unconfined (`systempaths=unconfined` also drops the read-only mounts over
+`/proc/sys`, `/proc/sysrq-trigger`, `/proc/bus` and `/proc/irq`, so the
+container can write there). Every step in the container has a time limit
+(`timeout` from GNU coreutils): a program that hangs fails its check, a
+setup step that hangs ends the run with exit 3. `ldd` also fails on a
+`version 'GLIBC_…' not found` line, not only on `=> not found`. Ctrl-C,
+SIGTERM and SIGHUP remove the container and the temporary directory.
 
 ## FreeBSD
 
