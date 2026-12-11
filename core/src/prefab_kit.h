@@ -63,10 +63,39 @@ struct Pixels {
     Canvas cells(bool ice) const;
 };
 
+// Lowers `rungs` (a w x h grid, row by row) until no two cells side by side
+// in a row or a column are more than one rung apart: each cell becomes the
+// least, over every cell, of that cell's rung plus the steps between them
+// (the city-block distance). A gradient drawn from it never skips a rung.
+void oneRungApart(std::vector<int>& rungs, int w, int h);
+
+// Lowers by a rung each cell of `rungs` (a w x h grid, row by row, kept one
+// rung apart as oneRungApart leaves it) above `floor` that is higher than
+// every one of its neighbours, three or four of them in the grid: the
+// lint's light speck. Each of those neighbours is a rung below it, so the
+// cell comes down level with them, and no other cell is made higher or
+// lower than all of its own.
+void lowerLonePeaks(std::vector<int>& rungs, int w, int h, int floor);
+
+// Clamps each value of `v` but the ends between its two neighbours', until
+// none is above or below both: on a row of heights no column stands alone
+// as a spike or a notch, which reads as a break in a line.
+void noLoneSpikes(std::vector<int>& v);
+
+// A hash of `seed`, a stream (what the number is for) and a place.
+std::uint64_t hashAt(std::uint64_t seed, std::uint64_t stream, std::int64_t a, std::int64_t b = 0);
+
+// Value noise: at whole multiples of `period` a hash of the seed and the
+// stream picks a value from 0 to `amplitude`, linear between them.
+int valueNoise(std::uint64_t seed, std::uint64_t stream, int at, int period, int amplitude);
+
 Canvas sunMoon(const Input& in);
 Canvas mountains(const Input& in);
 Canvas treeLine(const Input& in);
 Canvas ground(const Input& in);
 Canvas water(const Input& in);
+Canvas smoke(const Input& in);
+Canvas fire(const Input& in);
+Canvas figures(const Input& in);
 
 } // namespace bw::prefab::detail

@@ -35,7 +35,8 @@ inline constexpr std::string_view kProgram = "blockwright-cli";
 inline constexpr std::string_view kSubcommand = "prefab";
 
 // The kinds built in, in the order --list prints them: "sky", "stars",
-// "sun-moon", "mountains", "tree-line", "ground", "water".
+// "sun-moon", "mountains", "tree-line", "ground", "water", "smoke", "fire",
+// "figures".
 const std::vector<std::string>& kinds();
 bool known(std::string_view kind);
 
@@ -52,7 +53,7 @@ std::string spec(std::string_view kind);
 // Whether `paramsJson` (a params.json object) is a preset `kind` can draw:
 // what render checks of its params (the kind's spec, generator::checkedParams:
 // types, ranges and allowed values; sky's `time` one of dawn, day, dusk or
-// night; stars' `colour` not 0), and no key the spec doesn't declare. The
+// night; stars' and figures' `colour` not 0), and no key the spec doesn't declare. The
 // Library's smart prefab entries are held to it. Throws PrefabError naming
 // the problem.
 void checkPreset(std::string_view kind, std::string_view paramsJson);
@@ -102,6 +103,23 @@ void checkPreset(std::string_view kind, std::string_view paramsJson);
 // - water: the whole layer in bands down the ramp `ramp`, lightest at the
 //   top, with runs of ripples (~) on every other row, `ripples` starts in
 //   100 cells, placed by a hash of `seed`.
+// - smoke: a plume rising from the middle of the layer's bottom row, at
+//   most `height` rows, leaning `drift` percent of a column a row to the
+//   right (negative to the left) and wavering by a hash of `seed`. It
+//   widens as it rises and thins: its middle climbs the ramp `ramp` to its
+//   seventh rung at the bottom and falls to the first at the top, stepping
+//   down a rung a cell to its edges. Around it is blank.
+// - fire: flames `width` columns wide and at most `height` rows tall in the
+//   middle of the layer's bottom row, their tongues' heights a hash of
+//   `seed`. The edge is the ramp `ramp`'s second colour, solid, and each
+//   cell further in is a rung hotter, up to the ramp's top in the core.
+//   Around it is blank.
+// - figures: `count` standing figures in half blocks of `colour` on the
+//   layer's bottom row, silhouettes 7 columns by 7 rows at `scale` 1 and
+//   `scale` times that, each in its own share of the width, its place in
+//   it and its pose (standing, an arm raised, hands on hips, feet apart) a
+//   hash of `seed`. No two touch. Figures that don't fit are refused,
+//   saying the columns or rows they need; colour 0 is refused as for stars.
 // Without iCE, a band or glow shade that needs a bright background is drawn
 // as its nearest solid colour, as for sky.
 Canvas render(std::string_view kind, std::string_view input);

@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,7 +72,8 @@ const gen::RunOptions quick{std::chrono::milliseconds(10'000)};
 
 TEST_CASE("each prefab's generator.json is read by the strict spec reader", "[prefab]") {
     CHECK(prefab::kinds() ==
-          std::vector<std::string>{"sky", "stars", "sun-moon", "mountains", "tree-line", "ground", "water"});
+          std::vector<std::string>{"sky", "stars", "sun-moon", "mountains", "tree-line", "ground", "water",
+                                   "smoke", "fire", "figures"});
     for (const std::string& kind : prefab::kinds()) {
         INFO(kind);
         const gen::Spec s = gen::parseSpec(prefab::spec(kind));
@@ -81,7 +83,8 @@ TEST_CASE("each prefab's generator.json is read by the strict spec reader", "[pr
         CHECK(prefab::isPrefabCommand(s.command));
     }
     CHECK_THROWS_WITH(prefab::spec("comet"),
-                      ContainsSubstring("the kinds are sky, stars, sun-moon, mountains, tree-line, ground or water"));
+                      ContainsSubstring("the kinds are sky, stars, sun-moon, mountains, tree-line, ground, water, "
+                                        "smoke, fire or figures"));
 }
 
 TEST_CASE("a prefab command is exactly blockwright-cli prefab and a known kind", "[prefab][trust]") {
@@ -211,8 +214,12 @@ TEST_CASE("each prefab draws at its defaults, the same cells for the same input"
         CHECK(a == prefab::render(kind, input(80, 25)));
         CHECK(prefab::renderAns(kind, input(80, 25)) == prefab::renderAns(kind, input(80, 25)));
         // the layer's size, not the canvas's
-        const Canvas l = prefab::render(kind, R"({"canvas": {"width": 80, "height": 25},
-                                                  "layer": {"width": 12, "height": 3}})");
+        const std::string small = R"({"canvas": {"width": 80, "height": 25}, "layer": {"width": 12, "height": 3}})";
+        if (kind == "figures") {  // too small for a figure, and it says so
+            CHECK_THROWS_WITH(prefab::render(kind, small), ContainsSubstring("the layer has 3"));
+            continue;
+        }
+        const Canvas l = prefab::render(kind, small);
         CHECK(l.width() == 12);
         CHECK(l.height() == 3);
     }
@@ -367,7 +374,7 @@ int blanks(const Canvas& c) {
 } // namespace
 
 TEST_CASE("a seed picks the drawing: the same seed the same cells, another seed others", "[prefab]") {
-    for (const char* kind : {"mountains", "tree-line", "ground", "water"}) {
+    for (const char* kind : {"mountains", "tree-line", "ground", "water", "smoke", "fire", "figures"}) {
         INFO(kind);
         const Canvas a = prefab::render(kind, input(80, 25, R"({"seed": 7})"));
         CHECK(a == prefab::render(kind, input(80, 25, R"({"seed": 7})")));
@@ -514,6 +521,23 @@ TEST_CASE("the scenery prefabs refuse what they can't draw, saying why", "[prefa
     refuses("ground", R"({"texture": "yes"})", "parameter \"texture\"");
     refuses("water", R"({"ripples": 101})", "parameter \"ripples\"");
     refuses("water", R"({"ramp": 3})", "parameter \"ramp\"");
+    refuses("smoke", R"({"height": 0})", "parameter \"height\"");
+    refuses("smoke", R"({"drift": 101})", "parameter \"drift\"");
+    refuses("smoke", R"({"drift": -101})", "parameter \"drift\"");
+    refuses("smoke", R"({"ramp": "plaid"})", "parameter \"ramp\"");
+    refuses("smoke", R"({"seed": "one"})", "parameter \"seed\"");
+    refuses("fire", R"({"width": 0})", "parameter \"width\"");
+    refuses("fire", R"({"width": 401})", "parameter \"width\"");
+    refuses("fire", R"({"height": 0})", "parameter \"height\"");
+    refuses("fire", R"({"ramp": "plaid"})", "parameter \"ramp\"");
+    refuses("figures", R"({"count": 0})", "parameter \"count\"");
+    refuses("figures", R"({"count": 51})", "parameter \"count\"");
+    refuses("figures", R"({"scale": 0})", "parameter \"scale\"");
+    refuses("figures", R"({"scale": 9})", "parameter \"scale\"");
+    refuses("figures", R"({"colour": 16})", "parameter \"colour\"");
+    refuses("figures", R"({"colour": 0})", "\"colour\" is 0, black, the key colour");
+    refuses("figures", R"({"scale": 1})", "3 figures at scale 1 need 24 columns; the layer has 20");
+    refuses("figures", R"({"count": 1})", "a figure at scale 2 is 14 rows tall; the layer has 10");
 }
 
 TEST_CASE("each prefab at 80x25 is these bytes on every platform", "[prefab][golden]") {
@@ -521,26 +545,66 @@ TEST_CASE("each prefab at 80x25 is these bytes on every platform", "[prefab][gol
     CHECK(prefab::renderAns("sky", input(80, 25)) == bwtest::readFile(dir / "sky-80x25.ans"));
     CHECK(prefab::renderAns("stars", input(80, 25, R"({"seed": 42, "density": 40})")) ==
           bwtest::readFile(dir / "stars-80x25.ans"));
-    for (const char* kind : {"sun-moon", "mountains", "tree-line", "ground", "water"}) {
+    for (const char* kind : {"sun-moon", "mountains", "tree-line", "ground", "water", "smoke", "fire", "figures"}) {
         INFO(kind);
         CHECK(prefab::renderAns(kind, input(80, 25)) == bwtest::readFile(dir / (std::string(kind) + "-80x25.ans")));
     }
 }
+
+namespace {
+
+// What `cli lint` says of a prefab's output (cli/lint.cpp: every named ramp,
+// craft pairs, the document's iCE), but for the notes and the key colour
+// (trailing black, blank edge rows), one line a finding.
+std::vector<std::string> cliLint(const AnsiDocument& doc) {
+    lint::LintOptions o;
+    o.ramps = namedRamps();
+    o.craftPairs = true;
+    o.ice = doc.ice;
+    std::vector<std::string> out;
+    for (const lint::Finding& f : lint::lintCanvas(doc.canvas, o).findings) {
+        if (lint::noteKind(f.kind) || f.kind == lint::Finding::Kind::TrailingBlack ||
+            f.kind == lint::Finding::Kind::BlankEdgeRows)
+            continue;
+        out.push_back(std::string(lint::kindName(f.kind)) + " at " + std::to_string(f.x) + "," +
+                      std::to_string(f.y) + ": " + f.message);
+    }
+    return out;
+}
+
+} // namespace
 
 TEST_CASE("each prefab at its defaults lints clean but for its key colour and fits an IRC line", "[prefab][lint]") {
     for (const std::string& kind : prefab::kinds())
         for (const auto& [w, h] : {std::pair{80, 25}, std::pair{120, 60}, std::pair{120, 25}}) {
             INFO(kind << " " << w << "x" << h);
             const AnsiDocument doc = parseAnsi(prefab::renderAns(kind, input(w, h)));
-            const lint::LintReport report = lint::lintCanvas(doc.canvas);
-            for (const lint::Finding& f : report.findings) {
-                if (lint::noteKind(f.kind) || f.kind == lint::Finding::Kind::TrailingBlack ||
-                    f.kind == lint::Finding::Kind::BlankEdgeRows)
-                    continue;
-                FAIL_CHECK(std::string(lint::kindName(f.kind)) << " at " << f.x << "," << f.y << ": " << f.message);
-            }
+            for (const std::string& f : cliLint(doc))
+                FAIL_CHECK(f);
             const std::vector<std::string> lines = irc::encodeCanvas(doc.canvas, {.pad = true});
             CHECK(irc::overBudget(lines, irc::kEfnetWeechatBudget).empty());
+        }
+}
+
+TEST_CASE("smoke and fire lint clean under any seed, with iCE or without", "[prefab][smoke][fire][lint]") {
+    for (const char* kind : {"smoke", "fire"})
+        for (bool ice : {false, true})
+            for (int seed = 1; seed <= 20; ++seed) {
+                INFO(kind << " ice " << ice << " seed " << seed);
+                const std::string params = R"({"seed": )" + std::to_string(seed) + "}";
+                for (const std::string& f : cliLint(parseAnsi(prefab::renderAns(kind, input(80, 25, params, ice)))))
+                    FAIL_CHECK(f);
+            }
+}
+
+TEST_CASE("figures at scale 1 lint clean: the neck is no lone block in the shoulders' line", "[prefab][figures][lint]") {
+    for (int count : {1, 2, 3, 5})
+        for (int seed = 1; seed <= 5; ++seed) {
+            const std::string params = R"({"scale": 1, "count": )" + std::to_string(count) + R"(, "seed": )" +
+                                       std::to_string(seed) + "}";
+            INFO(params);
+            for (const std::string& f : cliLint(parseAnsi(prefab::renderAns("figures", input(80, 25, params)))))
+                FAIL_CHECK(f);
         }
 }
 
@@ -581,6 +645,15 @@ TEST_CASE("checkPreset refuses what render refuses, and keys the kind doesn't de
     refused("stars", R"({"density":1001})", "density");
     refused("stars", R"({"args":"-x"})", "\"args\" is not one stars takes");
     refused("sky", R"({"densty":40})", "\"densty\" is not one sky takes");
+    CHECK_NOTHROW(prefab::checkPreset("smoke", R"({"drift":-40,"height":20,"ramp":"steel"})"));
+    CHECK_NOTHROW(prefab::checkPreset("fire", R"({"width":12,"ramp":"sunset"})"));
+    CHECK_NOTHROW(prefab::checkPreset("figures", R"({"count":5,"scale":1,"colour":7})"));
+    refused("smoke", R"({"drift":200})", "drift");
+    refused("smoke", R"({"wind":10})", "\"wind\" is not one smoke takes");
+    refused("fire", R"({"ramp":"plaid"})", "ramp");
+    refused("fire", R"({"colour":4})", "\"colour\" is not one fire takes");
+    refused("figures", R"({"colour":0})", "\"colour\" is 0");
+    refused("figures", R"({"pose":"sit"})", "\"pose\" is not one figures takes");
     CHECK_THROWS_AS(prefab::checkPreset("lava", "{}"), prefab::PrefabError);
 }
 
@@ -628,4 +701,202 @@ TEST_CASE("a sun's glow without iCE skips no rung it could have drawn", "[prefab
                 if (name == ramp.name && halo == h)
                     CHECK(rungSkips(c, ramp, true) > 0);  // what lint reported before
         }
+}
+
+namespace {
+
+// The rung of each cell on `ramp`, -1 for a key-colour blank; fails the
+// test for a cell that is neither.
+std::vector<std::vector<int>> rungs(const Canvas& c, const Ramp& ramp) {
+    std::vector<std::vector<int>> r(std::size_t(c.height()), std::vector<int>(std::size_t(c.width()), -1));
+    for (int y = 0; y < c.height(); ++y)
+        for (int x = 0; x < c.width(); ++x) {
+            if (keyBlank(c.at(x, y)))
+                continue;
+            const std::optional<int> at = rungOf(ramp, c.at(x, y));
+            INFO(x << "," << y);
+            REQUIRE(at.has_value());
+            CHECK(*at > 0);
+            r[std::size_t(y)][std::size_t(x)] = *at;
+        }
+    return r;
+}
+
+// The cells' groups that touch side by side or at a corner.
+int groups(const Canvas& c) {
+    std::vector<int> seen(std::size_t(c.width() * c.height()), 0);
+    int n = 0;
+    for (int y0 = 0; y0 < c.height(); ++y0)
+        for (int x0 = 0; x0 < c.width(); ++x0) {
+            if (keyBlank(c.at(x0, y0)) || seen[std::size_t(y0 * c.width() + x0)])
+                continue;
+            ++n;
+            std::vector<std::pair<int, int>> todo{{x0, y0}};
+            seen[std::size_t(y0 * c.width() + x0)] = 1;
+            while (!todo.empty()) {
+                const auto [x, y] = todo.back();
+                todo.pop_back();
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int nx = x + dx, ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= c.width() || ny >= c.height() || keyBlank(c.at(nx, ny)) ||
+                            seen[std::size_t(ny * c.width() + nx)])
+                            continue;
+                        seen[std::size_t(ny * c.width() + nx)] = 1;
+                        todo.push_back({nx, ny});
+                    }
+            }
+        }
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("smoke stays inside its height, its undrawn cells the key colour", "[prefab][smoke]") {
+    const Ramp steel = *findRamp("steel");
+    for (int height : {1, 2, 5, 12, 24, 40})
+        for (int drift : {-100, -25, 0, 60, 100})
+            for (int seed : {1, 2, 3}) {
+                const std::string params = R"({"height": )" + std::to_string(height) + R"(, "drift": )" +
+                                           std::to_string(drift) + R"(, "seed": )" + std::to_string(seed) + "}";
+                INFO(params);
+                const Canvas c = prefab::render("smoke", input(80, 25, params));
+                CHECK(reach(c) == std::min(height, 25));
+                CHECK(blanks(c) > 0);
+                rungs(c, steel);  // every cell a rung on the ramp or a blank
+            }
+}
+
+TEST_CASE("smoke thins as it rises: its cells are lighter on the ramp the higher they are", "[prefab][smoke]") {
+    for (const char* ramp : {"steel", "sea", "fire"})
+        for (int seed : {1, 2, 3, 4})
+            for (int drift : {-60, 0, 25}) {
+                const std::string params = std::string(R"({"height": 24, "ramp": ")") + ramp + R"(", "seed": )" +
+                                           std::to_string(seed) + R"(, "drift": )" + std::to_string(drift) + "}";
+                INFO(params);
+                const Canvas c = prefab::render("smoke", input(80, 25, params));
+                const std::vector<std::vector<int>> r = rungs(c, *findRamp(ramp));
+                // the mean rung of the drawn cells in each third of the plume, bottom first
+                double mean[3] = {};
+                for (int third = 0; third < 3; ++third) {
+                    long sum = 0, n = 0;
+                    for (int t = third * 8; t < third * 8 + 8; ++t)
+                        for (int v : r[std::size_t(24 - t)])
+                            if (v > 0) {
+                                sum += v;
+                                ++n;
+                            }
+                    REQUIRE(n > 0);
+                    mean[third] = double(sum) / double(n);
+                }
+                CHECK(mean[0] > mean[1]);
+                CHECK(mean[1] > mean[2]);
+            }
+}
+
+TEST_CASE("fire stays inside its width and height, its core hotter than its edge", "[prefab][fire]") {
+    const Ramp fire = *findRamp("fire");
+    for (int width : {1, 2, 7, 20, 80, 400})
+        for (int height : {1, 3, 10, 24, 40})
+            for (int seed : {1, 2, 3}) {
+                const std::string params = R"({"width": )" + std::to_string(width) + R"(, "height": )" +
+                                           std::to_string(height) + R"(, "seed": )" + std::to_string(seed) + "}";
+                INFO(params);
+                const Canvas c = prefab::render("fire", input(80, 25, params));
+                CHECK(reach(c) <= std::min(height, 25));
+                CHECK(reach(c) > 0);
+                const std::vector<std::vector<int>> r = rungs(c, fire);
+                int lo = c.width(), hi = -1;
+                for (int y = 0; y < c.height(); ++y)
+                    for (int x = 0; x < c.width(); ++x)
+                        if (r[std::size_t(y)][std::size_t(x)] > 0) {
+                            lo = std::min(lo, x);
+                            hi = std::max(hi, x);
+                        }
+                CHECK(hi - lo + 1 <= std::min(width, 80));
+                // every cell on the flame's edge is its coolest colour, solid
+                for (int y = 0; y < c.height(); ++y)
+                    for (int x = 0; x < c.width(); ++x) {
+                        const int v = r[std::size_t(y)][std::size_t(x)];
+                        if (v <= 0)
+                            continue;
+                        const bool edge = x == 0 || x == c.width() - 1 || y == 0 ||
+                                          r[std::size_t(y)][std::size_t(x - 1)] < 0 ||
+                                          r[std::size_t(y)][std::size_t(x + 1)] < 0 ||
+                                          r[std::size_t(y - 1)][std::size_t(x)] < 0;
+                        if (edge)
+                            CHECK(v == kRungsPerStep);
+                    }
+            }
+    // a wide fire's hottest cells are white, low and in the middle
+    const Canvas c = prefab::render("fire", input(80, 25, R"({"width": 40, "height": 20})"));
+    const std::vector<std::vector<int>> r = rungs(c, fire);
+    int top = 0, hx = 0, hy = 0;
+    for (int y = 0; y < c.height(); ++y)
+        for (int x = 0; x < c.width(); ++x)
+            if (r[std::size_t(y)][std::size_t(x)] > top) {
+                top = r[std::size_t(y)][std::size_t(x)];
+                hx = x;
+                hy = y;
+            }
+    CHECK(top == fire.topRung());
+    CHECK(hy >= 25 - 20 / 2);
+    CHECK(hx >= 20);
+    CHECK(hx < 60);
+}
+
+TEST_CASE("smoke and fire without iCE skip no rung; with iCE none either", "[prefab][smoke][fire][lint]") {
+    for (const char* kind : {"smoke", "fire"})
+        for (const Ramp& ramp : namedRamps())
+            for (bool ice : {false, true})
+                for (int seed : {1, 2}) {
+                    INFO(kind << " " << ramp.name << " ice " << ice << " seed " << seed);
+                    const std::string params = std::string(R"({"ramp": ")") + ramp.name + R"(", "seed": )" +
+                                               std::to_string(seed) + R"(, "height": 20})";
+                    const Canvas c = parseAnsi(prefab::renderAns(kind, input(80, 25, params, ice))).canvas;
+                    CHECK(rungSkips(c, ramp, ice) == 0);
+                }
+}
+
+TEST_CASE("figures are count separate silhouettes in one colour, or refused when they don't fit", "[prefab][figures]") {
+    for (int count : {1, 2, 3, 5, 10})
+        for (int scale : {1, 2, 3})
+            for (int seed : {1, 2, 3}) {
+                const std::string params = R"({"count": )" + std::to_string(count) + R"(, "scale": )" +
+                                           std::to_string(scale) + R"(, "seed": )" + std::to_string(seed) +
+                                           R"(, "colour": 12})";
+                INFO(params);
+                const int need = count * (7 * scale + 1);
+                if (need > 80) {
+                    CHECK_THROWS_WITH(prefab::render("figures", input(80, 25, params)),
+                                      ContainsSubstring("need " + std::to_string(need) + " columns; the layer has 80"));
+                    continue;
+                }
+                const Canvas c = prefab::render("figures", input(80, 25, params));
+                CHECK(groups(c) == count);
+                CHECK(reach(c) == 7 * scale);
+                CHECK(blanks(c) > 0);
+                for (int y = 0; y < c.height(); ++y)
+                    for (int x = 0; x < c.width(); ++x) {
+                        const Cell& cell = c.at(x, y);
+                        if (keyBlank(cell))
+                            continue;
+                        INFO(x << "," << y);
+                        // a full or half block in the colour, the rest of the cell the key colour
+                        CHECK((cell.ch == kFullBlock || cell.ch == U'▀' || cell.ch == U'▄'));
+                        CHECK(cell.fg == Color::indexed(12));
+                        CHECK(cell.bg == Color::indexed(Black));
+                    }
+                // the bottom row is where they stand
+                bool stands = false;
+                for (int x = 0; x < c.width(); ++x)
+                    stands |= !keyBlank(c.at(x, 24));
+                CHECK(stands);
+            }
+    CHECK_THROWS_WITH(prefab::render("figures", input(20, 40, R"({"count": 1, "scale": 3})")),
+                      ContainsSubstring("1 figure at scale 3 needs 22 columns; the layer has 20"));
+    CHECK_THROWS_WITH(prefab::render("figures", input(80, 25, R"({"scale": 4})")),
+                      ContainsSubstring("a figure at scale 4 is 28 rows tall; the layer has 25"));
+    // ten at scale 1 fill 80 columns exactly
+    CHECK(groups(prefab::render("figures", input(80, 25, R"({"count": 10, "scale": 1})"))) == 10);
 }

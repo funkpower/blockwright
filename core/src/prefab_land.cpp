@@ -18,11 +18,6 @@ namespace {
 
 std::uint64_t seedOf(const Input& in) { return mix64(std::uint64_t(std::int64_t(intParam(in, "seed")))); }
 
-// A hash of the seed, a stream (what the number is for) and a place.
-std::uint64_t hashAt(std::uint64_t seed, std::uint64_t stream, std::int64_t a, std::int64_t b = 0) {
-    return mix64(seed ^ mix64(stream << 48 ^ std::uint64_t(a) << 24 ^ std::uint64_t(b)));
-}
-
 // ---- mountains --------------------------------------------------------------
 
 // The ridge's height in pixels at each column, from `lo` to `hi`: octaves of
@@ -52,17 +47,8 @@ std::vector<int> ridge(int width, int lo, int hi, int persistence, std::uint64_t
     for (int x = 0; x < width; ++x)
         out[std::size_t(x)] = lo + int((sum[std::size_t(x)] - low) * (hi - lo) / span);
     // No column alone above or below both its neighbours: on the ridge's
-    // edge cells that reads as a break in a line. Clamped until none is
-    // left, a pass at a time.
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (int x = 1; x + 1 < width; ++x) {
-            const int a = out[std::size_t(x - 1)], b = out[std::size_t(x + 1)];
-            const int v = std::clamp(out[std::size_t(x)], std::min(a, b), std::max(a, b));
-            changed = changed || v != out[std::size_t(x)];
-            out[std::size_t(x)] = v;
-        }
-    }
+    // edge cells that reads as a break in a line.
+    noLoneSpikes(out);
     return out;
 }
 

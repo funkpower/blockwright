@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <utility>
 
 namespace bw::prefab {
 
@@ -87,6 +88,72 @@ Cell rungCellFor(const Ramp& ramp, int r, bool ice) {
         cell = rungCell(ramp, r % kRungsPerStep <= 2 ? base : base + kRungsPerStep);
     }
     return cell;
+}
+
+std::uint64_t hashAt(std::uint64_t seed, std::uint64_t stream, std::int64_t a, std::int64_t b) {
+    return mix64(seed ^ mix64(stream << 48 ^ std::uint64_t(a) << 24 ^ std::uint64_t(b)));
+}
+
+int valueNoise(std::uint64_t seed, std::uint64_t stream, int at, int period, int amplitude) {
+    const auto value = [&](std::int64_t i) {
+        return int(hashAt(seed, stream, i) % std::uint64_t(amplitude + 1));
+    };
+    // floor division, so the knots run on below 0 the same way
+    const std::int64_t i = at >= 0 ? at / period : -((-std::int64_t(at) + period - 1) / period);
+    const int t = int(std::int64_t(at) - i * period);
+    const int a = value(i), b = value(i + 1);
+    return a + (b - a) * t / period;
+}
+
+void lowerLonePeaks(std::vector<int>& r, int w, int h, int floor) {
+    const auto at = [&](int x, int y) { return r[std::size_t(y) * std::size_t(w) + std::size_t(x)]; };
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const int v = at(x, y);
+            if (v <= floor)
+                continue;
+            int seen = 0, lower = 0;
+            for (const auto [nx, ny] : {std::pair{x - 1, y}, std::pair{x + 1, y}, std::pair{x, y - 1}, std::pair{x, y + 1}})
+                if (nx >= 0 && ny >= 0 && nx < w && ny < h) {
+                    ++seen;
+                    lower += at(nx, ny) < v;
+                }
+            // one pass is enough: the cell's neighbours are level with it now
+            if (seen >= 3 && lower == seen)
+                r[std::size_t(y) * std::size_t(w) + std::size_t(x)] = v - 1;
+        }
+}
+
+void noLoneSpikes(std::vector<int>& v) {
+    // each clamp lowers the total variation, so this ends
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (std::size_t i = 1; i + 1 < v.size(); ++i) {
+            const int a = v[i - 1], b = v[i + 1];
+            const int c = std::clamp(v[i], std::min(a, b), std::max(a, b));
+            changed = changed || c != v[i];
+            v[i] = c;
+        }
+    }
+}
+
+void oneRungApart(std::vector<int>& r, int w, int h) {
+    const auto at = [&](int x, int y) -> int& { return r[std::size_t(y) * std::size_t(w) + std::size_t(x)]; };
+    // two passes give the city-block distance transform exactly
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (x > 0)
+                at(x, y) = std::min(at(x, y), at(x - 1, y) + 1);
+            if (y > 0)
+                at(x, y) = std::min(at(x, y), at(x, y - 1) + 1);
+        }
+    for (int y = h - 1; y >= 0; --y)
+        for (int x = w - 1; x >= 0; --x) {
+            if (x + 1 < w)
+                at(x, y) = std::min(at(x, y), at(x + 1, y) + 1);
+            if (y + 1 < h)
+                at(x, y) = std::min(at(x, y), at(x, y + 1) + 1);
+        }
 }
 
 Pixels::Pixels(int width, int rows)
@@ -214,6 +281,42 @@ constexpr std::string_view kWaterSpec = R"json({
 }
 )json";
 
+constexpr std::string_view kSmokeSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "smoke"],
+  "key": 0,
+  "params": [
+    {"name": "height", "type": "integer", "label": "Height (rows)", "min": 1, "max": 5000, "default": 12},
+    {"name": "drift", "type": "integer", "label": "Drift (-100 left to 100 right)", "min": -100, "max": 100, "default": 25},
+    {"name": "ramp", "type": "ramp", "label": "Ramp", "default": "steel"},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
+
+constexpr std::string_view kFireSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "fire"],
+  "key": 0,
+  "params": [
+    {"name": "width", "type": "integer", "label": "Width (columns)", "min": 1, "max": 400, "default": 20},
+    {"name": "height", "type": "integer", "label": "Height (rows)", "min": 1, "max": 5000, "default": 10},
+    {"name": "ramp", "type": "ramp", "label": "Ramp", "default": "fire"},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
+
+constexpr std::string_view kFiguresSpec = R"json({
+  "command": ["blockwright-cli", "prefab", "figures"],
+  "key": 0,
+  "params": [
+    {"name": "count", "type": "integer", "label": "Figures", "min": 1, "max": 50, "default": 3},
+    {"name": "scale", "type": "integer", "label": "Scale", "min": 1, "max": 8, "default": 2},
+    {"name": "colour", "type": "colour", "label": "Colour", "default": 8},
+    {"name": "seed", "type": "integer", "label": "Seed", "default": 1}
+  ]
+}
+)json";
+
 // `paramsJson` as `kind` draws with it: checked by the kind's spec
 // (generator::checkedParams: types, ranges, defaults), then for the values
 // the kind itself can't draw with. Every check on a preset's values is here,
@@ -229,9 +332,9 @@ std::map<std::string, generator::ParamValue> drawParams(std::string_view kind, s
         const std::string& time = std::get<std::string>(p.at("time"));
         if (time != "dawn" && time != "day" && time != "dusk" && time != "night")
             fail("parameter \"time\" is \"" + time + "\", not dawn, day, dusk or night");
-    } else if (kind == "stars") {
+    } else if (kind == "stars" || kind == "figures") {
         if (int(std::get<double>(p.at("colour"))) == Black)
-            fail("parameter \"colour\" is 0, black, the key colour: the stars would not show");
+            fail("parameter \"colour\" is 0, black, the key colour: the " + std::string(kind) + " would not show");
     }
     return p;
 }
@@ -349,6 +452,9 @@ const std::vector<Kind>& table() {
         {"tree-line", kTreeLineSpec, treeLine},
         {"ground", kGroundSpec, ground},
         {"water", kWaterSpec, water},
+        {"smoke", kSmokeSpec, smoke},
+        {"fire", kFireSpec, fire},
+        {"figures", kFiguresSpec, figures},
     };
     return t;
 }
