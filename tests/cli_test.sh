@@ -69,6 +69,19 @@ expect "export --irc still writes a .bwp.txt" 0 'budget 407: 0 over$' -- "$cli" 
 expect "pack writes the .bwp convert refuses" 0 '^$' -- "$cli" pack "$piece" "$tmp/tux.bwp"
 expect "info reads it as a project" 0 '^project: ' -- "$cli" info "$tmp/tux.bwp"
 
+# an output inside the project directory it reads would become part of the
+# project and nest in every later pack (#644)
+"$cli" unpack "$piece" "$tmp/selfproj" > /dev/null
+before=$(cd "$tmp/selfproj" && find . | LC_ALL=C sort)
+expect "pack into the project directory is refused" 1 'self\.bwp: not written: it is inside the input project' -- "$cli" pack "$tmp/selfproj" "$tmp/selfproj/self.bwp"
+expect "pack into a subfolder of the project is refused" 1 'not written: it is inside the input project' -- "$cli" pack "$tmp/selfproj" "$tmp/selfproj/extra/a.bwp"
+expect "pack into the project by a ./ form is refused" 1 'not written: it is inside the input project' -- "$cli" pack "$tmp/selfproj" "$tmp/selfproj/../selfproj/./b.bwp"
+expect "unpack into the project directory is refused" 1 'not written: it is inside the input project' -- "$cli" unpack "$tmp/selfproj" "$tmp/selfproj/sub"
+after=$(cd "$tmp/selfproj" && find . | LC_ALL=C sort)
+if [[ $before == "$after" ]]; then ok "the refused outputs left the project unchanged"; else bad "the project changed: $after"; fi
+expect "pack to a sibling of the project still works" 0 '^$' -- "$cli" pack "$tmp/selfproj" "$tmp/selfproj-sibling.bwp"
+expect "pack of a .bwp next to itself is unaffected" 0 '^$' -- "$cli" pack "$tmp/selfproj-sibling.bwp" "$tmp/selfproj-copy.bwp"
+
 # sauce <file> <iCE 0|1>: append a SAUCE record (80 wide, 1 high) to a body under 256 bytes
 sauce() {
   local size; size=$(($(wc -c < "$1")))

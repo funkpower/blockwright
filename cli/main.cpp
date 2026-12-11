@@ -533,6 +533,25 @@ void refuseSameFile(const std::string& in, const std::string& out) {
         throw Failure{out + ": not written: it is the input file"};
 }
 
+// Refuses an output inside the project directory `in`: the project would
+// keep it as an unknown file and carry it into every later pack (#644). A
+// .bwp or a flat file can't hold its output.
+void refuseInsideProject(const std::string& in, const std::string& out) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!fs::is_directory(in, ec))
+        return;
+    const fs::path a = fs::weakly_canonical(in, ec);
+    if (ec)
+        return;
+    const fs::path b = fs::weakly_canonical(out, ec);
+    if (ec)
+        return;
+    const fs::path rel = b.lexically_relative(a);
+    if (!rel.empty() && rel != "." && *rel.begin() != "..")
+        throw Failure{out + ": not written: it is inside the input project"};
+}
+
 // An .ans (or XBIN, BIN) as a one-layer project, opened as the editor opens
 // it (a warning for blink that loses), or a project as it is. A project
 // keeps an XBIN's palette but not its font: a warning for that, and nothing is
@@ -577,6 +596,7 @@ void writeProject(const bw::project::Project& p, const std::string& out, bool di
 int pack(const std::string& in, const std::string& out, bool directory, bool allowLossy,
          std::optional<bw::Target> target, std::optional<bw::IrcColours> colours) {
     refuseSameFile(in, out);
+    refuseInsideProject(in, out);
     writeProject(asProject(in, out, allowLossy, target, colours), out, directory);
     return kOk;
 }
