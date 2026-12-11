@@ -25,6 +25,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QIcon>
+#include <QMenu>
 #include <QApplication>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -139,6 +140,70 @@ TEST_CASE("Colours > Palette sets a preset as one undo step; the cells stay", "[
     CHECK(d->encode(ArtFormat::Ansi).paletteDropped);
     CHECK(d->encode(ArtFormat::Bin).paletteDropped);
     CHECK_FALSE(d->encode(ArtFormat::Xbin).paletteDropped);
+}
+
+TEST_CASE("every Colours > Palette preset sets its colours as one undo step; the cells stay", "[app][palette][presets]") {
+    for (const PalettePreset& preset : palettePresets()) {
+        const QString name = QString::fromLatin1(preset.name.data(), qsizetype(preset.name.size()));
+        CAPTURE(name);
+        MainWindow w;
+        Document* d = w.document();
+        put(d, 0, 0, cell(4, 1));
+        const Canvas cells = d->canvas();
+        const int steps = d->undoStack()->count();
+        QAction* pa = action(w, QStringLiteral("palette_") + name);
+        CHECK(pa->text().remove(QLatin1Char('&')) ==
+              QString::fromUtf8(preset.title.data(), qsizetype(preset.title.size())));
+        CHECK(pa->parent() == w.findChild<QMenu*>(QStringLiteral("paletteMenu")));
+        CHECK(action(w, QStringLiteral("fitPalette_") + name)->text().remove(QLatin1Char('&')) == pa->text());
+        const bool standard = preset.colours == kPalette;
+        pa->trigger();
+        CHECK(d->palette() == preset.colours);
+        CHECK(d->canvas() == cells);
+        if (standard) {
+            CHECK_FALSE(d->ansi().palette);
+            CHECK(d->undoStack()->count() == steps);
+        } else {
+            CHECK(d->ansi().palette == preset.colours);
+            CHECK(d->undoStack()->count() == steps + 1);
+            CHECK(d->undoStack()->undoText() == QStringLiteral("Palette"));
+            CHECK(w.renderer().palette() == preset.colours);
+            d->undoStack()->undo();
+            CHECK(d->palette() == kPalette);
+            CHECK(d->canvas() == cells);
+        }
+    }
+}
+
+TEST_CASE("every Colours > Fit to Palette preset remaps the cells as one undo step", "[app][palette][fit][presets]") {
+    for (const PalettePreset& preset : palettePresets()) {
+        if (preset.colours == kPalette)
+            continue;
+        const QString name = QString::fromLatin1(preset.name.data(), qsizetype(preset.name.size()));
+        CAPTURE(name);
+        MainWindow w;
+        Document* d = w.document();
+        QString error;
+        REQUIRE(w.openFile(fixture(), &error));
+        const Canvas cells = d->canvas();
+        const Palette own = d->palette();
+        REQUIRE(own != preset.colours);
+        const int steps = d->undoStack()->count();
+        action(w, QStringLiteral("fitPalette_") + name)->trigger();
+        CHECK(d->palette() == preset.colours);
+        CHECK(d->ansi().palette == preset.colours);
+        CHECK(w.renderer().palette() == preset.colours);
+        CHECK(d->undoStack()->count() == steps + 1);
+        CHECK(d->undoStack()->undoText() == QStringLiteral("Fit to Palette"));
+        const ColourMap m = fitColourMap(own, preset.colours);
+        for (int y = 0; y < cells.height(); ++y)
+            for (int x = 0; x < cells.width(); ++x)
+                CHECK(d->canvas().at(x, y) == remapCell(cells.at(x, y), m));
+        CHECK(d->encode(ArtFormat::Bin).paletteDropped);
+        d->undoStack()->undo();
+        CHECK(d->palette() == own);
+        CHECK(d->canvas() == cells);
+    }
 }
 
 TEST_CASE("Palette > From File takes an XBIN's or a palette file's colours", "[app][palette]") {
