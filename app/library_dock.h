@@ -398,6 +398,9 @@ public:
     // fit the cells is encodeStamp's to say.
     std::optional<StampSlice> slice() const;
     void setSlice(const std::optional<StampSlice>& slice);
+    // The cells being saved: while Resize is not Fixed size, OK waits until
+    // the insets can cut them (sliceProblem), and problem() says why not.
+    void setBlock(const CellBlock& block);
     // Why the fields can't be saved, or empty.
     QString problem() const;
 
@@ -420,6 +423,7 @@ private:
     QComboBox* resize_ = nullptr;
     std::array<QSpinBox*, 4> insets_{};
     Purpose purpose_;
+    CellBlock block_;
 };
 
 } // namespace bw

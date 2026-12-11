@@ -368,6 +368,7 @@ void MainWindow::saveToLibrary() {
         return;
     StampDialog dialog(library_->categories(), this);
     dialog.setSlice(selectTool_->floatingSlice());  // a placed frame, saved again
+    dialog.setBlock(selectionCells());
     if (dialog.exec() != QDialog::Accepted)
         return;
     bool replace = false;

@@ -7,6 +7,7 @@
 
 #include "blockwright/prefab.h"
 #include "blockwright/render.h"
+#include "blockwright/stamp_slice.h"
 
 #include <QAction>
 #include <QComboBox>
@@ -1554,6 +1555,9 @@ StampDialog::StampDialog(const QStringList& categories, QWidget* parent, Purpose
                 insets_[std::size_t(i)]->setEnabled(i < 2 ? k > 0 : k == 2);
         };
         connect(resize_, &QComboBox::currentIndexChanged, this, enable);
+        connect(resize_, &QComboBox::currentIndexChanged, this, &StampDialog::check);
+        for (QSpinBox* box : insets_)
+            connect(box, &QSpinBox::valueChanged, this, &StampDialog::check);
         enable();
     }
     auto* layout = new QVBoxLayout(this);
@@ -1601,6 +1605,11 @@ void StampDialog::setSlice(const std::optional<StampSlice>& s) {
         insets_[std::size_t(i)]->setValue(v[i]);
 }
 
+void StampDialog::setBlock(const CellBlock& block) {
+    block_ = block;
+    check();
+}
+
 QString StampDialog::problem() const {
     const bool stamp = purpose_ != Purpose::Preset;
     if (name().isEmpty())
@@ -1614,6 +1623,11 @@ QString StampDialog::problem() const {
         return tr("The name is longer than %1 characters.").arg(Sauce::kTitleLen);
     if (category().isEmpty())
         return tr("The stamp needs a category.");
+    if (const std::optional<StampSlice> s = slice(); s && !block_.empty()) {
+        const std::string why = sliceProblem(block_, *s);
+        if (!why.empty())
+            return tr("The stamp can't be resizable: %1").arg(QString::fromStdString(why));
+    }
     return {};
 }
 

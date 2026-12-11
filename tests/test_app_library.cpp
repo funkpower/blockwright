@@ -1467,6 +1467,36 @@ TEST_CASE("Selection > Save to Library asks for the name, category and tags") {
     CHECK(f.w.canvasView()->selection().bounds() == CellRect{0, 0, 4, 1});
 }
 
+TEST_CASE("Save to Library keeps OK disabled while the insets can't cut the selection") {
+    // #685: a 2 x 2 block has no column between insets of 1 and 1 to repeat.
+    Fixture f;
+    write(f.w, 0, 0, QStringLiteral("ab"));
+    write(f.w, 0, 1, QStringLiteral("cd"));
+    f.w.tools()->setActive(f.w.selectTool());
+    f.w.selectTool()->select({0, 0, 2, 2});
+    bool ran = false;
+    QTimer::singleShot(0, &f.w, [&] {
+        auto* d = qobject_cast<StampDialog*>(QApplication::activeModalWidget());
+        REQUIRE(d);
+        ran = true;
+        QPushButton* ok = d->buttons()->button(QDialogButtonBox::Ok);
+        d->nameEdit()->setText(QStringLiteral("Corner"));
+        d->categoryBox()->setCurrentText(QStringLiteral("frames"));
+        CHECK(ok->isEnabled());  // fixed size
+        d->resizeBox()->setCurrentIndex(2);
+        CHECK_FALSE(ok->isEnabled());
+        CHECK(d->problem().contains(QStringLiteral("no column between them")));
+        d->resizeBox()->setCurrentIndex(1);
+        CHECK_FALSE(ok->isEnabled());
+        d->resizeBox()->setCurrentIndex(0);
+        CHECK(ok->isEnabled());
+        CHECK(d->problem().isEmpty());
+        d->reject();
+    });
+    act(f.w, "saveToLibrary")->trigger();
+    CHECK(ran);
+}
+
 TEST_CASE("Save to Library on a float turned past the width limit reports it") {
     // The Codex repro: a 1x401 document, Select All, copy, paste, rotate
     // clockwise: the float is 401x1, wider than .ans allows.
