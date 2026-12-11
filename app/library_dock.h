@@ -22,6 +22,13 @@
 // disabled, so it can be neither activated nor dragged, while the document
 // has them off (setIceColours); its thumbnail is still the iCE look.
 //
+// A smart prefab's (#558) thumbnail is prefab::render of its preset at a
+// fixed 80x25, in process (no program runs), through the same stampIcon and
+// cache, keyed by the entry's JSON. Activating one emits prefabActivated
+// (the window adds a generator layer, MainWindow::addPrefabLayer); dragging
+// one carries its stampKey as kPrefabMimeType, which StampDropFilter takes
+// as prefabDropped.
+//
 // The user's collections (#464, PLAN §12 Collections): the dock's
 // Collections button, the category list's context menu and the grid's hold
 // New, Rename and Delete Collection, Add Files to Collection, and for a
@@ -64,6 +71,7 @@ class CanvasView;
 
 inline constexpr char kStampMimeType[] = "application/x-blockwright-stamp";
 inline constexpr char kTextStyleMimeType[] = "application/x-blockwright-text-style";
+inline constexpr char kPrefabMimeType[] = "application/x-blockwright-smart-prefab";
 
 // A stamp's id in the dock, its drag payload and stampActivated: the .ans
 // path's native bytes (UTF-16 as UTF-8 on Windows), so a name that isn't
@@ -135,6 +143,12 @@ public:
         QByteArray thumbKey;  // what its thumbnail draws
     };
 
+    struct PrefabItem {
+        library::PrefabEntry prefab;
+        bool bundled = false;
+        QByteArray thumbKey;  // what its thumbnail draws
+    };
+
     explicit LibraryDock(QWidget* parent = nullptr);
 
     // The two libraries; rescans.
@@ -153,6 +167,8 @@ public:
 
     const std::vector<Entry>& entries() const { return entries_; }
     const std::vector<StyleEntry>& styles() const { return styles_; }
+    // The smart prefabs (.prefab.json) in both libraries, bundled first.
+    const std::vector<PrefabItem>& prefabs() const { return prefabs_; }
     // The frame styles (.frame.json) in both libraries, bundled first, each
     // with frameStyleId(its path) as its id, for the Frame tool's picker.
     const std::vector<FrameStyle>& frameStyles() const { return frames_; }
@@ -164,6 +180,8 @@ public:
     const library::Stamp* findKey(const QByteArray& key) const;
     // The text style whose stampKey (of its .style.json) is `key`, or null.
     const library::TextStyleEntry* findStyleKey(const QByteArray& key) const;
+    // The smart prefab whose stampKey (of its .prefab.json) is `key`, or null.
+    const library::PrefabEntry* findPrefabKey(const QByteArray& key) const;
     QStringList categories() const;
 
     // The names the grid shows, in order (for tests): the stamps, then the
@@ -252,6 +270,9 @@ signals:
     // A text style was double-clicked or activated with Enter (the stampKey
     // of its .style.json).
     void textStyleActivated(const QByteArray& key);
+    // A smart prefab was double-clicked or activated with Enter (the
+    // stampKey of its .prefab.json).
+    void prefabActivated(const QByteArray& key);
     // A rescan finished.
     void rescanned();
 
@@ -291,13 +312,16 @@ private:
     void refused(const QString& why);
     static QByteArray thumbnailKey(const library::Stamp& s);
     static QByteArray thumbnailKey(const library::TextStyleEntry& s);
+    static QByteArray thumbnailKey(const library::PrefabEntry& s);
     QImage thumbnail(const Entry& e);
     QImage thumbnail(const StyleEntry& e);
+    QImage thumbnail(const PrefabItem& e);
     QImage cachedThumbnail(const QByteArray& key, const std::function<QImage()>& render);
 
     std::filesystem::path bundled_, user_;
     std::vector<Entry> entries_;
     std::vector<StyleEntry> styles_;
+    std::vector<PrefabItem> prefabs_;
     std::vector<FrameStyle> frames_;
     std::vector<library::Problem> problems_;
     std::vector<library::Collection> collections_;
@@ -329,6 +353,7 @@ public:
 signals:
     void dropped(const QByteArray& key, QPoint cell);       // a stamp's stampKey
     void styleDropped(const QByteArray& key, QPoint cell);  // a text style's
+    void prefabDropped(const QByteArray& key, QPoint cell); // a smart prefab's
 
 protected:
     bool eventFilter(QObject* watched, QEvent* e) override;

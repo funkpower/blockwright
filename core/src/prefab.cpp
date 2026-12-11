@@ -55,6 +55,28 @@ constexpr std::string_view kStarsSpec = R"json({
 }
 )json";
 
+// `paramsJson` as `kind` draws with it: checked by the kind's spec
+// (generator::checkedParams: types, ranges, defaults), then for the values
+// the kind itself can't draw with. Every check on a preset's values is here,
+// so render, the CLI and checkPreset refuse the same ones.
+std::map<std::string, generator::ParamValue> drawParams(std::string_view kind, std::string_view paramsJson) {
+    std::map<std::string, generator::ParamValue> p;
+    try {
+        p = generator::checkedParams(generator::parseSpec(spec(kind)), paramsJson);
+    } catch (const generator::GeneratorError& e) {
+        fail(e.what());
+    }
+    if (kind == "sky") {
+        const std::string& time = std::get<std::string>(p.at("time"));
+        if (time != "dawn" && time != "day" && time != "dusk" && time != "night")
+            fail("parameter \"time\" is \"" + time + "\", not dawn, day, dusk or night");
+    } else if (kind == "stars") {
+        if (int(std::get<double>(p.at("colour"))) == Black)
+            fail("parameter \"colour\" is 0, black, the key colour: the stars would not show");
+    }
+    return p;
+}
+
 // What render reads of the input: the cells' size, iCE, and the params as
 // the kind's spec takes them.
 struct Input {
@@ -101,12 +123,7 @@ Input readInput(std::string_view kind, std::string_view json) {
     in.ice = ice.isBool() ? ice.toBool() : true;
 
     const QByteArray p = QJsonDocument(params.toObject()).toJson(QJsonDocument::Compact);
-    try {
-        in.params = generator::checkedParams(generator::parseSpec(spec(kind)),
-                                             std::string_view(p.constData(), std::size_t(p.size())));
-    } catch (const generator::GeneratorError& e) {
-        fail(e.what());
-    }
+    in.params = drawParams(kind, std::string_view(p.constData(), std::size_t(p.size())));
     return in;
 }
 
@@ -178,9 +195,7 @@ Canvas sky(const Input& in) {
         lo = std::min(1, last - 1);
     } else if (time == "day") {
         lo = std::min(last / 2, last - 1);
-    } else if (time != "dusk") {
-        fail("parameter \"time\" is \"" + time + "\", not dawn, day, dusk or night");
-    }
+    }  // dusk: all of it (drawParams refused any other time)
     const int horizon = std::min(intParam(in, "horizon"), in.height);
     const std::vector<int> rungs = skyRungs(horizon, kRungsPerStep * lo, kRungsPerStep * hi);
 
@@ -207,9 +222,7 @@ Canvas sky(const Input& in) {
 Canvas stars(const Input& in) {
     const int density = intParam(in, "density");
     const auto seed = std::uint64_t(std::int64_t(intParam(in, "seed")));
-    const int colour = intParam(in, "colour");
-    if (colour == Black)
-        fail("parameter \"colour\" is 0, black, the key colour: the stars would not show");
+    const int colour = intParam(in, "colour");  // never 0: drawParams refused it
     const std::uint64_t s = mix64(seed);
     Canvas cv(in.width, in.height);
     for (int y = 0; y < in.height; ++y) {
@@ -249,6 +262,22 @@ bool isPrefabCommand(const std::vector<std::string>& command) {
 std::string spec(std::string_view kind) {
     requireKnown(kind);
     return std::string(kind == "sky" ? kSkySpec : kStarsSpec);
+}
+
+void checkPreset(std::string_view kind, std::string_view paramsJson) {
+    requireKnown(kind);
+    drawParams(kind, paramsJson);
+    const QJsonObject o =
+        QJsonDocument::fromJson(QByteArray(paramsJson.data(), qsizetype(paramsJson.size()))).object();
+    const generator::Spec s = generator::parseSpec(spec(kind));
+    std::string names;
+    for (const generator::Param& p : s.params)
+        names += (names.empty() ? "" : ", ") + p.name;
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        const std::string key = it.key().toStdString();
+        if (std::none_of(s.params.begin(), s.params.end(), [&](const generator::Param& p) { return p.name == key; }))
+            fail("parameter \"" + key + "\" is not one " + std::string(kind) + " takes (" + names + ")");
+    }
 }
 
 Canvas render(std::string_view kind, std::string_view input) {

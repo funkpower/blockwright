@@ -6,6 +6,7 @@
 #include "blockwright/irc.h"
 #include "blockwright/irc_view.h"
 #include "blockwright/library.h"
+#include "blockwright/prefab.h"
 #include "blockwright/selection.h"
 #include "blockwright/stamp_slice.h"
 
@@ -303,4 +304,33 @@ TEST_CASE("every bundled frame is resizable and re-cuts clean at its minimum, od
         }
     }
     CHECK(frames == std::set<std::string>{"bevel-frame", "double-line-frame", "hazard-frame", "line-frame"});
+}
+
+// Smart prefabs (#558): every bundled entry scans clean, and its preset
+// drawn at 80x25 lints clean but for the key colour it leaves blank.
+TEST_CASE("every bundled smart prefab scans clean and its preset renders lint clean at 80x25") {
+    const ScanResult r = scan(kBundled);
+    for (const Problem& p : r.problems)
+        UNSCOPED_INFO(p.path.string() << ": " << p.message);
+    CHECK(r.problems.empty());
+    std::set<std::string> names;
+    std::set<std::string> kinds;
+    for (const PrefabEntry& e : r.prefabs) {
+        INFO(e.path.string());
+        names.insert(e.name);
+        kinds.insert(e.prefab);
+        CHECK_FALSE(e.category.empty());
+        const std::string input = "{\"canvas\": {\"width\": 80, \"height\": 25, \"ice\": true}, \"params\": " + e.params + "}";
+        const AnsiDocument doc = parseAnsi(prefab::renderAns(e.prefab, input));
+        lint::LintReport report = bwcli::lintDocument(doc, {});
+        // the key colour's blank cells are the layer's transparent area
+        std::erase_if(report.findings, [](const lint::Finding& f) {
+            return f.kind == lint::Finding::Kind::TrailingBlack || f.kind == lint::Finding::Kind::BlankEdgeRows;
+        });
+        INFO(bwcli::lintText(report));
+        CHECK(report.findings.empty());
+    }
+    for (const char* want : {"Dawn sky", "Day sky", "Dusk sky", "Night sky", "Sparse star field", "Dense star field"})
+        CHECK(names.count(want) == 1);
+    CHECK(kinds == std::set<std::string>{"sky", "stars"});
 }

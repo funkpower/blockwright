@@ -58,6 +58,18 @@
 // Frame tool knows it by its path, so two libraries never clash. As with a
 // text style, no stamp is named <x>.frame.ans.
 //
+// A smart prefab (#558, prefab.h) is one file, <slug>.prefab.json:
+//   {"kind": "smart-prefab", "name": "...", "category": "...",
+//    "tags": [...], "prefab": "<kind>", "params": {...}}
+// "prefab" names a kind prefab::kinds() holds and "params" is a preset the
+// kind's spec accepts, checked as a run checks params.json. It is read
+// strictly as a text style is: a key it doesn't know, a key twice, an
+// unknown kind or a refused param make it a scan problem. A file is a
+// smart prefab by its name (isPrefabName) and its kind, so a scan never
+// takes one for a stamp's sidecar: no stamp is named <x>.prefab.ans. It
+// has no art of its own: the Library draws its thumbnail with prefab::render
+// and placing it adds a generator layer.
+//
 // Libraries are directories scanned recursively: the bundled read-only one
 // at <prefix>/share/blockwright/library/ and the user's in the app data
 // directory.
@@ -351,6 +363,35 @@ std::filesystem::path frameStylePathFor(const std::filesystem::path& dir, const 
 // a file made at the path meanwhile, or a write that fails.
 std::filesystem::path writeFrameStyle(const std::filesystem::path& dir, const FrameStyle& style);
 
+// A smart prefab entry (see the top): a built-in generator (prefab.h)
+// offered in the Library as a stamp is. Placing one adds a generator layer
+// running `blockwright-cli prefab <prefab>` with `params` as its
+// params.json.
+struct PrefabEntry {
+    std::filesystem::path path;     // the .prefab.json; empty when parsed from text
+    std::string name;               // UTF-8, not empty
+    std::string category;           // UTF-8, not empty
+    std::vector<std::string> tags;  // as a stamp's
+    std::string prefab;             // a kind prefab::kinds() holds
+    std::string params;             // the preset: a JSON object, compact, keys as written
+
+    bool operator==(const PrefabEntry&) const = default;
+};
+
+// Whether `p` is named as a smart prefab: it ends in ".prefab.json", ASCII
+// case folded.
+bool isPrefabName(const std::filesystem::path& p);
+
+// The entry as JSON text (keys in a fixed order, two-space indent, a
+// trailing newline; the path isn't written), and back. parsePrefabEntry
+// throws LibraryError saying what is wrong: a missing or unknown key, a key
+// twice, a kind prefab::known doesn't have, a preset the kind's spec refuses
+// (generator::checkedParams, as a run checks params.json).
+std::string prefabEntryJson(const PrefabEntry& entry);
+PrefabEntry parsePrefabEntry(std::string_view json);
+// The entry in the regular file at `p` (through a link), its path `p`.
+PrefabEntry readPrefabEntry(const std::filesystem::path& p);
+
 struct Problem {
     std::filesystem::path path;
     std::string message;
@@ -360,6 +401,7 @@ struct ScanResult {
     std::vector<Stamp> stamps;            // sorted by path
     std::vector<TextStyleEntry> styles;  // sorted by path
     std::vector<FrameStyleEntry> frames;  // sorted by path
+    std::vector<PrefabEntry> prefabs;     // sorted by path
     // Sorted by path: stamps that failed readStamp, text styles that failed
     // readTextStyleEntry, frame styles that failed readFrameStyleEntry,
     // stamps named <x>.style.ans or <x>.frame.ans, sidecars with no .ans,
@@ -382,7 +424,7 @@ std::vector<Problem> budgetProblems(const ScanResult& scanned, std::size_t budge
 // Every stamp under `dir`, recursively: each art file (isArtName) with its
 // pairedSidecar; every text style, each .style.json no stamp pairs
 // with (a stamp named <x>.style.ans is a problem); and every frame style,
-// each .frame.json, likewise. A symbolic link to a file is read
+// each .frame.json, likewise; and every smart prefab, each .prefab.json. A symbolic link to a file is read
 // through; one to a folder is not followed, so that a link isn't followed by
 // accident (not as a security boundary: a folder swapped for a link while
 // the scan runs is followed, and whoever can do that can already write
@@ -398,6 +440,8 @@ std::vector<std::string> categories(const std::vector<Stamp>& stamps);
 bool matches(const Stamp& stamp, std::string_view query);
 // The same for a text style, by its name and tags.
 bool matches(const TextStyleEntry& style, std::string_view query);
+// The same for a smart prefab, by its name and tags.
+bool matches(const PrefabEntry& prefab, std::string_view query);
 
 // Collections (#464, PLAN §12): the user's own named sets of stamps.
 //

@@ -1,9 +1,11 @@
 #include "blockwright/library.h"
 
 #include "blockwright/cp437.h"
+#include "blockwright/generator.h"
 #include "blockwright/irc.h"
 #include "blockwright/irc_view.h"
 #include "blockwright/links.h"
+#include "blockwright/prefab.h"
 #include "blockwright/project.h"
 #include "blockwright/ramp.h"
 #include "blockwright/regular_file.h"
@@ -760,6 +762,94 @@ TextStyleEntry readTextStyleEntry(const fs::path& p) {
     return entry;
 }
 
+bool isPrefabName(const fs::path& p) {
+    const std::string name = lowered(p.filename().string());
+    constexpr std::string_view suffix = ".prefab.json";
+    return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+namespace {
+
+constexpr const char* kPrefab = "prefab";
+constexpr const char* kParams = "params";
+constexpr const char* kSmartPrefabKind = "smart-prefab";
+
+std::string prefabField(const QJsonObject& o, const char* key) {
+    const QJsonValue v = o.value(QLatin1String(key));
+    if (!v.isString())
+        throw LibraryError(std::string("smart prefab \"") + key + "\" is missing or not a string");
+    std::string s = v.toString().toStdString();
+    checkText(s, (std::string("smart prefab \"") + key + "\"").c_str());
+    return s;
+}
+
+} // namespace
+
+std::string prefabEntryJson(const PrefabEntry& entry) {
+    const QJsonDocument params = QJsonDocument::fromJson(QByteArray::fromStdString(entry.params));
+    std::string body = params.isObject() ? params.toJson(QJsonDocument::Compact).toStdString() : "{}";
+    return "{\n  \"kind\": " + quoted(kSmartPrefabKind) + ",\n  \"name\": " + quoted(entry.name) +
+           ",\n  \"category\": " + quoted(entry.category) + ",\n  \"tags\": " + tagsJson(entry.tags) +
+           ",\n  \"prefab\": " + quoted(entry.prefab) + ",\n  \"params\": " + body + "\n}\n";
+}
+
+PrefabEntry parsePrefabEntry(std::string_view json) {
+    const QJsonDocument peek = QJsonDocument::fromJson(QByteArray(json.data(), static_cast<qsizetype>(json.size())));
+    if (peek.isObject() && !peek.object().contains(QLatin1String(kKind)))
+        throw LibraryError("smart prefab has no \"kind\" (a .prefab.json holds \"kind\": \"smart-prefab\")");
+    const QJsonObject o = knownObject(json, "smart prefab", {kKind, kName, kCategory, kTags, kPrefab, kParams});
+    const QJsonValue kind = o.value(QLatin1String(kKind));
+    if (kind != QJsonValue(QLatin1String(kSmartPrefabKind)))
+        throw LibraryError("smart prefab \"kind\" is " + jsonText(kind) + ", not \"smart-prefab\"");
+    PrefabEntry entry;
+    entry.name = prefabField(o, kName);
+    entry.category = prefabField(o, kCategory);
+    const QJsonValue tags = o.value(QLatin1String(kTags));
+    if (!tags.isArray())
+        throw LibraryError("smart prefab \"tags\" is missing or not an array");
+    for (const QJsonValue& t : tags.toArray()) {
+        if (!t.isString())
+            throw LibraryError("smart prefab \"tags\" holds something other than a string");
+        entry.tags.push_back(t.toString().toStdString());
+        checkTag(entry.tags.back(), "a smart prefab tag");
+    }
+    entry.prefab = prefabField(o, kPrefab);
+    if (!prefab::known(entry.prefab)) {
+        std::string kinds;
+        for (const std::string& k : prefab::kinds())
+            kinds += (kinds.empty() ? "" : ", ") + k;
+        throw LibraryError("smart prefab \"prefab\" is \"" + entry.prefab + "\", not a kind this build has (" + kinds +
+                           ")");
+    }
+    const QJsonValue params = o.value(QLatin1String(kParams));
+    if (!params.isObject())
+        throw LibraryError("smart prefab \"params\" is missing or not an object");
+    entry.params = QJsonDocument(params.toObject()).toJson(QJsonDocument::Compact).toStdString();
+    try {
+        prefab::checkPreset(entry.prefab, entry.params);
+    } catch (const std::exception& e) {
+        throw LibraryError(std::string("smart prefab \"params\": ") + e.what());
+    }
+    return entry;
+}
+
+PrefabEntry readPrefabEntry(const fs::path& p) {
+    std::error_code ec;
+    if (!fs::exists(fs::status(p, ec)))
+        throw LibraryError(".prefab.json can't be read");
+    if (!regular(p))
+        throw LibraryError(".prefab.json is not a regular file");
+    std::string json;
+    try {
+        json = readAll(p);
+    } catch (const LibraryError& e) {
+        throw LibraryError(std::string(".prefab.json ") + e.what());
+    }
+    PrefabEntry entry = parsePrefabEntry(json);
+    entry.path = p;
+    return entry;
+}
+
 Canvas textStyleSample(const TextStyle& style, bool ice) {
     TextSource source;
     source.text = U"Aa";
@@ -1341,6 +1431,11 @@ ScanResult scan(const fs::path& dir) {
                                          sidecarPath(p).filename().string() + " would be a text style's file"});
             continue;
         }
+        if (isPrefabName(sidecarPath(p))) {
+            r.problems.push_back({p, "a stamp can't be named " + p.filename().string() + ": its sidecar " +
+                                         sidecarPath(p).filename().string() + " would be a smart prefab's file"});
+            continue;
+        }
         if (isFrameStyleName(sidecarPath(p))) {
             r.problems.push_back({p, "a stamp can't be named " + p.filename().string() + ": its sidecar " +
                                          sidecarPath(p).filename().string() + " would be a frame style's file"});
@@ -1362,6 +1457,16 @@ ScanResult scan(const fs::path& dir) {
                 r.styles.push_back(readTextStyleEntry(j));
             } catch (const LibraryError& e) {
                 r.problems.push_back({j, e.what()});
+            }
+            continue;
+        }
+        if (isPrefabName(j)) {
+            try {
+                r.prefabs.push_back(readPrefabEntry(j));
+            } catch (const LibraryError& e) {
+                r.problems.push_back({j, e.what()});
+            } catch (const std::bad_alloc&) {
+                r.problems.push_back({j, "smart prefab: out of memory reading it"});
             }
             continue;
         }
@@ -1419,6 +1524,10 @@ bool matches(const Stamp& stamp, std::string_view query) {
 
 bool matches(const TextStyleEntry& style, std::string_view query) {
     return matchesTerms(style.name, style.tags, query);
+}
+
+bool matches(const PrefabEntry& prefab, std::string_view query) {
+    return matchesTerms(prefab.name, prefab.tags, query);
 }
 
 // Collections (#464).

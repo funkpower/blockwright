@@ -5,6 +5,7 @@
 #include "plural.h"
 #include "sauce_dialog.h"
 
+#include "blockwright/prefab.h"
 #include "blockwright/render.h"
 
 #include <QAction>
@@ -50,7 +51,9 @@ namespace bw {
 namespace {
 
 constexpr int kPathRole = Qt::UserRole;
-constexpr int kStyleRole = Qt::UserRole + 1;  // true on a text style's item
+constexpr int kStyleRole = Qt::UserRole + 1;   // true on a text style's item
+constexpr int kPrefabThumbWidth = 80, kPrefabThumbHeight = 25;  // what a smart prefab's thumbnail draws
+constexpr int kPrefabRole = Qt::UserRole + 2;  // true on a smart prefab's item
 
 QString qpath(const std::filesystem::path& p) { return QFile::decodeName(QByteArray::fromStdString(p.string())); }
 
@@ -157,15 +160,19 @@ void StampGrid::changeEvent(QEvent* e) {
 }
 
 QStringList StampGrid::mimeTypes() const {
-    return {QString::fromLatin1(kStampMimeType), QString::fromLatin1(kTextStyleMimeType)};
+    return {QString::fromLatin1(kStampMimeType), QString::fromLatin1(kTextStyleMimeType),
+            QString::fromLatin1(kPrefabMimeType)};
 }
 
 QMimeData* StampGrid::mimeData(const QList<QListWidgetItem*>& items) const {
     if (items.isEmpty())
         return nullptr;
     auto* m = new QMimeData;
-    m->setData(QString::fromLatin1(items.first()->data(kStyleRole).toBool() ? kTextStyleMimeType : kStampMimeType),
-               items.first()->data(kPathRole).toByteArray());
+    const QListWidgetItem* it = items.first();
+    m->setData(QString::fromLatin1(it->data(kPrefabRole).toBool()  ? kPrefabMimeType
+                                   : it->data(kStyleRole).toBool() ? kTextStyleMimeType
+                                                                   : kStampMimeType),
+               it->data(kPathRole).toByteArray());
     return m;
 }
 
@@ -215,7 +222,9 @@ LibraryDock::LibraryDock(QWidget* parent) : QWidget(parent) {
     connect(grid_, &QListWidget::itemActivated, this,
             [this](QListWidgetItem* item) {
                 const QByteArray key = item->data(kPathRole).toByteArray();
-                if (item->data(kStyleRole).toBool())
+                if (item->data(kPrefabRole).toBool())
+                    emit prefabActivated(key);
+                else if (item->data(kStyleRole).toBool())
                     emit textStyleActivated(key);
                 else
                     emit stampActivated(key);
@@ -240,6 +249,7 @@ void LibraryDock::setDirectories(const std::filesystem::path& bundled, const std
 void LibraryDock::rescan() {
     entries_.clear();
     styles_.clear();
+    prefabs_.clear();
     frames_.clear();
     problems_.clear();
     for (const auto& [dir, bundled] : {std::pair{bundled_, true}, std::pair{user_, false}}) {
@@ -253,6 +263,10 @@ void LibraryDock::rescan() {
         for (library::TextStyleEntry& t : r.styles) {
             QByteArray key = thumbnailKey(t);
             styles_.push_back({std::move(t), bundled, std::move(key)});
+        }
+        for (library::PrefabEntry& e : r.prefabs) {
+            QByteArray key = thumbnailKey(e);
+            prefabs_.push_back({std::move(e), bundled, std::move(key)});
         }
         for (library::FrameStyleEntry& f : r.frames) {
             f.style.id = frameStyleId(f.path).toStdString();
@@ -276,6 +290,8 @@ void LibraryDock::rescan() {
     for (const Entry& e : entries_)
         keys.insert(e.thumbKey);
     for (const StyleEntry& e : styles_)
+        keys.insert(e.thumbKey);
+    for (const PrefabItem& e : prefabs_)
         keys.insert(e.thumbKey);
     for (auto it = thumbnails_.begin(); it != thumbnails_.end();)
         it = keys.contains(it.key()) ? std::next(it) : thumbnails_.erase(it);
@@ -314,6 +330,8 @@ QStringList LibraryDock::categories() const {
         cats.push_back(e.stamp.meta.category);
     for (const StyleEntry& e : styles_)
         cats.push_back(e.style.category);
+    for (const PrefabItem& e : prefabs_)
+        cats.push_back(e.prefab.category);
     for (const library::Collection& c : collections_)
         cats.push_back(c.name);
     std::sort(cats.begin(), cats.end());
@@ -334,6 +352,13 @@ const library::TextStyleEntry* LibraryDock::findStyleKey(const QByteArray& key) 
     for (const StyleEntry& e : styles_)
         if (stampKey(e.style.path) == key)
             return &e.style;
+    return nullptr;
+}
+
+const library::PrefabEntry* LibraryDock::findPrefabKey(const QByteArray& key) const {
+    for (const PrefabItem& e : prefabs_)
+        if (stampKey(e.prefab.path) == key)
+            return &e.prefab;
     return nullptr;
 }
 
@@ -381,6 +406,16 @@ QByteArray LibraryDock::thumbnailKey(const library::TextStyleEntry& s) {
     } catch (const std::exception&) {
         h.addData(stampKey(s.path));
     }
+    return h.result();
+}
+
+QByteArray LibraryDock::thumbnailKey(const library::PrefabEntry& e) {
+    // The picture is drawn from the kind and the preset alone.
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    h.addData(QByteArrayView("smart-prefab\n"));
+    h.addData(QByteArray::fromStdString(e.prefab));
+    h.addData(QByteArrayView("\n"));
+    h.addData(QByteArray::fromStdString(e.params));
     return h.result();
 }
 
@@ -466,6 +501,16 @@ QImage LibraryDock::thumbnail(const StyleEntry& e) {
                            [&] { return stampIcon(library::textStyleSample(e.style.style, true), 8, kIconBox); });
 }
 
+QImage LibraryDock::thumbnail(const PrefabItem& e) {
+    // In process, at a fixed size, with iCE colours: no program runs.
+    return cachedThumbnail(e.thumbKey, [&] {
+        const std::string input = "{\"canvas\": {\"width\": " + std::to_string(kPrefabThumbWidth) +
+                                  ", \"height\": " + std::to_string(kPrefabThumbHeight) +
+                                  ", \"ice\": true}, \"params\": " + e.prefab.params + "}";
+        return stampIcon(prefab::render(e.prefab.prefab, input), 8, kIconBox);
+    });
+}
+
 void LibraryDock::setIceColours(bool on) {
     if (on == ice_)
         return;
@@ -524,6 +569,26 @@ void LibraryDock::refill() {
                              .arg(qtext(t.name), qtext(t.category),
                                   tags.isEmpty() ? tr("none") : tags.join(QStringLiteral(", ")),
                                   iceNeed, e.bundled ? tr("Bundled") : tr("User"), qpath(t.path)));
+    }
+    for (const PrefabItem& e : prefabs_) {
+        const library::PrefabEntry& p = e.prefab;
+        if (!cat.isEmpty() && qtext(p.category) != cat)
+            continue;
+        if (!library::matches(p, query))
+            continue;
+        auto* item = new QListWidgetItem(qtext(p.name), grid_);
+        item->setData(kPathRole, stampKey(p.path));
+        item->setData(kPrefabRole, true);
+        const QImage img = thumbnail(e);
+        if (!img.isNull())
+            item->setIcon(QIcon(QPixmap::fromImage(img)));
+        QStringList tags;
+        for (const std::string& tag : p.tags)
+            tags << qtext(tag);
+        item->setToolTip(tr("%1\nSmart prefab: %2, a generator layer\nCategory: %3\nTags: %4\n%5 library: %6")
+                             .arg(qtext(p.name), qtext(p.prefab), qtext(p.category),
+                                  tags.isEmpty() ? tr("none") : tags.join(QStringLiteral(", ")),
+                                  e.bundled ? tr("Bundled") : tr("User"), qpath(p.path)));
     }
     grid_->fitGridToItems();
 }
@@ -638,7 +703,8 @@ QString LibraryDock::pickedCategory() const {
 
 const LibraryDock::Entry* LibraryDock::currentEntry() const {
     const QListWidgetItem* it = grid_->currentItem();
-    if (!it || !grid_->selectedItems().contains(const_cast<QListWidgetItem*>(it)) || it->data(kStyleRole).toBool())
+    if (!it || !grid_->selectedItems().contains(const_cast<QListWidgetItem*>(it)) || it->data(kStyleRole).toBool() ||
+        it->data(kPrefabRole).toBool())
         return nullptr;
     const QByteArray key = it->data(kPathRole).toByteArray();
     for (const Entry& e : entries_)
@@ -665,7 +731,9 @@ const library::Collection* LibraryDock::pickedCollection(const QString& what) {
     const bool bundled = std::any_of(entries_.begin(), entries_.end(),
                                      [&](const Entry& e) { return e.bundled && qtext(e.stamp.meta.category) == cat; }) ||
                          std::any_of(styles_.begin(), styles_.end(),
-                                     [&](const StyleEntry& e) { return e.bundled && qtext(e.style.category) == cat; });
+                                     [&](const StyleEntry& e) { return e.bundled && qtext(e.style.category) == cat; }) ||
+                         std::any_of(prefabs_.begin(), prefabs_.end(),
+                                     [&](const PrefabItem& e) { return e.bundled && qtext(e.prefab.category) == cat; });
     refused(bundled ? tr("\"%1\" is a bundled category, not one of your collections; nothing %2").arg(cat, what)
                     : tr("\"%1\" is not one of your collections; nothing %2").arg(cat, what));
     return nullptr;
@@ -675,6 +743,10 @@ const LibraryDock::Entry* LibraryDock::currentUserStamp(const QString& what) {
     const QListWidgetItem* it = grid_->currentItem();
     if (it && grid_->selectedItems().contains(const_cast<QListWidgetItem*>(it)) && it->data(kStyleRole).toBool()) {
         refused(tr("%1 is a text style, not a stamp; nothing %2").arg(it->text(), what));
+        return nullptr;
+    }
+    if (it && grid_->selectedItems().contains(const_cast<QListWidgetItem*>(it)) && it->data(kPrefabRole).toBool()) {
+        refused(tr("%1 is a smart prefab, not a stamp; nothing %2").arg(it->text(), what));
         return nullptr;
     }
     const Entry* e = currentEntry();
@@ -1163,6 +1235,10 @@ void LibraryDock::askAddToCollection() {
         refused(tr("%1 is a text style, not a stamp; nothing added").arg(it->text()));
         return;
     }
+    if (it && grid_->selectedItems().contains(const_cast<QListWidgetItem*>(it)) && it->data(kPrefabRole).toBool()) {
+        refused(tr("%1 is a smart prefab, not a stamp; nothing added").arg(it->text()));
+        return;
+    }
     const Entry* e = currentEntry();
     if (!e) {
         refused(tr("Pick a stamp in the Library first; nothing added"));
@@ -1252,12 +1328,13 @@ StampDropFilter::StampDropFilter(CanvasView* view) : QObject(view), view_(view) 
 bool StampDropFilter::eventFilter(QObject* watched, QEvent* e) {
     if (watched != view_)
         return false;
-    const QString stamp = QString::fromLatin1(kStampMimeType), style = QString::fromLatin1(kTextStyleMimeType);
+    const QString stamp = QString::fromLatin1(kStampMimeType), style = QString::fromLatin1(kTextStyleMimeType),
+                  smart = QString::fromLatin1(kPrefabMimeType);
     switch (e->type()) {
     case QEvent::DragEnter:
     case QEvent::DragMove: {
         auto* d = static_cast<QDragMoveEvent*>(e);
-        if (!d->mimeData()->hasFormat(stamp) && !d->mimeData()->hasFormat(style))
+        if (!d->mimeData()->hasFormat(stamp) && !d->mimeData()->hasFormat(style) && !d->mimeData()->hasFormat(smart))
             return false;
         // Always a copy: a move would have the grid drop the item.
         d->setDropAction(Qt::CopyAction);
@@ -1267,13 +1344,16 @@ bool StampDropFilter::eventFilter(QObject* watched, QEvent* e) {
     case QEvent::Drop: {
         auto* d = static_cast<QDropEvent*>(e);
         const bool isStamp = d->mimeData()->hasFormat(stamp);
-        if (!isStamp && !d->mimeData()->hasFormat(style))
+        const bool isPrefab = d->mimeData()->hasFormat(smart);
+        if (!isStamp && !isPrefab && !d->mimeData()->hasFormat(style))
             return false;
         d->setDropAction(Qt::CopyAction);
         d->accept();
         const QPoint cell = view_->cellAt(view_->toView(d->position()));
         if (isStamp)
             emit dropped(d->mimeData()->data(stamp), cell);
+        else if (isPrefab)
+            emit prefabDropped(d->mimeData()->data(smart), cell);
         else
             emit styleDropped(d->mimeData()->data(style), cell);
         return true;

@@ -1,0 +1,8 @@
+{
+  "kind": "smart-prefab",
+  "name": "Night sky",
+  "category": "sky",
+  "tags": ["sky", "night", "dark", "gradient", "smart"],
+  "prefab": "sky",
+  "params": {"ramp": "violet", "time": "night", "horizon": 16}
+}

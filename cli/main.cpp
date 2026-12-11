@@ -1544,13 +1544,16 @@ int libraryList(const std::optional<std::string>& dir, const std::optional<std::
                       << (t.iceRequired ? "ice" : "-") << "\t" << joined(t.tags, ",") << "\t" << listPath(t.path)
                       << "\n";
         }
+        for (const bw::library::PrefabEntry& e : r.prefabs)
+            std::cout << "smart-prefab\t" << e.category << "\t" << e.name << "\t-\t-\t" << e.prefab << "\t"
+                      << joined(e.tags, ",") << "\t" << listPath(e.path) << "\n";
         for (const bw::library::Problem& p : r.problems)
             std::cerr << "warning: " << p.path.string() << ": " << p.message << "\n";
     }
     return kOk;
 }
 
-// library check <dir>: reads every stamp, sidecar and text style under dir
+// library check <dir>: reads every stamp, sidecar, text style and smart prefab under dir
 // and reports each problem on stderr, plus any stamp whose widest row alone
 // is over the IRC byte budget, and any text style whose thumbnail sample
 // can't be drawn or has a row over it (library::budgetProblems, as WeeChat's
@@ -1565,8 +1568,11 @@ int libraryCheck(const std::string& dir) {
         ++problems;
     }
     std::cout << r.stamps.size() << (r.stamps.size() == 1 ? " stamp, " : " stamps, ") << r.styles.size()
-              << (r.styles.size() == 1 ? " text style, " : " text styles, ") << problems
-              << (problems == 1 ? " problem\n" : " problems\n");
+              << (r.styles.size() == 1 ? " text style, " : " text styles, ");
+    // smart prefabs are counted only where there are some
+    if (!r.prefabs.empty())
+        std::cout << r.prefabs.size() << (r.prefabs.size() == 1 ? " smart prefab, " : " smart prefabs, ");
+    std::cout << problems << (problems == 1 ? " problem\n" : " problems\n");
     return problems ? kBadInput : kOk;
 }
 
@@ -1833,14 +1839,15 @@ int main(int argc, char** argv) {
         "                       512 (default: a project's own, else 407); --fit,\n"
         "                       --pad, --swap-shades and --colours apply as in\n"
         "                       export --irc\n"
-        "  library list [dir]   list the stamps and text styles in dir (default:\n"
-        "                       the bundled and user libraries): kind, category,\n"
-        "                       name, size, widest IRC row in bytes, ice when a\n"
-        "                       text style needs iCE colours, tags, path;\n"
+        "  library list [dir]   list the stamps, text styles and smart prefabs in\n"
+        "                       dir (default: the bundled and user libraries):\n"
+        "                       kind, category, name, size, widest IRC row in\n"
+        "                       bytes, ice when a text style needs iCE colours\n"
+        "                       (a smart prefab's prefab kind), tags, path;\n"
         "                       tab-separated (a text style's size and bytes are\n"
-        "                       its thumbnail sample's)\n"
-        "  library check <dir>  check every stamp, sidecar and text style in dir,\n"
-        "                       drawing each text style's sample\n"
+        "                       its thumbnail sample's; a smart prefab has none)\n"
+        "  library check <dir>  check every stamp, sidecar, text style and smart\n"
+        "                       prefab in dir, drawing each text style's sample\n"
         "  library new <collection>\n"
         "                       make a collection: a folder in the user library\n"
         "                       (or --dir), named for the collection\n"

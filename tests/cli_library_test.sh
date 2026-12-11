@@ -390,5 +390,26 @@ if [[ $(id -u) -ne 0 ]]; then
   gone "and its sidecar" "$lib/ro/pine.json"
 fi
 
+# Smart prefab entries (#558): list shows them with their kind, check
+# reports a broken one by file and reason.
+pf=$tmp/prefabs
+mkdir -p "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Test sky","category":"skies","tags":["dusk"],"prefab":"sky","params":{"horizon":4}}' >"$pf/test-sky.prefab.json"
+expect "list shows a smart prefab with its kind" 0 $'^smart-prefab\tskies\tTest sky\t-\t-\tsky\tdusk\t.*test-sky\\.prefab\\.json$' -- "$cli" library list "$pf"
+expect "check counts a smart prefab" 0 '^0 stamps, 0 text styles, 1 smart prefab, 0 problems$' -- "$cli" library check "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"nope","params":{}}' >"$pf/bad.prefab.json"
+expect "check reports an unknown prefab kind, naming the file" 1 'bad\.prefab\.json: .*nope' -- "$cli" library check "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"sky","params":{"horizon":99999}}' >"$pf/bad.prefab.json"
+expect "check reports an out-of-range param, naming the file" 1 'bad\.prefab\.json: .*horizon' -- "$cli" library check "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"sky","params":{"time":"noon"}}' >"$pf/bad.prefab.json"
+expect "check reports a sky time the kind can't draw" 1 'bad\.prefab\.json: .*"time" is "noon"' -- "$cli" library check "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"stars","params":{"colour":0}}' >"$pf/bad.prefab.json"
+expect "check reports stars in the key colour" 1 'bad\.prefab\.json: .*"colour" is 0' -- "$cli" library check "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"stars","params":{"args":"-x"}}' >"$pf/bad.prefab.json"
+expect "check reports a param the kind doesn't declare" 1 'bad\.prefab\.json: .*"args" is not one stars takes' -- "$cli" library check "$pf"
+printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"stars","params":{"densty":40}}' >"$pf/bad.prefab.json"
+expect "check reports a misspelt param" 1 'bad\.prefab\.json: .*"densty" is not one stars takes' -- "$cli" library check "$pf"
+expect "check counts the problem" 1 '^0 stamps, 0 text styles, 1 smart prefab, 1 problems?$' -- "$cli" library check "$pf"
+
 echo "$fails failed"
 [[ $fails -eq 0 ]]

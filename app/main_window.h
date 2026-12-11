@@ -26,6 +26,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -41,6 +42,7 @@ class QScrollArea;
 namespace bw {
 
 namespace library {
+struct PrefabEntry;
 struct TextStyleEntry;
 }
 
@@ -315,6 +317,23 @@ public:
     // `error` when the question is answered No. A Yes runs this generator
     // once and leaves the project's trust as it was.
     LayerId addGeneratorFrom(const QString& dir, QString* error);
+    // A Library smart prefab's entry placed: a generator layer named for the
+    // entry whose generator.json is prefab::spec(its kind) and whose
+    // params.json is its preset, with its top-left on `cell` (clamped to the
+    // canvas) and the canvas's size, added above the active layer as
+    // addGeneratorFrom adds one, one undo step, and run once. It skips the
+    // trust question only when its command runs the CLI shipped with
+    // Blockwright (generator::runsBundledPrefab); with no shipped CLI found
+    // it is asked about as addGeneratorFrom asks. The active layer's cells
+    // are never touched. Returns the new layer's id; 0 and `error` when a
+    // generator is running, the preset is one the kind refuses
+    // (prefab::checkPreset), the question is answered No or the run fails,
+    // leaving the document as it was.
+    LayerId addPrefabLayer(const library::PrefabEntry& entry, QPoint cell, QString* error);
+    // addGeneratorFrom's run and add, for the generator's `files` named
+    // `layerName`, its top-left on `at`.
+    LayerId addGeneratorFiles(std::map<std::string, std::string> files, std::string layerName, QPoint at,
+                              QString* error);
     // Opens the sample project at `path` (samples.h) as an untitled copy,
     // without asking anything: unmodified, off the recent list, its
     // generators not trusted. A flat .ans (a tutorial's starting file in

@@ -344,6 +344,24 @@ TEST_CASE("each prefab at its defaults lints clean but for its key colour and fi
         }
 }
 
+TEST_CASE("checkPreset refuses what render refuses, and keys the kind doesn't declare", "[prefab]") {
+    CHECK_NOTHROW(prefab::checkPreset("sky", R"({"time":"night","horizon":12,"ramp":"violet"})"));
+    CHECK_NOTHROW(prefab::checkPreset("stars", "{}"));
+    const auto refused = [](std::string_view kind, std::string_view params, const std::string& why) {
+        INFO(kind << " " << params);
+        CHECK_THROWS_WITH(prefab::checkPreset(kind, params), Catch::Matchers::ContainsSubstring(why));
+        const std::string in = R"({"canvas":{"width":4,"height":2},"params":)" + std::string(params) + "}";
+        if (why.find("is not one") == std::string::npos)
+            CHECK_THROWS_WITH(prefab::render(kind, in), Catch::Matchers::ContainsSubstring(why));
+    };
+    refused("sky", R"({"time":"noon"})", "\"time\" is \"noon\"");
+    refused("stars", R"({"colour":0})", "\"colour\" is 0");
+    refused("stars", R"({"density":1001})", "density");
+    refused("stars", R"({"args":"-x"})", "\"args\" is not one stars takes");
+    refused("sky", R"({"densty":40})", "\"densty\" is not one sky takes");
+    CHECK_THROWS_AS(prefab::checkPreset("lava", "{}"), prefab::PrefabError);
+}
+
 namespace {
 
 int rungSkips(const Canvas& c, const Ramp& ramp, bool ice) {

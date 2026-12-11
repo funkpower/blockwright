@@ -93,6 +93,18 @@ void MainWindow::createLibrary() {
         if (!style || !applyTextStyle(*style, &error))
             statusBar()->showMessage(tr("Text style not applied: %1").arg(error), 5000);
     });
+    // A smart prefab's key likewise: it places a generator layer.
+    const auto placePrefab = [this](const QByteArray& key, QPoint cell) {
+        const library::PrefabEntry* entry = library_->findPrefabKey(key);
+        QString error = tr("not a smart prefab in the Library");
+        if (!entry || !addPrefabLayer(*entry, cell, &error))
+            statusBar()->showMessage(tr("No generator layer placed: %1").arg(error), 5000);
+    };
+    connect(library_, &LibraryDock::prefabActivated, this, [this, placePrefab](const QByteArray& key) {
+        // The canvas's top-left; a drag puts it where it is dropped.
+        placePrefab(key, {0, 0});
+    });
+    connect(drops, &StampDropFilter::prefabDropped, this, placePrefab);
     connect(drops, &StampDropFilter::styleDropped, this, [this](const QByteArray& key, QPoint cell) {
         const library::TextStyleEntry* style = library_->findStyleKey(key);
         QString error = tr("not a text style in the Library");

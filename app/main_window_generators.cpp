@@ -15,6 +15,8 @@
 #include "message_box.h"
 
 #include "blockwright/generator.h"
+#include "blockwright/library.h"
+#include "blockwright/prefab.h"
 #include "blockwright/scene_import.h"
 
 #include <QDir>
@@ -28,6 +30,7 @@
 #include <QStatusBar>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <map>
@@ -293,6 +296,11 @@ LayerId MainWindow::addGeneratorFrom(const QString& dir, QString* error) {
         statusBar()->showMessage(tr("Generator layer not added: its generator was not run"), 8000);
         return 0;
     }
+    return addGeneratorFiles(std::move(files), generator::directoryLayerName(path), {0, 0}, error);
+}
+
+LayerId MainWindow::addGeneratorFiles(std::map<std::string, std::string> files, std::string layerName, QPoint at,
+                                      QString* error) {
     struct Added {
         std::optional<Layer> layer;
         std::map<std::string, std::string> files;
@@ -309,11 +317,13 @@ LayerId MainWindow::addGeneratorFrom(const QString& dir, QString* error) {
     QEventLoop loop;
     connect(&watcher, &QFutureWatcher<Added>::finished, &loop, &QEventLoop::quit);
     watcher.setFuture(QtConcurrent::run(
-        [p = doc_.project(), files = std::move(files), name = generator::directoryLayerName(path)]() mutable {
+        [p = doc_.project(), files = std::move(files), name = std::move(layerName), at]() mutable {
             Added out;
             try {
                 const LayerId id = generator::add(p, files, std::move(name));
                 out.layer = std::move(*p.layers.remove(id));
+                out.layer->props.x = at.x();
+                out.layer->props.y = at.y();
                 const std::string prefix = generator::directory(id);
                 for (auto it = p.files.lower_bound(prefix); it != p.files.end() && it->first.starts_with(prefix); ++it)
                     out.files.insert(*it);
@@ -338,6 +348,47 @@ LayerId MainWindow::addGeneratorFrom(const QString& dir, QString* error) {
     }
     statusBar()->showMessage(tr("Added generator layer %1").arg(name), 5000);
     return id;
+}
+
+LayerId MainWindow::addPrefabLayer(const library::PrefabEntry& entry, QPoint cell, QString* error) {
+    error->clear();
+    if (runner_->busy()) {
+        *error = tr("a generator is running; add the layer when it ends");
+        return 0;
+    }
+    if (!prefab::known(entry.prefab)) {
+        *error = tr("not a built-in prefab: %1").arg(QString::fromStdString(entry.prefab));
+        return 0;
+    }
+    try {
+        prefab::checkPreset(entry.prefab, entry.params);
+    } catch (const std::exception& e) {
+        *error = QString::fromStdString(e.what());
+        return 0;
+    }
+    // The generator layer a smart prefab places runs exactly
+    // `blockwright-cli prefab <kind>`; its preset is its params.json. It
+    // skips the trust question only when that command runs the CLI shipped
+    // with Blockwright (generator::runsBundledPrefab). With none found beside
+    // the program the command would be looked up on PATH, so it is asked
+    // about as addGeneratorFrom asks.
+    const std::string specJson = prefab::spec(entry.prefab);
+    const generator::Spec spec = generator::parseSpec(specJson);
+    if (!generator::runsBundledPrefab(spec) &&
+        !askToRun(tr("Run the smart prefab %1?").arg(QString::fromStdString(entry.name)),
+                  tr("Blockwright's own command-line program was not found beside it, so this runs the first "
+                     "%1 found on your PATH with your permissions, now for the layer's cells and again when its "
+                     "form changes. Run it only if you trust that program.")
+                      .arg(QString::fromUtf8(prefab::kProgram.data(), qsizetype(prefab::kProgram.size()))),
+                  commandText(spec))) {
+        *error = tr("its generator was not run");
+        return 0;
+    }
+    std::map<std::string, std::string> files{{std::string(generator::kSpecFile), specJson},
+                                             {std::string(generator::kParamsFile), entry.params}};
+    const Canvas& cv = doc_.canvas();
+    cell = {std::clamp(cell.x(), 0, cv.width() - 1), std::clamp(cell.y(), 0, cv.height() - 1)};
+    return addGeneratorFiles(std::move(files), entry.name, cell, error);
 }
 
 } // namespace bw

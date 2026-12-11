@@ -1,0 +1,8 @@
+{
+  "kind": "smart-prefab",
+  "name": "Day sky",
+  "category": "sky",
+  "tags": ["sky", "day", "blue", "gradient", "smart"],
+  "prefab": "sky",
+  "params": {"ramp": "ice", "time": "day", "horizon": 16}
+}

@@ -9,6 +9,7 @@
 #include "blockwright/library.h"
 #include "blockwright/selection.h"
 
+#include <catch2/interfaces/catch_interfaces_capture.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -2598,3 +2599,130 @@ TEST_CASE("a sidecar put back keeps its permission bits and modification time") 
     CHECK(readStamp(pine).name == "Pine");
 }
 #endif
+
+// ---- Smart prefabs (#558) ----
+
+namespace {
+
+std::string prefabFile(const std::string& extra = "") {
+    return "{\"kind\": \"smart-prefab\", \"name\": \"Night sky\", \"category\": \"sky\", \"tags\": [\"night\", \"sky\"], "
+           "\"prefab\": \"sky\", \"params\": {\"time\": \"night\", \"horizon\": 12}" +
+           extra + "}";
+}
+
+// The reason scan gives for the lone .prefab.json put in a fresh folder.
+std::string prefabProblem(const std::string& body, const std::string& name = "x.prefab.json") {
+    // one folder per test case: ctest runs the cases as separate processes at once
+    const fs::path dir = scratch(
+        "prefab-problem-" + std::to_string(std::hash<std::string>{}(Catch::getResultCapture().getCurrentTestName())));
+    put(dir / name, body);
+    const ScanResult r = scan(dir);
+    REQUIRE(r.prefabs.empty());
+    REQUIRE(r.problems.size() == 1);
+    CHECK(r.problems[0].path == dir / name);
+    return r.problems[0].message;
+}
+
+} // namespace
+
+TEST_CASE("a valid .prefab.json scans as a smart prefab with its name, category, tags, kind and preset (#558)") {
+    const fs::path dir = scratch("prefab-valid");
+    put(dir / "sky" / "night-sky.PREFAB.JSON", prefabFile());
+    const ScanResult r = scan(dir);
+    CHECK(r.problems.empty());
+    CHECK(r.stamps.empty());
+    REQUIRE(r.prefabs.size() == 1);
+    const PrefabEntry& e = r.prefabs[0];
+    CHECK(e.path == dir / "sky" / "night-sky.PREFAB.JSON");
+    CHECK(e.name == "Night sky");
+    CHECK(e.category == "sky");
+    CHECK(e.tags == std::vector<std::string>{"night", "sky"});
+    CHECK(e.prefab == "sky");
+    CHECK(e.params == "{\"horizon\":12,\"time\":\"night\"}");
+    CHECK(parsePrefabEntry(prefabEntryJson(e)) == [&] {
+        PrefabEntry same = e;
+        same.path.clear();
+        return same;
+    }());
+}
+
+TEST_CASE("a smart prefab is found by search on its name and tags (#558)") {
+    const PrefabEntry e = parsePrefabEntry(prefabFile());
+    CHECK(matches(e, ""));
+    CHECK(matches(e, "NIGHT"));
+    CHECK(matches(e, "sky night"));
+    CHECK_FALSE(matches(e, "dawn"));
+}
+
+TEST_CASE("a smart prefab with an unknown kind is a problem naming the file and the kinds (#558)") {
+    std::string body = prefabFile();
+    body.replace(body.find("\"prefab\": \"sky\""), 15, "\"prefab\": \"lava\"");
+    const std::string why = prefabProblem(body);
+    CHECK_THAT(why, Catch::Matchers::ContainsSubstring("\"lava\""));
+    CHECK_THAT(why, Catch::Matchers::ContainsSubstring("sky"));
+}
+
+TEST_CASE("a smart prefab with an unknown key, a duplicate key or no kind is a problem (#558)") {
+    CHECK_THAT(prefabProblem(prefabFile(", \"colour\": 3")), Catch::Matchers::ContainsSubstring("unknown key \"colour\""));
+    CHECK_THAT(prefabProblem(prefabFile(", \"name\": \"Again\"")), Catch::Matchers::ContainsSubstring("more than once"));
+    CHECK_THAT(prefabProblem("{\"name\": \"x\"}"), Catch::Matchers::ContainsSubstring("no \"kind\""));
+    CHECK_THAT(prefabProblem("{\"kind\": \"text-style\"}"), Catch::Matchers::ContainsSubstring("not \"smart-prefab\""));
+    CHECK_THAT(prefabProblem("[1]"), Catch::Matchers::ContainsSubstring("not a JSON object"));
+}
+
+TEST_CASE("a smart prefab's preset the kind's spec refuses is a problem naming the param (#558)") {
+    std::string body = prefabFile();
+    body.replace(body.find("\"horizon\": 12"), 13, "\"horizon\": 99999");
+    CHECK_THAT(prefabProblem(body), Catch::Matchers::ContainsSubstring("horizon"));
+    std::string ramp = prefabFile();
+    ramp.replace(ramp.find("\"time\": \"night\""), 15, "\"time\": 3");
+    CHECK_THAT(prefabProblem(ramp), Catch::Matchers::ContainsSubstring("time"));
+}
+
+// The checks the kind makes beyond its spec, and keys the spec doesn't
+// declare (prefab::checkPreset, the one render and the CLI use too).
+std::string starsFile(const std::string& params) {
+    return "{\"kind\": \"smart-prefab\", \"name\": \"N\", \"category\": \"c\", \"tags\": [], "
+           "\"prefab\": \"stars\", \"params\": " + params + "}";
+}
+
+TEST_CASE("a smart prefab's preset the kind can't draw is a problem naming the param (#558)") {
+    std::string noon = prefabFile();
+    noon.replace(noon.find("\"time\": \"night\""), 15, "\"time\": \"noon\"");
+    const std::string time = prefabProblem(noon);
+    CHECK_THAT(time, Catch::Matchers::ContainsSubstring("\"time\""));
+    CHECK_THAT(time, Catch::Matchers::ContainsSubstring("noon"));
+    CHECK_THAT(prefabProblem(starsFile(R"({"colour": 0})")), Catch::Matchers::ContainsSubstring("\"colour\" is 0"));
+}
+
+TEST_CASE("a smart prefab's preset with a key its kind doesn't declare is a problem naming the key (#558)") {
+    const std::string args = prefabProblem(starsFile(R"({"args": "-x"})"));
+    CHECK_THAT(args, Catch::Matchers::ContainsSubstring("\"args\""));
+    CHECK_THAT(args, Catch::Matchers::ContainsSubstring("density, seed, colour"));
+    CHECK_THAT(prefabProblem(starsFile(R"({"densty": 40})")), Catch::Matchers::ContainsSubstring("\"densty\""));
+    // the declared keys, each at a value it takes, pass
+    CHECK(parsePrefabEntry(starsFile(R"({"density": 40, "seed": 7, "colour": 11})")).prefab == "stars");
+}
+
+TEST_CASE("a .prefab.json is never read as a stamp's sidecar, and no stamp is named <x>.prefab.ans (#558)") {
+    const fs::path dir = scratch("prefab-sidecar");
+    const StampFiles files = encodeStamp("Tree", "trees", {}, tree(), true);
+    put(dir / "tree.ans", files.ans);
+    put(dir / "tree.json", files.json);
+    put(dir / "tree.prefab.json", prefabFile());
+    const ScanResult r = scan(dir);
+    CHECK(r.problems.empty());
+    REQUIRE(r.stamps.size() == 1);
+    CHECK(r.stamps[0].displayName() == "Tree");
+    CHECK(r.prefabs.size() == 1);
+
+    // a stamp whose sidecar name would be a prefab's is refused
+    const fs::path dir2 = scratch("prefab-sidecar-name");
+    put(dir2 / "tree.prefab.ans", files.ans);
+    put(dir2 / "tree.prefab.json", prefabFile());
+    const ScanResult r2 = scan(dir2);
+    CHECK(r2.stamps.empty());
+    REQUIRE(r2.problems.size() == 1);
+    CHECK_THAT(r2.problems[0].message, Catch::Matchers::ContainsSubstring("smart prefab"));
+    CHECK(r2.prefabs.size() == 1);
+}

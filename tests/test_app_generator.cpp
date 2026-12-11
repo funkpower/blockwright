@@ -10,6 +10,7 @@
 #include "generator_form.h"
 #include "generator_runner.h"
 #include "layers_dock.h"
+#include "library_dock.h"
 #include "main_window.h"
 #include "message_box.h"
 #include "scratch_settings.h"
@@ -18,6 +19,7 @@
 
 #include "blockwright/canvas_size.h"
 #include "blockwright/generator.h"
+#include "blockwright/library.h"
 #include "blockwright/palette.h"
 #include "blockwright/prefab.h"
 #include "blockwright/project.h"
@@ -34,6 +36,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QListWidget>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -1803,5 +1809,298 @@ TEST_CASE("Add Generator Layer adds a built-in prefab without asking; another di
     const std::size_t layers = d.layers().size();
     CHECK(o.w.addGeneratorFrom(dir, &error) == 0);
     CHECK(trust.asked == 1);
+    CHECK(d.layers().size() == layers);
+}
+
+// Smart prefab entries in the Library dock (#558): the bundled library's
+// night sky, placed as a generator layer that runs the shipped CLI.
+namespace {
+
+struct PrefabDock {
+    QTemporaryDir user;
+    LibraryDock* dock;
+    explicit PrefabDock(MainWindow& w) : dock(w.libraryWidget()) {
+        REQUIRE(user.isValid());
+        dock->setDirectories(fpath(QStringLiteral(BW_BUNDLED_LIBRARY)), fpath(user.path()));
+    }
+    QListWidgetItem* item(const QString& name) const {
+        for (int i = 0; i < dock->grid()->count(); ++i)
+            if (dock->grid()->item(i)->text() == name)
+                return dock->grid()->item(i);
+        FAIL("no entry named " << name.toStdString() << " in the grid");
+        return nullptr;
+    }
+    std::unique_ptr<QMimeData> dragged(const QString& name) const {
+        QListWidgetItem* it = item(name);
+        const QModelIndex index = dock->grid()->model()->index(dock->grid()->row(it), 0);
+        return std::unique_ptr<QMimeData>(dock->grid()->model()->mimeData({index}));
+    }
+};
+
+bool dropOn(CanvasView* v, const QMimeData* mime, QPoint cell) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    const QPointF pos = v->toWidget(v->cellRect(cell)).center();
+#else
+    const QPoint pos = v->toWidget(v->cellRect(cell)).center();
+#endif
+    QDragEnterEvent enter(pos, Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(v, &enter);
+    if (!enter.isAccepted())
+        return false;
+    QDragMoveEvent move(pos, Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(v, &move);
+    QDropEvent d(QPointF(pos), Qt::CopyAction | Qt::MoveAction, mime, Qt::LeftButton, Qt::ShiftModifier);
+    QApplication::sendEvent(v, &d);
+    return d.isAccepted();
+}
+
+// The cells the layer's generator would draw now, as the runner makes them.
+Canvas expectedCells(const Document& d, LayerId id) {
+    const Layer* l = d.layers().find(id);
+    REQUIRE(l);
+    const generator::Spec spec = generator::parseSpec(prefab::spec("sky"));
+    const std::string in = generator::input(d.project(), *l);
+    return generator::cellsFromOutput(prefab::renderAns("sky", in), d.canvas().width(), spec.key);
+}
+
+} // namespace
+
+TEST_CASE("the Library dock lists a bundled smart prefab under its category with a thumbnail") {
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    QListWidgetItem* it = lib.item(QStringLiteral("Night sky"));
+    CHECK(lib.dock->categories().contains(QStringLiteral("sky")));
+    const QImage icon = it->icon().pixmap(it->icon().availableSizes().value(0)).toImage();
+    REQUIRE_FALSE(icon.isNull());
+    bool varied = false;
+    for (int y = 0; y < icon.height() && !varied; ++y)
+        for (int x = 0; x < icon.width(); ++x)
+            if (icon.pixel(x, y) != icon.pixel(0, 0)) {
+                varied = true;
+                break;
+            }
+    CHECK(varied);
+    CHECK(it->toolTip().contains(QStringLiteral("Smart prefab")));
+}
+
+TEST_CASE("double-clicking a smart prefab adds its generator layer above the active layer without asking") {
+    BundledCli cli;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    Document& d = *o.w.document();
+    const std::vector<Layer> before = d.layers().layers();
+    const auto filesBefore = d.project().files;
+    const LayerId ground = d.activeLayer();
+    Truster trust(QMessageBox::No);
+
+    emit lib.dock->grid()->itemActivated(lib.item(QStringLiteral("Night sky")));
+    REQUIRE(waitFor([&] { return d.layers().size() == before.size() + 1; }));
+    CHECK(trust.asked == 0);
+    CHECK(layerNames(d) == std::vector<std::string>{"ground", "Night sky", "top"});
+    const LayerId id = d.activeLayer();
+    const Layer* l = d.layers().find(id);
+    REQUIRE(l);
+    CHECK(l->props.kind == LayerKind::Generator);
+    CHECK(l->props.x == 0);
+    CHECK(l->props.y == 0);
+    const auto files = scriptFiles(d, id);
+    CHECK(files.at("generator.json") == prefab::spec("sky"));
+    CHECK(files.at("params.json") == R"({"horizon":16,"ramp":"violet","time":"night"})");
+    CHECK(l->cells == expectedCells(d, id));
+    CHECK(d.undoStack()->count() == 1);
+    CHECK(o.w.generatorRunner()->started() == 0);
+    // the layer below keeps its cells
+    CHECK(d.layers().layers()[0] == before[0]);
+    CHECK(d.layers().layers()[2] == before[1]);
+
+    const std::vector<Layer> added = d.layers().layers();
+    d.undoStack()->undo();
+    CHECK(d.layers().layers() == before);
+    CHECK(d.project().files == filesBefore);
+    CHECK(d.activeLayer() == ground);
+    d.undoStack()->redo();
+    CHECK(d.layers().layers() == added);
+    QApplication::processEvents();
+    CHECK(o.w.generatorRunner()->started() == 0);
+    CHECK(trust.asked == 0);
+}
+
+TEST_CASE("dropping a smart prefab on the canvas puts its layer's top-left at the drop cell") {
+    BundledCli cli;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    Document& d = *o.w.document();
+    const auto mime = lib.dragged(QStringLiteral("Sparse star field"));
+    const QPoint cell{3, 1};
+    REQUIRE(dropOn(o.w.canvasView(), mime.get(), cell));
+    REQUIRE(waitFor([&] { return layerNames(d).size() == 3; }));
+    const Layer* l = d.layers().find(d.activeLayer());
+    REQUIRE(l);
+    CHECK(l->props.name == "Sparse star field");
+    CHECK(l->props.x == cell.x());
+    CHECK(l->props.y == cell.y());
+}
+
+TEST_CASE("a smart prefab's layer shows its preset in the form, and a changed field reruns it") {
+    BundledCli cli;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    Document& d = *o.w.document();
+    o.w.generatorRunner()->setDebounce(0);
+    emit lib.dock->grid()->itemActivated(lib.item(QStringLiteral("Dense star field")));
+    REQUIRE(waitFor([&] { return layerNames(d).size() == 3; }));
+    GeneratorForm* form = o.w.layersWidget()->generatorForm();
+    QWidget* field = form->field("density");
+    REQUIRE(field);
+    auto* spin = field->findChild<QSpinBox*>();
+    REQUIRE(spin);
+    CHECK(spin->value() == 40);
+    const LayerId id = d.activeLayer();
+    spin->setValue(5);
+    REQUIRE(waitFor([&] { return o.w.generatorRunner()->started() == 1 && idle(o.w); }));
+    CHECK(params(d, id).find("\"density\": 5") != std::string::npos);
+}
+
+TEST_CASE("placing a smart prefab while a generator runs is refused with a reason and adds nothing") {
+    BundledCli cli;
+    BarsWindow o(20);
+    Truster trust(QMessageBox::Yes);
+    PrefabDock lib(o.w);
+    Document& d = *o.w.document();
+    GeneratorRunner* runner = o.w.generatorRunner();
+    countSpin(o.w.layersWidget()->generatorForm())->setValue(4);
+    REQUIRE(waitFor([&] { return runner->started() == 1; }));
+    REQUIRE(runner->busy());
+    const std::vector<Layer> before = d.layers().layers();
+    const int steps = d.undoStack()->count();
+    emit lib.dock->grid()->itemActivated(lib.item(QStringLiteral("Night sky")));
+    CHECK(d.layers().layers() == before);
+    CHECK(d.undoStack()->count() == steps);
+    CHECK(o.w.statusBar()->currentMessage().contains(QStringLiteral("a generator is running")));
+    generator::killRunning();
+    REQUIRE(waitFor([&] { return idle(o.w); }, 10000));
+    generator::testing::allowRuns();
+}
+
+// A smart prefab skips the trust question only when its command runs the
+// shipped CLI (generator::runsBundledPrefab). With none found, the command
+// would be the first blockwright-cli on PATH, so it is asked about. POSIX
+// only: the planted CLI is a shell script.
+#ifndef _WIN32
+namespace {
+
+// A blockwright-cli on PATH, first, that leaves a marker file when it runs.
+struct PlantedCli {
+    QTemporaryDir bin;
+    QString marker = bin.filePath(QStringLiteral("ran"));
+    QByteArray oldPath = qgetenv("PATH");
+    PlantedCli() {
+        REQUIRE(bin.isValid());
+        {
+            std::ofstream s(fpath(bin.filePath(QStringLiteral("blockwright-cli"))), std::ios::binary);
+            s << "#!/bin/sh\necho ran > '" << marker.toStdString() << "'\nexit 3\n";
+        }
+        QFile::setPermissions(bin.filePath(QStringLiteral("blockwright-cli")),
+                              QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        qputenv("PATH", bin.path().toLocal8Bit() + ":" + oldPath);
+    }
+    ~PlantedCli() { qputenv("PATH", oldPath); }
+    bool ran() const { return QFile::exists(marker); }
+};
+
+} // namespace
+
+TEST_CASE("a smart prefab with no shipped CLI is asked about, not run from PATH") {
+    BundledCli none{fs::path()};
+    REQUIRE(generator::bundledCli().empty());
+    PlantedCli planted;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    const std::size_t layers = o.w.document()->layers().size();
+    Truster trust(QMessageBox::No);
+    emit lib.dock->grid()->itemActivated(lib.item(QStringLiteral("Night sky")));
+    QApplication::processEvents();
+    CHECK(trust.asked == 1);
+    CHECK_FALSE(planted.ran());
+    CHECK(o.w.document()->layers().size() == layers);
+    CHECK(o.w.document()->undoStack()->count() == 0);
+    CHECK(o.w.statusBar()->currentMessage().contains(QStringLiteral("not run")));
+}
+
+TEST_CASE("a smart prefab with no shipped CLI runs the PATH one only on a Yes") {
+    BundledCli none{fs::path()};
+    PlantedCli planted;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    const std::size_t layers = o.w.document()->layers().size();
+    Truster trust(QMessageBox::Yes);
+    emit lib.dock->grid()->itemActivated(lib.item(QStringLiteral("Night sky")));
+    REQUIRE(waitFor([&] { return planted.ran(); }));
+    CHECK(trust.asked == 1);
+    // the planted program exits 3, so no layer is added
+    QApplication::processEvents();
+    CHECK(o.w.document()->layers().size() == layers);
+}
+
+TEST_CASE("a smart prefab with the shipped CLI skips the question and never runs the PATH one") {
+    BundledCli cli;
+    REQUIRE_FALSE(generator::bundledCli().empty());
+    PlantedCli planted;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    Document& d = *o.w.document();
+    const std::size_t layers = d.layers().size();
+    Truster trust(QMessageBox::No);
+    emit lib.dock->grid()->itemActivated(lib.item(QStringLiteral("Night sky")));
+    REQUIRE(waitFor([&] { return d.layers().size() == layers + 1; }));
+    CHECK(trust.asked == 0);
+    CHECK_FALSE(planted.ran());
+    const Layer* l = d.layers().find(d.activeLayer());
+    REQUIRE(l);
+    CHECK(l->props.name == "Night sky");
+    CHECK(l->cells == expectedCells(d, d.activeLayer()));
+}
+#endif
+
+TEST_CASE("the Library dock refuses smart prefab presets the kind can't draw or doesn't declare") {
+    BundledCli cli;
+    TwoLayersWindow o;
+    QTemporaryDir user;
+    REQUIRE(user.isValid());
+    const auto put = [&](const char* file, const char* prefabKind, const char* params) {
+        std::ofstream(fpath(user.filePath(QString::fromLatin1(file))), std::ios::binary)
+            << R"({"kind":"smart-prefab","name":")" << file << R"(","category":"c","tags":[],"prefab":")"
+            << prefabKind << R"(","params":)" << params << "}";
+    };
+    put("noon.prefab.json", "sky", R"({"time":"noon"})");
+    put("black.prefab.json", "stars", R"({"colour":0})");
+    put("args.prefab.json", "stars", R"({"args":"-x"})");
+    put("densty.prefab.json", "stars", R"({"densty":40})");
+    LibraryDock* dock = o.w.libraryWidget();
+    dock->setDirectories(fpath(QStringLiteral(BW_BUNDLED_LIBRARY)), fpath(user.path()));
+    for (int i = 0; i < dock->grid()->count(); ++i)
+        CHECK_FALSE(dock->grid()->item(i)->text().endsWith(QStringLiteral(".prefab.json")));
+
+    // and placing one directly is refused before anything is asked or run
+    Document& d = *o.w.document();
+    const std::size_t layers = d.layers().size();
+    Truster trust(QMessageBox::Yes);
+    const std::vector<std::pair<std::string, std::string>> bad{
+        {"sky", R"({"time":"noon"})"}, {"stars", R"({"colour":0})"}, {"stars", R"({"args":"-x"})"},
+        {"stars", R"({"densty":40})"}};
+    for (const auto& [kind, params] : bad) {
+        INFO(kind << " " << params);
+        library::PrefabEntry e;
+        e.name = "bad";
+        e.category = "c";
+        e.prefab = kind;
+        e.params = params;
+        QString error;
+        CHECK(o.w.addPrefabLayer(e, {0, 0}, &error) == 0);
+        CHECK_FALSE(error.isEmpty());
+    }
+    QApplication::processEvents();
+    CHECK(trust.asked == 0);
+    CHECK(o.w.generatorRunner()->started() == 0);
     CHECK(d.layers().size() == layers);
 }

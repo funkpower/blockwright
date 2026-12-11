@@ -1,0 +1,8 @@
+{
+  "kind": "smart-prefab",
+  "name": "Dusk sky",
+  "category": "sky",
+  "tags": ["sky", "dusk", "sunset", "gradient", "smart"],
+  "prefab": "sky",
+  "params": {"ramp": "sunset", "time": "dusk", "horizon": 16}
+}

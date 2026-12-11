@@ -1,0 +1,8 @@
+{
+  "kind": "smart-prefab",
+  "name": "Dawn sky",
+  "category": "sky",
+  "tags": ["sky", "dawn", "sunrise", "gradient", "smart"],
+  "prefab": "sky",
+  "params": {"ramp": "sunset", "time": "dawn", "horizon": 16}
+}

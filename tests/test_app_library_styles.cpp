@@ -124,7 +124,7 @@ TEST_CASE("every bundled text style is in the Library dock with a thumbnail of i
     const int renders = f.dock.thumbnailRenders();
     f.dock.rescan();
     CHECK(f.dock.thumbnailRenders() == renders);
-    CHECK(f.dock.thumbnailCache().size() == qsizetype(f.dock.entries().size() + f.dock.styles().size()));
+    CHECK(f.dock.thumbnailCache().size() == qsizetype(f.dock.entries().size() + f.dock.styles().size() + f.dock.prefabs().size()));
 }
 
 TEST_CASE("the category list and the search box find text styles by name and tag") {

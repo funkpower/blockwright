@@ -1,0 +1,8 @@
+{
+  "kind": "smart-prefab",
+  "name": "Dense star field",
+  "category": "sky",
+  "tags": ["stars", "night", "dense", "smart"],
+  "prefab": "stars",
+  "params": {"density": 40, "seed": 7, "colour": 15}
+}

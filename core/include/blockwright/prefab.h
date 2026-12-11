@@ -48,6 +48,14 @@ bool isPrefabCommand(const std::vector<std::string>& command);
 // other. Throws PrefabError for an unknown kind, naming the kinds.
 std::string spec(std::string_view kind);
 
+// Whether `paramsJson` (a params.json object) is a preset `kind` can draw:
+// what render checks of its params (the kind's spec, generator::checkedParams:
+// types, ranges and allowed values; sky's `time` one of dawn, day, dusk or
+// night; stars' `colour` not 0), and no key the spec doesn't declare. The
+// Library's smart prefab entries are held to it. Throws PrefabError naming
+// the problem.
+void checkPreset(std::string_view kind, std::string_view paramsJson);
+
 // The kind drawn for `input`, the one line of JSON a generator reads on
 // stdin (generator.h): {"canvas": {"width", "height", "ice"}, "layer":
 // {"id", "name", "x", "y", "width", "height"}, "params": {...}}. The cells
