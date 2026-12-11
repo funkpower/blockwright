@@ -15,6 +15,8 @@
 #include "settings.h"
 #include "tool.h"
 
+#include "blockwright/irc.h"
+#include "blockwright/lint_rules.h"
 #include "blockwright/micron.h"
 #include "blockwright/nomadnet_view.h"
 #include "blockwright/project.h"
@@ -589,6 +591,107 @@ TEST_CASE("Snap to Micron Colours snaps the selection or the layer as one undo s
     REQUIRE(d->setLayerProperties(d->activeLayer(), locked, QStringLiteral("Lock")));
     CHECK(d->snapToMicronColours({}, &error) == 0);
     CHECK(error == QStringLiteral("the layer is locked"));
+}
+
+TEST_CASE("Snap to IRC 16 Colours is enabled under IRC and is one undo step", "[app][target][irc][snap]") {
+    MainWindow w;
+    Document* d = w.document();
+    QAction* snap = act(w, "snapIrc16Colours");
+    project::Project p;
+    p.layers = LayerStack(3, 1);
+    Layer l;
+    l.cells = Canvas(3, 1);
+    for (int x = 0; x < 3; ++x) {
+        Cell& c = l.cells.at(x, 0);
+        c.ch = U'A';
+        c.fg = Color::fromRgb({0xff, 0x59, 0x59});
+        c.bg = Color::indexed(1);
+    }
+    l.cells.at(2, 0).fg = Color::indexed(4);
+    p.layers.add(std::move(l));
+    d->replace(p, QStringLiteral("irc.bwp"), FileForm::ProjectZip);
+    const Canvas before = d->canvas();
+
+    CHECK_FALSE(snap->isEnabled());  // ANSI
+    d->setTarget(Target::Micron);
+    CHECK_FALSE(snap->isEnabled());
+    d->setTarget(Target::Irc);
+    REQUIRE(snap->isEnabled());
+    CHECK(d->ircColours() == IrcColours::Mirc99);  // enabled without IRC in 16 Colours
+    const int steps = d->undoStack()->count();
+
+    snap->trigger();
+    CHECK(d->undoStack()->count() == steps + 1);
+    CHECK(d->undoStack()->undoText() == QStringLiteral("Snap to IRC 16 Colours"));
+    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Snapped to IRC 16 colours: 2 cells changed"));
+    CHECK(d->canvas().at(0, 0).fg == irc::fold16(before.at(0, 0).fg));
+    CHECK(d->canvas().at(0, 0).fg.isIndexed());
+    CHECK(d->canvas().at(2, 0).fg == Color::indexed(4));
+
+    snap->trigger();  // nothing left: no second step
+    CHECK(d->undoStack()->count() == steps + 1);
+    CHECK(w.statusBar()->currentMessage().startsWith(QStringLiteral("Nothing snapped: ")));
+    d->undoStack()->undo();
+    CHECK(d->canvas() == before);
+}
+
+TEST_CASE("Snap to IRC 16 Colours: a selection, the lint and the export bytes", "[app][target][irc][snap]") {
+    for (const bool ice : {true, false}) {
+        CAPTURE(ice);
+        MainWindow w;
+        Document* d = w.document();
+        QAction* snap = act(w, "snapIrc16Colours");
+        project::Project p;
+        p.layers = LayerStack(4, 1);
+        Layer l;
+        l.cells = Canvas(4, 1);
+        const std::uint32_t bgs[4] = {irc::kMircRgb[64], 0x5555FF, 0xFFFF55, 0x123456};
+        for (int x = 0; x < 4; ++x) {
+            Cell& c = l.cells.at(x, 0);
+            c.ch = U'A';
+            c.fg = Color::fromRgb({0xff, 0x59, 0x59});
+            c.bg = Color::fromRgb({std::uint8_t(bgs[x] >> 16), std::uint8_t(bgs[x] >> 8), std::uint8_t(bgs[x])});
+        }
+        p.layers.add(std::move(l));
+        d->replace(p, QStringLiteral("irc.bwp"), FileForm::ProjectZip);
+        d->setIce(ice);
+        REQUIRE(d->format().ice == ice);
+        REQUIRE(d->setTarget(Target::Irc));
+        REQUIRE(d->setIrcColours(IrcColours::Mirc16));
+        const Canvas before = d->canvas();
+        const auto sent = [&](const Canvas& cv) {
+            const Canvas out = irc::sentCanvas(cv, ice, Target::Irc, IrcColours::Mirc16);
+            return irc::encodeRow(std::span<const Cell>(&out.at(0, 0), 4));
+        };
+        const auto folds = [&](const Canvas& cv) {
+            lint::RuleOptions o;
+            o.ice = ice;
+            o.target = Target::Irc;
+            o.colours = IrcColours::Mirc16;
+            const auto f = lint::checkRules(cv, o);
+            return std::count_if(f.begin(), f.end(),
+                                 [](const lint::Finding& x) { return x.kind == lint::Finding::Kind::IrcFold; });
+        };
+        const std::string direct = sent(before);
+        CHECK(folds(before) > 0);
+
+        // the selection only
+        w.canvasView()->setSelection(Selection(CellRect{1, 0, 1, 1}));
+        snap->trigger();
+        CHECK(d->canvas().at(0, 0) == before.at(0, 0));
+        CHECK(d->canvas().at(1, 0) != before.at(1, 0));
+        CHECK(d->canvas().at(2, 0) == before.at(2, 0));
+        CHECK(d->canvas().at(3, 0) == before.at(3, 0));
+        d->undoStack()->undo();
+        CHECK(d->canvas() == before);
+
+        // the layer: no finding left, and the export sends what it sent
+        w.canvasView()->setSelection(Selection());
+        snap->trigger();
+        CHECK(d->canvas() != before);
+        CHECK(folds(d->canvas()) == 0);
+        CHECK(sent(d->canvas()) == direct);
+    }
 }
 
 TEST_CASE("NomadNet View follows undo of a target switch and a palette change", "[app][target][micron]") {

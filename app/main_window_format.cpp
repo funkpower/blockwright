@@ -131,6 +131,8 @@ void MainWindow::updateTarget() {
         pickBackgroundAction_->setEnabled(t == Target::Micron);
         snapMicronAction_->setEnabled(t == Target::Micron);
     }
+    if (snapIrc16Action_)
+        snapIrc16Action_->setEnabled(t == Target::Irc);
     if (palette_)
         palette_->setTarget(t, colours);
     if (formatBar_)
@@ -203,6 +205,21 @@ void MainWindow::snapToMicronColours() {
     }
     statusBar()->showMessage(plural(n, tr("Snapped to Micron colours: %n cell changed"),
                                     tr("Snapped to Micron colours: %n cells changed")),
+                             5000);
+}
+
+void MainWindow::snapToIrc16Colours() {
+    if (doc_.target() != Target::Irc)
+        return;
+    view_->finishTool();
+    QString error;
+    const int n = doc_.snapToIrc16Colours(view_->selection().bounds(), &error);
+    if (!n) {
+        statusBar()->showMessage(tr("Nothing snapped: %1").arg(error), 5000);
+        return;
+    }
+    statusBar()->showMessage(plural(n, tr("Snapped to IRC 16 colours: %n cell changed"),
+                                    tr("Snapped to IRC 16 colours: %n cells changed")),
                              5000);
 }
 

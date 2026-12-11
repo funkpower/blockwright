@@ -348,6 +348,10 @@ public:
     // pushed, when none did or the layer can't be edited (`error` says
     // which).
     int snapToMicronColours(const CellRect& selection = {}, QString* error = nullptr);
+    // Colours > Snap to IRC 16 Colours (#611): as snapToMicronColours, each
+    // RGB colour becomes irc::fold16's palette colour (bw::ircFoldEdit), one
+    // undo command, "Snap to IRC 16 Colours". Same returns and `error`.
+    int snapToIrc16Colours(const CellRect& selection = {}, QString* error = nullptr);
     // Fit to Palette: the palette becomes `palette` (nothing: the standard
     // one) and every layer remapColours' Document scope maps is mapped by
     // fitColourMap from the old palette to it, its cells and the colours

@@ -529,6 +529,7 @@ private:
     void pickMicronColour(bool foreground);
     // Colours > Snap to Micron Colours (PLAN §17), Micron only
     void snapToMicronColours();
+    void snapToIrc16Colours();
     // Colours > Palette, Edit Palette..., Fit to Palette and Remap
     // Colours... (#497, PLAN §8, Palettes).
     void createPaletteActions(QMenu* colours);
@@ -715,6 +716,7 @@ private:
     QAction* pickForegroundAction_ = nullptr;
     QAction* pickBackgroundAction_ = nullptr;
     QAction* snapMicronAction_ = nullptr;
+    QAction* snapIrc16Action_ = nullptr;
     QMenu* reopenMenu_ = nullptr;
     // The .txt the untitled document was read from as IRC text, for Reopen
     // with Encoding; empty for any other document (cleared on reset).

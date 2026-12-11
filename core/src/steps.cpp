@@ -106,6 +106,8 @@ const std::vector<ActionKeys>& actionKeys() {
         {"remapColours", {"map", "scope"}},
         // Colours > Snap to Micron Colours (#491 slice 3)
         {"snapMicronColours", {}},
+        // Colours > Snap to IRC 16 Colours (#611)
+        {"snapIrc16Colours", {}},
         // the window's view (#398)
         {"view", {"zoom", "scrollTo", "ircFit", "ircPad", "ircSwapShades", "guides"}},
         // the Library (#431): a stamp placed from the dock, and Selection >
@@ -638,8 +640,8 @@ Screenshot readScreenshot(const std::string& where, const QJsonValue& v) {
 
 bool takesNoOptions(std::string_view action) {
     return action == "view" || action == "canvasSize" || action == "cropToSelection" || action == "trim" ||
-           action == "palette" || action == "fitToPalette" ||
-           action == "remapColours" || action == "snapMicronColours";
+           action == "palette" || action == "fitToPalette" || action == "remapColours" ||
+           action == "snapMicronColours" || action == "snapIrc16Colours";
 }
 
 Step readStep(const QJsonValue& v, int number) {

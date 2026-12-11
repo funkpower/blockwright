@@ -5,6 +5,7 @@
 #include "util.h"
 
 #include "blockwright/irc.h"
+#include "blockwright/lint_rules.h"
 #include "blockwright/micron.h"
 #include "blockwright/mirc.h"
 #include "blockwright/palette_swap.h"
@@ -14,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <QJsonArray>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <QJsonDocument>
@@ -538,5 +540,107 @@ TEST_CASE("a project's palette that isn't cga or 16 #rrggbb colours is refused",
                                 QJsonValue(sign), QJsonValue(number), QJsonValue(3)}) {
         INFO(QJsonDocument(QJsonArray{v}).toJson().toStdString());
         CHECK_THROWS_AS(project::decode(with(v)), project::ProjectError);
+    }
+}
+
+TEST_CASE("ircFoldEdit folds RGB and extended mIRC colours to 0-15 and leaves the 16 and holes", "[palette][irc][snap]") {
+    Canvas cv(4, 1);
+    Cell ext = cell(0, 0);  // mIRC 64 and 92, as an import writes them
+    ext.fg = Color::fromRgb(rgbOf(irc::kMircRgb[64]));
+    ext.bg = Color::fromRgb(rgbOf(irc::kMircRgb[92]));
+    ext.attrs = attr::Bold;
+    cv.at(0, 0) = ext;
+    Cell rgb = cell(3, 0);
+    rgb.bg = Color::fromRgb(rgbOf(0x123456));
+    cv.at(1, 0) = rgb;
+    cv.at(2, 0) = cell(5, 11);  // the 16 stay as they are
+    Cell hole = ext;
+    hole.transparent = true;
+    cv.at(3, 0) = hole;
+
+    const CellEdit e = ircFoldEdit(cv, true);
+    CHECK(e.changes.size() == 2);
+    Canvas after = cv;
+    e.apply(after);
+    CHECK(after.at(0, 0).fg == irc::fold16(ext.fg));
+    CHECK(after.at(0, 0).bg == irc::fold16(ext.bg));
+    CHECK(after.at(0, 0).fg.isIndexed());
+    CHECK(after.at(0, 0).bg.isIndexed());
+    CHECK(irc::mircColor(after.at(0, 0).fg) < 16);
+    CHECK(after.at(0, 0).attrs == ext.attrs);
+    CHECK(after.at(1, 0).fg == Color::indexed(3));
+    CHECK(after.at(1, 0).bg == irc::fold16(rgb.bg));
+    CHECK(after.at(2, 0) == cv.at(2, 0));
+    CHECK(after.at(3, 0) == cv.at(3, 0));
+    CHECK(ircFoldEdit(after, true).changes.empty());
+    CHECK(ircFoldEdit(cv, true, CellRect{1, 0, 1, 1}).changes.size() == 1);
+    CHECK(ircFoldEdit(cv, true, std::nullopt, true).changes.size() == 3);
+}
+
+TEST_CASE("ircFoldEdit with iCE off keeps a bright background as RGB the export sends bright", "[palette][irc][snap]") {
+    Canvas cv(3, 1);
+    const std::uint32_t bgs[3] = {irc::kMircRgb[64], 0x5555FF, 0xFFFF55};
+    for (int x = 0; x < 3; ++x) {
+        Cell c = cell(7, 0);
+        c.bg = Color::fromRgb(rgbOf(bgs[x]));
+        cv.at(x, 0) = c;
+    }
+    for (const bool ice : {true, false}) {
+        CAPTURE(ice);
+        Canvas snapped = cv;
+        ircFoldEdit(cv, ice).apply(snapped);
+        const Canvas direct = irc::sentCanvas(cv, ice, Target::Irc, IrcColours::Mirc16);
+        const Canvas after = irc::sentCanvas(snapped, ice, Target::Irc, IrcColours::Mirc16);
+        CHECK(irc::encodeRow(std::span<const Cell>(&after.at(0, 0), 3)) ==
+              irc::encodeRow(std::span<const Cell>(&direct.at(0, 0), 3)));
+        CHECK(snapped.at(1, 0).bg.isIndexed() == ice);
+        CHECK(ircFoldEdit(snapped, ice).changes.empty());
+    }
+}
+
+TEST_CASE("after the snap the lint reads each bright background as the colour the export sends", "[palette][irc][snap][lint]") {
+    // A dark glyph on each bright background (8-15) as RGB: CGA 9, 10 and 12
+    // are sent as mIRC 12, 9 and 4, whose own RGB is nearer a dark colour.
+    const auto count = [](const Canvas& x, const lint::RuleOptions& o, lint::Finding::Kind kind) {
+        const auto f = lint::checkRules(x, o);
+        return std::count_if(f.begin(), f.end(), [&](const lint::Finding& y) { return y.kind == kind; });
+    };
+    // Before the snap each reads as its bright colour and folds to it.
+    const std::uint32_t bgs[8] = {0x555555, 0x5555ff, 0x55ff55, 0x55ffff, 0xff3333, 0xff55ff, 0xffff55, 0xffffff};
+    for (std::uint8_t bright = 8; bright < 16; ++bright) {
+        CAPTURE(int(bright));
+        Canvas cv(1, 1);
+        Cell c = cell(std::uint8_t(bright - 8), 0);
+        c.bg = Color::fromRgb(rgbOf(bgs[bright - 8]));
+        cv.at(0, 0) = c;
+        REQUIRE(int(c.bg.paletteIndex()) == int(bright));
+        REQUIRE(int(irc::fold16(c.bg).index) == int(bright));
+        const std::uint8_t sent = irc::mircColor(Color::indexed(bright));
+        for (const bool ice : {true, false}) {
+            CAPTURE(ice);
+            Canvas snapped = cv;
+            ircFoldEdit(cv, ice).apply(snapped);
+            const Color bg = snapped.at(0, 0).bg;
+            CHECK(int(bg.paletteIndex()) == int(bright));
+            CHECK(irc::mircColor(bg) == sent);
+            CHECK(irc::mircColor(irc::fold16(bg)) == sent);
+            for (const IrcColours colours : {IrcColours::Mirc16, IrcColours::Mirc99}) {
+                CAPTURE(int(colours));
+                lint::RuleOptions o;
+                o.ice = ice;
+                o.target = Target::Irc;
+                o.colours = colours;
+                CHECK(count(cv, o, lint::Finding::Kind::Merge) == 0);
+                CHECK(count(snapped, o, lint::Finding::Kind::Merge) == 0);
+                const Canvas sentSnapped = irc::sentCanvas(snapped, ice, Target::Irc, colours);
+                const Canvas sentDirect = irc::sentCanvas(cv, ice, Target::Irc, IrcColours::Mirc16);
+                CHECK(irc::encodeRow(std::span<const Cell>(&sentSnapped.at(0, 0), 1)) ==
+                      irc::encodeRow(std::span<const Cell>(&sentDirect.at(0, 0), 1)));
+            }
+            lint::RuleOptions micron;
+            micron.ice = ice;
+            micron.target = Target::Micron;
+            CHECK(count(snapped, micron, lint::Finding::Kind::MicronColour) == 0);
+        }
     }
 }

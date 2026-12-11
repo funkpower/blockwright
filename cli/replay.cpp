@@ -1217,6 +1217,26 @@ void snapMicronStep(State& s, const Step& st, Outcome& out) {
     e.apply(l.cells);
 }
 
+// Colours > Snap to IRC 16 Colours (#611), as Document::snapToIrc16Colours
+// does it. IRC only, as the menu item is.
+void snapIrc16Step(State& s, const Step& st, Outcome& out) {
+    if (s.p.target != Target::Irc)
+        fail(st, "Snap to IRC 16 Colours needs the IRC target (Format > Target > IRC)");
+    editable(s, st);
+    Layer& l = s.layer();
+    std::optional<CellRect> area;
+    if (!s.selection.empty()) {
+        const CellRect& r = s.selection.bounds();
+        area = CellRect{r.x - l.props.x, r.y - l.props.y, r.width, r.height};
+    }
+    const CellEdit e = ircFoldEdit(l.cells, s.p.ice, area, l.props.kind == LayerKind::Pixels);
+    if (e.changes.empty()) {
+        out.notes.push_back(steps::stepLabel(st) + ": changes nothing");
+        return;
+    }
+    e.apply(l.cells);
+}
+
 // The style a frame step's {"file": ...} names, read by the load pass: kept
 // for the steps after it, as the Frame tool keeps the library style picked.
 void takeFrameFile(State& s, const Step& st) {
@@ -1457,6 +1477,8 @@ void step(State& s, const Step& st, Outcome& out) {
         paletteStep(s, st, out);
     } else if (a == "snapMicronColours") {
         snapMicronStep(s, st, out);
+    } else if (a == "snapIrc16Colours") {
+        snapIrc16Step(s, st, out);
     } else if (a == "text") {
         text(s, st, out);
     } else if (a == "editText") {

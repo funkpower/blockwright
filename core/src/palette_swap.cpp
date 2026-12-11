@@ -1,6 +1,7 @@
 #include "blockwright/palette_swap.h"
 
 #include "blockwright/ansi.h"
+#include "blockwright/irc.h"
 #include "blockwright/micron.h"
 #include "blockwright/ramp.h"
 #include "blockwright/xbin.h"
@@ -196,6 +197,28 @@ Cell micronSnapCell(Cell c) {
 
 CellEdit micronSnapEdit(const Canvas& canvas, std::optional<CellRect> area, bool transparentToo) {
     return colourEdit(canvas, area, transparentToo, [](const Cell& c) { return micronSnapCell(c); });
+}
+
+Cell ircFoldCell(Cell c, bool ice) {
+    if (!c.fg.isIndexed())
+        c.fg = irc::fold16(c.fg);
+    if (!c.bg.isIndexed()) {
+        const Color folded = irc::fold16(c.bg);
+        // With iCE off an indexed bright background (8-15) is sent as its dark
+        // colour with blink (irc::iceCell), but an RGB one is sent bright, so
+        // keep it as RGB: kIrcBrightBg's, which the export sends as the same
+        // mIRC colour and the lint reads as the same bright one.
+        if (!ice && (folded.index & 8)) {
+            c.bg = Color::fromRgb(kIrcBrightBg[folded.index & 7]);
+        } else {
+            c.bg = folded;
+        }
+    }
+    return c;
+}
+
+CellEdit ircFoldEdit(const Canvas& canvas, bool ice, std::optional<CellRect> area, bool transparentToo) {
+    return colourEdit(canvas, area, transparentToo, [ice](const Cell& c) { return ircFoldCell(c, ice); });
 }
 
 int remapCanvas(Canvas& canvas, const ColourMap& map) {

@@ -834,6 +834,10 @@ void MainWindow::createActions() {
                             tr("Change each RGB colour of the selection, or of the layer, to the nearest of the 4096 "
                                "a Micron code writes in three digits"),
                             QKeySequence(), [this] { snapToMicronColours(); });
+    snapIrc16Action_ = add(colours, tr("Snap to IR&C 16 Colours"), "snapIrc16Colours",
+                           tr("Change each extended mIRC or RGB colour of the selection, or of the layer, to the "
+                              "nearest of the 16 IRC sends in 16 colours (IRC target only)"),
+                           QKeySequence(), [this] { snapToIrc16Colours(); });
     colours->addSeparator();
     createPaletteActions(colours);
     updateTarget();

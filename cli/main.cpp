@@ -1266,7 +1266,10 @@ mouse button (default left).
                  Remap Colours...; snapMicronColours, no keys: Colours >
                  Snap to Micron Colours, a Micron piece's RGB colours in
                  the selection (else the active layer) to the nearest
-                 twelve-bit colour
+                 twelve-bit colour; snapIrc16Colours, no keys: Colours >
+                 Snap to IRC 16 Colours, an IRC piece's RGB and extended
+                 mIRC colours in the selection (else the active layer)
+                 to the nearest of the 16
 
   view           the window's view, for blockwright --screenshot only:
                  "zoom" 1-8, "scrollTo" [x, y] (a cell on the canvas, put

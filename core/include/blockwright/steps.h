@@ -100,6 +100,12 @@
 // the active layer one the editor edits. A step that changes no cell is
 // noted, as a palette step is.
 //
+// Colours > Snap to IRC 16 Colours (#611) is the same, as
+// "snapIrc16Colours": each RGB colour (an mIRC colour 16-98 too) of the
+// selection, else the active layer, becomes irc::fold16's colour
+// (ircFoldEdit). The piece's target must be IRC, whether or not it sends 16
+// colours.
+//
 // The window's view has a step of its own (#398), "action": "view":
 //
 //   {"name": ..., "action": "view", "zoom": 1-8, "scrollTo": [x, y],

@@ -3743,6 +3743,53 @@ TEST_CASE("snapMicronColours snaps a Micron piece's selection or layer, and refu
     }
 }
 
+TEST_CASE("snapIrc16Colours folds an IRC piece's selection or layer, and refuses another target (#611)",
+          "[replay][irc][snap]") {
+    QTemporaryDir tmp;
+    REQUIRE(tmp.isValid());
+    const fs::path dir = QFile::encodeName(tmp.path()).toStdString();
+    const auto piece = [&](const std::string& name, Target target) {
+        project::Project p;
+        p.target = target;
+        p.layers = LayerStack(3, 1);
+        Layer l;
+        l.cells = Canvas(3, 1);
+        for (int x = 0; x < 3; ++x) {
+            l.cells.at(x, 0).ch = U'A';
+            l.cells.at(x, 0).fg = Color::fromRgb({0xff, 0x59, 0x59});
+            l.cells.at(x, 0).bg = Color::indexed(1);
+        }
+        p.layers.add(std::move(l));
+        project::writeZip(p, dir / name);
+    };
+    piece("irc.bwp", Target::Irc);
+    piece("ansi.bwp", Target::Ansi);
+    const auto run = [&](const std::string& name, const std::string& steps) {
+        return replayed(R"({"version": 1, "start": {"file": ")" + name + R"("}, "steps": [)" + steps + "]}", dir);
+    };
+    const Color folded = irc::fold16(Color::fromRgb({0xff, 0x59, 0x59}));
+    const auto out = run("irc.bwp", R"(
+        {"name": "sel", "action": "select", "rect": [1, 0, 1, 0]},
+        {"name": "snap", "action": "snapIrc16Colours"},
+        {"name": "none", "action": "deselect"},
+        {"name": "layer", "action": "snapIrc16Colours"},
+        {"name": "again", "action": "snapIrc16Colours"})");
+    REQUIRE(out.captures.size() == 5);
+    const auto cell = [&](std::size_t i, int x) { return flat(out.captures[i].project).at(x, 0); };
+    CHECK(cell(1, 0).fg == Color::fromRgb({0xff, 0x59, 0x59}));
+    CHECK(cell(1, 1).fg == folded);
+    CHECK(cell(1, 1).fg.isIndexed());
+    for (int x = 0; x < 3; ++x)
+        CHECK(cell(3, x).fg == folded);
+    CHECK(std::find(out.notes.begin(), out.notes.end(), "step 5 (again): changes nothing") != out.notes.end());
+    try {
+        run("ansi.bwp", R"({"name": "snap", "action": "snapIrc16Colours"})");
+        FAIL("an ANSI piece was snapped");
+    } catch (const bwcli::Failure& f) {
+        CHECK_THAT(f.message, ContainsSubstring("step 1 (snap): Snap to IRC 16 Colours needs the IRC target"));
+    }
+}
+
 TEST_CASE("fitToPalette maps a layer style's colours and notes the cells it can't keep (#497)", "[replay][palette]") {
     QTemporaryDir tmp;
     REQUIRE(tmp.isValid());

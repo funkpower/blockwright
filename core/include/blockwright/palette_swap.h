@@ -67,6 +67,27 @@ Cell micronSnapCell(Cell c);
 // or indexed colours, or a transparent one unless `transparentToo`.
 CellEdit micronSnapEdit(const Canvas& canvas, std::optional<CellRect> area = std::nullopt, bool transparentToo = false);
 
+// Snap to IRC 16 Colours (#611): `c` with each RGB colour (an mIRC colour
+// 16-98 included), foreground and background, as irc::fold16 has it, the
+// palette colour 0-15 IRC in 16 colours sends; an indexed colour, the glyph,
+// attributes and marks stay as they were. With iCE colours off (`ice` false)
+// a background that folds to 8-15 stays RGB, kIrcBrightBg's, so the export
+// still sends it bright (an indexed one would go dark with blink).
+Cell ircFoldCell(Cell c, bool ice);
+// The RGB ircFoldCell keeps for a background that folds to 8 + i with iCE
+// off. Each is a twelve-bit colour (Micron writes it in three digits) whose
+// nearest of mIRC 0-15 and of all 99 is the mIRC colour of 8 + i, and whose
+// nearest palette colour (Color::paletteIndex, as the lint reads it) is 8 + i.
+// mIRC 4, 9 and 12's own RGB isn't: it is nearer CGA 4, 2 and 1.
+inline constexpr std::array<Rgb, 8> kIrcBrightBg = {{
+    {0x77, 0x77, 0x77}, {0x22, 0x22, 0xee}, {0x22, 0xee, 0x22}, {0x00, 0xff, 0xff},
+    {0xff, 0x22, 0x22}, {0xff, 0x00, 0xff}, {0xff, 0xff, 0x00}, {0xff, 0xff, 0xff},
+}};
+// The edit that folds the cells of `canvas` in `area` (all of it when
+// nothing), as micronSnapEdit takes them.
+CellEdit ircFoldEdit(const Canvas& canvas, bool ice, std::optional<CellRect> area = std::nullopt,
+                     bool transparentToo = false);
+
 // Whether a remap of every layer maps `layer`'s cells: a cells or pixels
 // layer, or a text layer without a source. A live text layer, a generator
 // layer and a reference layer draw their cells from something else.
