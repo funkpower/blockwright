@@ -362,7 +362,7 @@ TEST_CASE("Micron loss notes count only what the held rows lose") {
         }
     }
     SECTION("bad bytes are counted on the held lines only") {
-        std::string p = "\xff\xffa\n";
+        std::string p = "\xff\xff" "a\n";
         for (int i = 1; i < kMaxRows; ++i)
             p += i == 7 ? "\xfe\n" : "r\n";
         p += "\xff\xff\xff\n";
