@@ -41,6 +41,12 @@
 # just built) into <build-dir>/help and installed with them, so Help opens the
 # tutorials and the manual offline; a docs build that fails stops the install
 # and keeps the old dev build.
+# The lock below needs bash 4.0 or later (see the fd 9 note there), so refuse
+# an older bash, such as the 3.2 that macOS ships as /bin/bash, before anything runs.
+if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
+  echo "install-dev: needs bash 4.0 or later (this is ${BASH_VERSION:-unknown}); on macOS install a newer bash and put it first on PATH" >&2
+  exit 2
+fi
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -157,9 +163,10 @@ fi
 
 # The rest runs with fd 9 closed, so no command started from here holds the
 # lock: a child that detaches (git's background auto-gc, a build server) would
-# otherwise keep it after this run ends. Bash keeps its own copy of fd 9 for
-# the group, marked close-on-exec, so the lock stays held until the script
-# exits.
+# otherwise keep it after this run ends. Bash 4.0 and later keep their own copy
+# of fd 9 for the group, marked close-on-exec, so the lock stays held until the
+# script exits. Bash 3.2 passes that copy to the commands it starts, so the
+# script refuses to run under a bash older than 4 (above).
 {
 if [[ $ref == origin/* ]]; then
   GIT_ASKPASS=$repo/scripts/git-askpass git -C "$repo" fetch -q origin

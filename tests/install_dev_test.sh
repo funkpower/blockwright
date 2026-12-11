@@ -209,7 +209,25 @@ detached() { # <name> <PATH>
   if [[ $err == *waiting* ]]; then bad "$1: waited $((SECONDS - start)) s for a detached child"; else ok "$1"; fi
   kill "$(cat "$tmp/detached.pid")" 2>/dev/null
 }
-each detached "a detached child does not hold the lock"
+if [ "${BASH_VERSINFO:-0}" -ge 4 ]; then
+  each detached "a detached child does not hold the lock"
+else
+  echo "skip a detached child does not hold the lock: needs bash 4 or later (running ${BASH_VERSION})"
+fi
+
+# Under bash older than 4 the script refuses (exit 2) instead of running with a
+# lock a detached child could hold. Needs a bash 3 binary on PATH.
+bash3=
+for b in $(type -ap bash 2>/dev/null) /bin/bash; do
+  if [ -x "$b" ] && "$b" -c '[ "${BASH_VERSINFO:-0}" -lt 4 ]' 2>/dev/null; then bash3=$b; break; fi
+done
+if [ -n "$bash3" ]; then
+  : > "$log"
+  out=$(HOME=$home PATH=$tmp/stubs:$PATH "$bash3" "$script" --check-paths 2>&1); st=$?
+  if [[ $st -eq 2 && $out == *"bash 4.0 or later"* && ! -s $log ]]; then ok "refuses under bash 3"; else bad "refuses under bash 3 (status $st): $out"; fi
+else
+  echo "skip refuses under bash 3: no bash older than 4 on PATH"
+fi
 
 rm -f "$home/.cache/dw/root-link"
 echo "$fails failure(s)"
