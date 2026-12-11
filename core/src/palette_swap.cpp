@@ -327,6 +327,8 @@ std::optional<Palette> readPaletteFile(std::string_view path, std::string_view b
             return std::nullopt;
         }
     } else {
+        if (bytes.starts_with("\xEF\xBB\xBF"))  // a UTF-8 byte order mark
+            bytes.remove_prefix(3);
         std::vector<std::string_view> ls = lines(bytes);
         const std::string_view first = ls.empty() ? std::string_view() : ls.front();
         if (first == "GIMP Palette") {

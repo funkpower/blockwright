@@ -457,6 +457,28 @@ TEST_CASE("readPaletteFile reads GIMP, JASC, hex and XBIN palettes", "[palette][
     CHECK(error == "the palette has 2 colours; it needs 16");
 }
 
+TEST_CASE("palette files with a UTF-8 BOM read", "[palette][file]") {
+    const std::string bom = "\xEF\xBB\xBF";
+    std::string gpl = "GIMP Palette\nName: t\n", jasc = "JASC-PAL\r\n0100\r\n16\r\n", hex;
+    for (const Rgb& c : kPalette) {
+        const std::string rgb = std::to_string(c.r) + " " + std::to_string(c.g) + " " + std::to_string(c.b);
+        gpl += rgb + "\n";
+        jasc += rgb + "\r\n";
+        char buf[8];
+        std::snprintf(buf, sizeof buf, "%02x%02x%02x", c.r, c.g, c.b);
+        hex += std::string(buf) + "\n";
+    }
+    std::string error;
+    for (const auto& [name, text] : {std::pair<const char*, std::string>{"p.gpl", gpl}, {"p.pal", jasc}, {"p.hex", hex}}) {
+        INFO(name);
+        const auto plain = readPaletteFile(name, text, &error);
+        REQUIRE(plain);
+        const auto withBom = readPaletteFile(name, bom + text, &error);
+        REQUIRE(withBom);
+        CHECK(*withBom == *plain);
+    }
+}
+
 TEST_CASE("a project keeps a palette: the manifest's list, and cga for the standard one", "[palette][project]") {
     AnsiDocument d = parseXbin(xbinFixture());
     project::Project p = project::fromAnsi(d);
