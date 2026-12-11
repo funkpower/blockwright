@@ -3805,18 +3805,19 @@ TEST_CASE("a directory read refuses a directory or link put where the walk saw a
         writeBytes(victim, "hello!");
         return error;
     };
-    // a directory: opened (on Windows too) and refused for what it is
+    // a directory: opened (on Windows too) and refused for what it is; the
+    // directory reader names the entry by its relative name, callers add the path
     CHECK(readSwapped([&] {
               fs::remove(victim);
               fs::create_directory(victim);
-          }) == victim.string() + " is not a file");
+          }) == "refs/victim is not a file");
 #if defined(__unix__) || defined(__APPLE__)
     // a symbolic link, never followed, with the same message whichever errno
     // the open gives (ELOOP; EMLINK on FreeBSD) (Windows: test_junction_win.cpp)
     CHECK(readSwapped([&] {
               fs::remove(victim);
               fs::create_symlink(root / "outside.txt", victim);
-          }) == victim.string() + " is a symbolic link");
+          }) == "refs/victim is a symbolic link");
 #endif
     CHECK(project::read(dir) == p);
 }
