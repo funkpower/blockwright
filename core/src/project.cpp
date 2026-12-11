@@ -1044,33 +1044,33 @@ Descriptor openZipFile(const fs::path& path) {
     if (fd.get() < 0) {
         const int e = errno;
         if (e == ENOENT || e == ENOTDIR)
-            fail(path.string() + " doesn't exist");
+            fail("doesn't exist");
         // a socket can't be opened at all; say what it is (the read is
         // refused either way)
         struct stat st {};
         if (::stat(path.c_str(), &st) == 0 && !S_ISREG(st.st_mode))
-            fail(path.string() + " is " + notFileKind(st.st_mode) + ", not a project zip");
-        fail("can't read " + path.string() + ": " + std::strerror(e));
+            fail(std::string("it is ") + notFileKind(st.st_mode) + ", not a project zip");
+        fail(std::string("can't read it: ") + std::strerror(e));
     }
     struct stat st {};
     if (::fstat(fd.get(), &st) != 0)
-        fail("can't read " + path.string() + ": " + std::strerror(errno));
+        fail(std::string("can't read it: ") + std::strerror(errno));
     if (!S_ISREG(st.st_mode))
-        fail(path.string() + " is " + notFileKind(st.st_mode) + ", not a project zip");
+        fail(std::string("it is ") + notFileKind(st.st_mode) + ", not a project zip");
     const int flags = ::fcntl(fd.get(), F_GETFL);
     if (flags < 0 || ::fcntl(fd.get(), F_SETFL, flags & ~O_NONBLOCK) < 0)
-        fail("can't read " + path.string() + ": " + std::strerror(errno));
+        fail(std::string("can't read it: ") + std::strerror(errno));
     return fd;
 }
 
 // Reads the `size` bytes of `p`, opened as `fd` without following a link or
 // waiting on a FIFO, if it is a plain file of that size.
-std::string readOpened(Descriptor fd, const fs::path& p, std::size_t size) {
+std::string readOpened(Descriptor fd, const fs::path& p, const std::string& label, std::size_t size) {
     struct stat st {};
     if (::fstat(fd.get(), &st) != 0 || !S_ISREG(st.st_mode))
-        fail(p.string() + " is not a file");
+        fail(label + " is not a file");
     if (std::uint64_t(st.st_size) != size)
-        fail(p.string() + " changed while it was read");
+        fail(label + " changed while it was read");
     std::string out(size, '\0');
     if (testing::directoryStep)
         testing::directoryStep("reading", p);
@@ -1089,7 +1089,7 @@ std::string readOpened(Descriptor fd, const fs::path& p, std::size_t size) {
         more = ::read(fd.get(), &extra, 1);
     while (more < 0 && errno == EINTR);
     if (got != size || more != 0)
-        fail(p.string() + " changed while it was read");
+        fail(label + " changed while it was read");
     return out;
 }
 #endif
@@ -1138,13 +1138,13 @@ HANDLE openToRead(const fs::path& p, bool reparse) {
 
 // Reads the `size` bytes of `p`, opened as `h`, if it is a plain file of
 // that size.
-std::string readOpened(const FileHandle& h, const fs::path& p, std::size_t size) {
+std::string readOpened(const FileHandle& h, const fs::path& p, const std::string& label, std::size_t size) {
     BY_HANDLE_FILE_INFORMATION info{};
     if (::GetFileType(h.get()) != FILE_TYPE_DISK || !::GetFileInformationByHandle(h.get(), &info) ||
         (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)))
-        fail(p.string() + " is not a file");
+        fail(label + " is not a file");
     if ((std::uint64_t(info.nFileSizeHigh) << 32 | info.nFileSizeLow) != size)
-        fail(p.string() + " changed while it was read");
+        fail(label + " changed while it was read");
     std::string out(size, '\0');
     if (testing::directoryStep)
         testing::directoryStep("reading", p);
@@ -1159,7 +1159,7 @@ std::string readOpened(const FileHandle& h, const fs::path& p, std::size_t size)
     char extra;
     DWORD more = 0;
     if (got != size || !::ReadFile(h.get(), &extra, 1, &more, nullptr) || more != 0)
-        fail(p.string() + " changed while it was read");
+        fail(label + " changed while it was read");
     return out;
 }
 #endif
@@ -1194,12 +1194,12 @@ bool linkRefused(int err) {
 // there now may not be what the walk saw, so it is opened without following
 // a link or waiting on a FIFO, and read only if it is a plain file of that
 // size.
-std::string readWhole(const fs::path& p, std::size_t size) {
+std::string readWhole(const fs::path& p, const std::string& label, std::size_t size) {
 #if BW_PROJECT_POSIX
     Descriptor fd(::open(p.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (fd.get() < 0)
-        fail(linkRefused(errno) ? p.string() + " is a symbolic link" : "can't read " + p.string() + ": " + std::strerror(errno));
-    return readOpened(std::move(fd), p, size);
+        fail(linkRefused(errno) ? label + " is a symbolic link" : "can't read " + label + ": " + std::strerror(errno));
+    return readOpened(std::move(fd), p, label, size);
 #elif defined(_WIN32)
     // Windows: the reparse point itself is opened, never what it leads to. A
     // name surrogate (a symbolic link, a junction) is refused as a link; any
@@ -1208,23 +1208,23 @@ std::string readWhole(const fs::path& p, std::size_t size) {
     // driver and read only if that open reached the same file.
     const FileHandle at(openToRead(p, true));
     if (at.get() == INVALID_HANDLE_VALUE)
-        fail("can't read " + p.string() + ": " + windowsError(::GetLastError()));
+        fail("can't read " + label + ": " + windowsError(::GetLastError()));
     FILE_ATTRIBUTE_TAG_INFO tag{};
     if (!::GetFileInformationByHandleEx(at.get(), FileAttributeTagInfo, &tag, sizeof tag))
-        fail("can't read " + p.string() + ": " + windowsError(::GetLastError()));
+        fail("can't read " + label + ": " + windowsError(::GetLastError()));
     if (!(tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
-        return readOpened(at, p, size);
+        return readOpened(at, p, label, size);
     if (IsReparseTagNameSurrogate(tag.ReparseTag))
-        fail(p.string() + " is a symbolic link");
+        fail(label + " is a symbolic link");
     const FileHandle through(openToRead(p, false));
     BY_HANDLE_FILE_INFORMATION a{}, b{};
     if (through.get() == INVALID_HANDLE_VALUE)
-        fail("can't read " + p.string() + ": " + windowsError(::GetLastError()));
+        fail("can't read " + label + ": " + windowsError(::GetLastError()));
     if (!::GetFileInformationByHandle(at.get(), &a) || !::GetFileInformationByHandle(through.get(), &b) ||
         a.dwVolumeSerialNumber != b.dwVolumeSerialNumber || a.nFileIndexHigh != b.nFileIndexHigh ||
         a.nFileIndexLow != b.nFileIndexLow)
-        fail(p.string() + " changed while it was read");
-    return readOpened(through, p, size);
+        fail(label + " changed while it was read");
+    return readOpened(through, p, label, size);
 #else
     // A system neither POSIX nor Windows has no open here that refuses a
     // link or checks what it opened, so nothing is read unchecked: the
@@ -1300,6 +1300,14 @@ void checkEntryType(zip_t* z, zip_uint64_t i, const std::string& name) {
 
 // What libzip's error `code` says; the record it is read from (which can
 // hold text libzip allocated) freed whatever copying it out throws.
+// A libzip message starts with a capital; inside parentheses it reads as a
+// clause.
+std::string lowerFirst(std::string s) {
+    if (!s.empty() && s[0] >= 'A' && s[0] <= 'Z')
+        s[0] = char(s[0] - 'A' + 'a');
+    return s;
+}
+
 std::string zipErrorText(int code) {
     zip_error_t e;
     zip_error_init_with_code(&e, code);
@@ -1325,7 +1333,7 @@ Entries readZip(const fs::path& path) {
         testing::directoryStep("zip opened", path);
     std::FILE* stream = ::fdopen(fd.get(), "rb");
     if (!stream)
-        fail("can't read " + path.string() + ": " + std::strerror(errno));
+        fail(std::string("can't read it: ") + std::strerror(errno));
     fd.release();
     zip_t* z = nullptr;
     {
@@ -1343,7 +1351,7 @@ Entries readZip(const fs::path& path) {
     zip_t* z = zip_open(zipName(path).c_str(), ZIP_RDONLY | ZIP_CHECKCONS, &err);
 #endif
     if (!z)
-        fail(path.string() + " is not a project zip: " + zipErrorText(err));
+        fail("not a project zip (" + lowerFirst(zipErrorText(err)) + ")");
     struct Closer {
         zip_t* z;
         ~Closer() { zip_discard(z); }
@@ -1359,7 +1367,7 @@ Entries readZip(const fs::path& path) {
         zip_stat_init(&st);
         if (zip_stat_index(z, zip_uint64_t(i), ZIP_FL_ENC_GUESS, &st) != 0 || !(st.valid & ZIP_STAT_NAME) ||
             !(st.valid & ZIP_STAT_SIZE))
-            fail(path.string() + ": can't read entry " + std::to_string(i) + ": " + zip_strerror(z));
+            fail("can't read entry " + std::to_string(i) + ": " + zip_strerror(z));
         std::string name = st.name;
         checkEntryType(z, zip_uint64_t(i), name);
         if (name.ends_with('/')) {  // a directory: its files say what's in it
@@ -1371,13 +1379,13 @@ Entries readZip(const fs::path& path) {
         if (!takeEntry(out, name))
             continue;
         if ((st.valid & ZIP_STAT_ENCRYPTION_METHOD) && st.encryption_method != ZIP_EM_NONE)
-            fail(path.string() + ": " + name + " is encrypted");
+            fail(name + " is encrypted");
         checkSize(name, st.size, total);
         checkFontEntry(name, st.size, fonts);
         std::string bytes(std::size_t(st.size), '\0');
         zip_file_t* f = zip_fopen_index(z, zip_uint64_t(i), 0);
         if (!f)
-            fail(path.string() + ": can't open " + name + ": " + zip_strerror(z));
+            fail("can't open " + name + ": " + zip_strerror(z));
         const struct FileCloser {
             zip_file_t* f;
             ~FileCloser() { zip_fclose(f); }
@@ -1386,7 +1394,7 @@ Entries readZip(const fs::path& path) {
         char extra;
         const zip_int64_t more = zip_fread(f, &extra, 1);
         if (got != zip_int64_t(st.size) || more != 0)
-            fail(path.string() + ": " + name + " is damaged");
+            fail(name + " is damaged");
         out.emplace(std::move(name), std::move(bytes));
     }
     return out;
@@ -1402,10 +1410,10 @@ Entries readDirectory(const fs::path& root) {
     std::error_code ec;
     fs::recursive_directory_iterator it(root, ec), end;
     if (ec)
-        fail("can't read " + root.string() + ": " + ec.message());
+        fail("can't read it: " + ec.message());
     for (; it != end; it.increment(ec)) {
         if (ec)
-            fail("can't read " + root.string() + ": " + ec.message());
+            fail("can't read it: " + ec.message());
         const fs::directory_entry& e = *it;
         const std::string name = e.path().lexically_relative(root).generic_string();
         // never part of the project, whatever it is: not opened, followed or
@@ -1423,12 +1431,12 @@ Entries readDirectory(const fs::path& root) {
         takeEntry(out, name);
         const std::uint64_t size = e.file_size(ec);
         if (ec)
-            fail("can't read " + e.path().string() + ": " + ec.message());
+            fail("can't read " + name + ": " + ec.message());
         checkSize(name, size, total);
         checkFontEntry(name, size, fonts);
         if (testing::directoryStep)
             testing::directoryStep("read", e.path());
-        out.emplace(name, readWhole(e.path(), std::size_t(size)));
+        out.emplace(name, readWhole(e.path(), name, std::size_t(size)));
     }
     return out;
 }
@@ -1688,13 +1696,13 @@ std::string readIn(const Folder& in, const std::string& name) {
     struct stat st {};
     if (::fstat(fd.get(), &st) != 0)
         fail("can't read " + (in / name).string() + ": " + std::strerror(errno));
-    return readOpened(std::move(fd), in / name, std::size_t(st.st_size));
+    return readOpened(std::move(fd), in / name, (in / name).string(), std::size_t(st.st_size));
 #else
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(in / name, ec);
     if (ec)
         fail("can't read " + (in / name).string() + ": " + ec.message());
-    return readWhole(in / name, std::size_t(size));
+    return readWhole(in / name, (in / name).string(), std::size_t(size));
 #endif
 }
 
@@ -2718,7 +2726,7 @@ Project read(const fs::path& path, ReadNotes* notes) {
         return decode(readDirectory(path), notes);
 #if !BW_PROJECT_POSIX
     if (!fs::exists(path, ec))
-        fail(path.string() + " doesn't exist");
+        fail("doesn't exist");
 #endif
     return decode(readZip(path), notes);
 }

@@ -49,7 +49,7 @@ TEST_CASE("Open refuses a FIFO or a directory at a flat file's path promptly and
     CHECK(openRefusal(plain) == "(read)");
     const QString folder = dir.filePath(QStringLiteral("d.ans"));
     REQUIRE(QDir().mkdir(folder));
-    CHECK(openRefusal(folder) == folder.toStdString() + " is a directory");
+    CHECK(openRefusal(folder) == "it is a directory");
     const QString missing = dir.filePath(QStringLiteral("nope.ans"));
     // a missing or unreadable file in the system's words, as QFile gave them
     CHECK(openRefusal(missing) == "No such file or directory");
@@ -57,8 +57,8 @@ TEST_CASE("Open refuses a FIFO or a directory at a flat file's path promptly and
     const QString fifo = dir.filePath(QStringLiteral("pipe.ans"));
     REQUIRE(::mkfifo(QFile::encodeName(fifo).constData(), 0600) == 0);
     CHECK(bwtest::within(native(fifo), [&] { return openRefusal(fifo); }) ==
-          fifo.toStdString() + " is a FIFO, not a regular file");
-    CHECK(openRefusal(QStringLiteral("/dev/null")) == "/dev/null is a device, not a regular file");
+          "it is a FIFO, not a regular file");
+    CHECK(openRefusal(QStringLiteral("/dev/null")) == "it is a device, not a regular file");
     const QString locked = dir.filePath(QStringLiteral("locked.ans"));
     QFile::copy(plain, locked);
     REQUIRE(QFile::setPermissions(locked, QFileDevice::Permissions()));
@@ -72,7 +72,7 @@ TEST_CASE("Open refuses a FIFO or a directory at a flat file's path promptly and
         CHECK_FALSE(w.document()->load(fifo, &error));
         CHECK_FALSE(guard.unblocked());
     }
-    CHECK(error.toStdString() == fifo.toStdString() + " is a FIFO, not a regular file");
+    CHECK(error.toStdString() == "it is a FIFO, not a regular file");
 #endif
 }
 
@@ -84,7 +84,7 @@ TEST_CASE("Open Reference Image refuses a FIFO or a directory promptly and still
     const QString folder = dir.filePath(QStringLiteral("d.png"));
     REQUIRE(QDir().mkdir(folder));
     CHECK_FALSE(w.loadReferenceImage(folder, &error));
-    CHECK(error.toStdString() == folder.toStdString() + " is a directory");
+    CHECK(error.toStdString() == "it is a directory");
     CHECK_FALSE(w.loadReferenceImage(dir.filePath(QStringLiteral("nope.png")), &error));
     CHECK(error.toStdString() == "No such file or directory");
 #if defined(__unix__) || defined(__APPLE__)
@@ -95,7 +95,7 @@ TEST_CASE("Open Reference Image refuses a FIFO or a directory promptly and still
         CHECK_FALSE(w.loadReferenceImage(fifo, &error));
         CHECK_FALSE(guard.unblocked());
     }
-    CHECK(error.toStdString() == fifo.toStdString() + " is a FIFO, not a regular file");
+    CHECK(error.toStdString() == "it is a FIFO, not a regular file");
 #endif
     QImage red(16, 8, QImage::Format_RGB32);
     red.fill(Qt::red);

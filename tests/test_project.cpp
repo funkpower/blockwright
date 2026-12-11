@@ -1023,11 +1023,11 @@ TEST_CASE("a FIFO, device or directory at a project's path is refused without bl
     const fs::path fifo = dir / "pipe.bwp";
     REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
     CHECK(within(fifo, [&] { return sniff(fifo); }) == "not a project");
-    CHECK(within(fifo, [&] { return refusalOf(fifo); }) == fifo.string() + " is a FIFO, not a project zip");
+    CHECK(within(fifo, [&] { return refusalOf(fifo); }) == "it is a FIFO, not a project zip");
 
     const fs::path device = "/dev/null";
     CHECK_FALSE(project::isProject(device));
-    CHECK(refusalOf(device) == "/dev/null is a device, not a project zip");
+    CHECK(refusalOf(device) == "it is a device, not a project zip");
 
     // a directory is read as a project directory, as before
     const fs::path empty = dir / "empty.bwp";
@@ -1037,7 +1037,7 @@ TEST_CASE("a FIFO, device or directory at a project's path is refused without bl
 
     const fs::path missing = dir / "missing.bwp";
     CHECK_FALSE(project::isProject(missing));
-    CHECK(refusalOf(missing) == missing.string() + " doesn't exist");
+    CHECK(refusalOf(missing) == "doesn't exist");
 
     // a socket can't be opened at all, and is refused for what it is
     const fs::path socket = dir / "sock.bwp";
@@ -1051,7 +1051,7 @@ TEST_CASE("a FIFO, device or directory at a project's path is refused without bl
         ::close(s);
         REQUIRE(bound == 0);
         CHECK_FALSE(project::isProject(socket));
-        CHECK(refusalOf(socket) == socket.string() + " is a socket, not a project zip");
+        CHECK(refusalOf(socket) == "it is a socket, not a project zip");
     } else {
         WARN("the scratch path is too long for a socket's address; not tried");
     }
@@ -1067,11 +1067,12 @@ TEST_CASE("a FIFO, device or directory at a project's path is refused without bl
         CHECK(project::read(at) == p);
     }
     // a path under a file doesn't exist, as before
-    CHECK(refusalOf(zip / "x.bwp") == (zip / "x.bwp").string() + " doesn't exist");
+    CHECK(refusalOf(zip / "x.bwp") == "doesn't exist");
     // a file that isn't a zip is still refused as one
     writeBytes(dir / "text.bwp", "not a zip");
     CHECK_FALSE(project::isProject(dir / "text.bwp"));
-    CHECK(refusalOf(dir / "text.bwp").find(" is not a project zip: ") != std::string::npos);
+    CHECK(refusalOf(dir / "text.bwp").rfind("not a project zip (", 0) == 0);
+    CHECK(refusalOf(dir / "text.bwp").find(dir.string()) == std::string::npos);
 #else
     SKIP("no FIFOs or devices at a path here");
 #endif
@@ -1126,10 +1127,10 @@ TEST_CASE("a FIFO or directory swapped in for a project after its checks is refu
 
     // read has passed its check for a directory
     fresh("zip", fifoOver);
-    CHECK(within(zip, [&] { return refusalOf(zip); }) == zip.string() + " is a FIFO, not a project zip");
+    CHECK(within(zip, [&] { return refusalOf(zip); }) == "it is a FIFO, not a project zip");
     CHECK(swapped == "a FIFO");
     fresh("zip", directoryOver);
-    CHECK(within(zip, [&] { return refusalOf(zip); }) == zip.string() + " is a directory, not a project zip");
+    CHECK(within(zip, [&] { return refusalOf(zip); }) == "it is a directory, not a project zip");
     CHECK(swapped == "a directory");
 
     // after the open the path no longer matters: the file checked is read
@@ -3969,3 +3970,30 @@ TEST_CASE("the gradient's dither marks survive a save and a reload, in a 1.7 pro
         CHECK_THROWS_AS(project::decode(broken), ProjectError);
     }
 }
+
+#ifndef _WIN32
+TEST_CASE("A project directory's read errors name the entry, not the project's path (#658)", "[project]") {
+    if (::geteuid() == 0)
+        SKIP("root reads any file");
+    const fs::path dir = scratch("entry-names");
+    project::Project p;
+    p.layers = LayerStack(4, 2);
+    p.layers.add(makeLayer(LayerKind::Cells, 4, 2, "a"));
+    project::writeDirectory(p, dir / "pdir.bwp");
+    const std::string json = "layers/" + std::to_string(p.layers[0].props.id) + ".json";
+    const fs::path entry = dir / "pdir.bwp" / json;
+    REQUIRE(::chmod(entry.c_str(), 0) == 0);
+    if (::access(entry.c_str(), R_OK) != 0) {
+        std::string error;
+        try {
+            project::read(dir / "pdir.bwp");
+        } catch (const ProjectError& e) {
+            error = e.what();
+        }
+        ::chmod(entry.c_str(), 0644);
+        CHECK(error == "can't read " + json + ": Permission denied");
+    } else {
+        ::chmod(entry.c_str(), 0644);
+    }
+}
+#endif

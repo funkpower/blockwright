@@ -115,12 +115,12 @@ public:
     static bool read(const QString& path, AnsiDocument* out, QString* error,
                      std::optional<TextEncoding> encoding = {}, TxtAs txt = TxtAs::Sniff,
                      bool* readIrc = nullptr);
-    // What to tell the user when readRegular refused `path`: "<path> is a
-    // directory", "<path> is a FIFO, not a regular file", "<path> is over N
-    // MiB", or for a missing or unreadable file the system's words alone
-    // ("Permission denied"), as QFile gave them, for the caller to put after
-    // the path.
-    static QString readError(const QString& path, const RegularFileError& e);
+    // What to tell the user when readRegular refused a path: "it is a
+    // directory", "it is a FIFO, not a regular file", "it is over N MiB", or
+    // for a missing or unreadable file the system's words alone ("Permission
+    // denied"), as QFile gave them. None names the path; the caller puts it
+    // before the message once.
+    static QString readError(const RegularFileError& e);
     // Replaces the document with `doc`, read from `path`, unmodified and
     // with an empty undo stack: one layer, "Background", holding its cells
     // (LayerStack::fromCanvas), and active. Its marked cells (from read) are

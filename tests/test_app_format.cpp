@@ -16,6 +16,7 @@
 #include "canvas_view.h"
 #include "document.h"
 #include "main_window.h"
+#include "message_box.h"
 #include "plural.h"
 #include "sauce_dialog.h"
 #include "select_tool.h"
@@ -1763,4 +1764,30 @@ TEST_CASE("Reopen with Encoding with unsaved edits: Cancel keeps the document, i
     CHECK(w.document()->textEncoding() == TextEncoding::Cp437);
     CHECK_FALSE(w.document()->isModified());
     CHECK(w.document()->canvas().at(0, 0).ch != U'★');
+}
+
+// #658: the Open box and the project reader each named the path.
+TEST_CASE("File > Open of a damaged project names its path once in the error box") {
+    QTemporaryDir tmp;
+    REQUIRE(tmp.isValid());
+    const QString path = tmp.filePath(QStringLiteral("garbage.bwp"));
+    QFile f(path);
+    REQUIRE(f.open(QIODevice::WriteOnly));
+    REQUIRE(f.write("PK\003\004garbage") > 0);
+    f.close();
+
+    MainWindow w;
+    bool told = false;
+    QString text;
+    QTimer::singleShot(0, &w, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            told = true;
+            text = boxText(box);
+            box->button(QMessageBox::Ok)->click();
+        }
+    });
+    w.openInteractive(path);
+    REQUIRE(told);
+    CHECK(text.count(path) == 1);
+    CHECK(text.startsWith(QStringLiteral("Could not open %1:\nnot a project zip (").arg(path)));
 }

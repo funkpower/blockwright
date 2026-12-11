@@ -46,7 +46,7 @@ bool MainWindow::loadReferenceImage(const QString& path, QString* error) {
     } catch (const RegularFileError& e) {
         *error = e.reason == RegularFileError::Reason::TooLarge
                      ? tr("The picture is over %1 MiB.").arg(project::kMaxEntryBytes >> 20)
-                     : Document::readError(path, e);
+                     : Document::readError(e);
         return false;
     }
     // Enforce the decode ceiling and retain at most the view's pixel budget.

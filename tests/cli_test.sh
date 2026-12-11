@@ -1134,6 +1134,10 @@ expect "unpack refuses a directory that isn't a project" 1 'photos: .*not empty 
 if [[ $(ls "$proj/photos") == cat.jpg ]]; then ok "the directory is untouched"; else bad "unpack wrote into a non-project directory"; fi
 printf 'PK\x03\x04 not really' > "$proj/broken.bwp"
 expect "a damaged project is an error, not an .ans" 1 'broken\.bwp: .*not a project zip' -- "$cli" info "$proj/broken.bwp"
+# the path is named once: the CLI's prefix, not the reader's message too (#658)
+expect "a damaged project names its path once" 1 '^blockwright-cli: [^ ]*broken\.bwp: not a project zip \(' -- "$cli" info "$proj/broken.bwp"
+n=$("$cli" info "$proj/broken.bwp" 2>&1 | grep -o 'broken\.bwp' | wc -l)
+if [[ $n == 1 ]]; then ok "a damaged project's path appears once"; else bad "a damaged project's path appears $n times"; fi
 # an .ans opens as the editor opens it: bright backgrounds turn iCE on, and blink is lost then
 expect "pack: blink lost on opening" 0 'warning: .*lossy\.ans: 1 blinking cell loses its blink' -- "$cli" pack "$tmp/lossy.ans" "$proj/lossy.bwp"
 "$cli" convert --allow-lossy "$tmp/lossy.ans" "$proj/lossy-direct.ans" 2> /dev/null

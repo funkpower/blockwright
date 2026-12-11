@@ -266,7 +266,7 @@ bool MainWindow::loadPaletteFile(const QString& path, QString* error) {
     try {
         bytes = readRegular(std::filesystem::path(QFile::encodeName(path).toStdString()), project::kMaxEntryBytes);
     } catch (const RegularFileError& e) {
-        *error = Document::readError(path, e);
+        *error = Document::readError(e);
         return false;
     }
     std::string why;

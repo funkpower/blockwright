@@ -401,21 +401,21 @@ bool Document::load(const QString& path, QString* error) {
     return true;
 }
 
-QString Document::readError(const QString& path, const RegularFileError& e) {
+QString Document::readError(const RegularFileError& e) {
     switch (e.reason) {
     case RegularFileError::Reason::NotRegular:
         if (e.kind == "a directory")
-            return tr("%1 is a directory").arg(path);
+            return tr("it is a directory");
         if (e.kind == "not a regular file")
-            return tr("%1 is not a regular file").arg(path);
-        return tr("%1 is %2, not a regular file").arg(path, QString::fromStdString(e.kind));
+            return tr("it is not a regular file");
+        return tr("it is %1, not a regular file").arg(QString::fromStdString(e.kind));
     case RegularFileError::Reason::TooLarge:
-        return tr("%1 is over %2 MiB").arg(path).arg(project::kMaxEntryBytes >> 20);
+        return tr("it is over %1 MiB").arg(project::kMaxEntryBytes >> 20);
     case RegularFileError::Reason::Missing:
     case RegularFileError::Reason::Unreadable:
         break;
     }
-    // what QFile said before: the system's words, the caller adds the path
+    // what QFile said before: the system's words; the caller adds the path
     return QString::fromLocal8Bit(e.systemMessage());
 }
 
@@ -430,7 +430,7 @@ bool Document::read(const QString& path, AnsiDocument* out, QString* error, std:
     try {
         data = readRegular(fspath(path), project::kMaxEntryBytes);
     } catch (const RegularFileError& e) {
-        *error = Document::readError(path, e);
+        *error = Document::readError(e);
         return false;
     }
     if (data.empty()) {
