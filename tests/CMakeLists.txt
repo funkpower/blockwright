@@ -88,6 +88,7 @@ add_executable(blockwright-tests
   test_irc_colours.cpp
   test_layers.cpp
   test_canvas_size.cpp
+  test_trim.cpp
   test_library.cpp
   test_library_bundled.cpp
   test_stamp_slice.cpp

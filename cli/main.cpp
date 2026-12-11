@@ -1245,7 +1245,10 @@ mouse button (default left).
                  selection moves with the cells and is cut to the canvas;
                  cropToSelection, no keys: Format > Crop to Selection, the
                  canvas made the selection's rectangle, nothing selected
-                 afterwards; refused when nothing is selected
+                 afterwards; refused when nothing is selected;
+                 trim, no keys: Format > Trim, the blank rows and columns
+                 cut from all four edges (a blank is a black space, as the
+                 lint's blank-edge-rows); nothing to trim changes nothing
   palette        palette "preset": cga|cga-yellow|xterm|windows|campbell|
                  mirc or "colours": [16 "#rrggbb"]: Colours > Palette,
                  the piece's palette, no cell changed; fitToPalette, the
@@ -1288,7 +1291,7 @@ pointer is there before the step, and after it too when the step has no
 "points". A step with none, or a point the picture doesn't show, is refused.
 
 A tool step without points only sets Tool Options. Any step but a view,
-canvasSize, cropToSelection or palette step may set Tool Options, which hold for the steps after it (but
+canvasSize, cropToSelection, trim or palette step may set Tool Options, which hold for the steps after it (but
 for "aligned", which only clone takes, "sampleMerged", which only fill and
 eyedropper take, and "textOptions", which only text takes):
 

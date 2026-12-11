@@ -838,6 +838,18 @@ bool Document::cropToSelection(const Selection& selection, Cursor cursor, QStrin
                           cursor, error);
 }
 
+bool Document::trim(const Selection& selection, Cursor cursor, QString* why) {
+    const std::optional<CellRect> rect = trimBounds(doc_.canvas);
+    if (!rect || (rect->width == stack_.width() && rect->height == stack_.height())) {
+        if (why)
+            *why = rect ? tr("no edge is blank") : tr("the canvas is blank");
+        return false;
+    }
+    const CellShift shift = cropShift(*rect);
+    return resizeCanvasBy(tr("Trim"), rect->width, rect->height, shift, selection,
+                          resizedSelection(selection, shift, rect->width, rect->height), cursor, why);
+}
+
 bool Document::resizeCanvasBy(const QString& text, int width, int height, CellShift shift,
                               const Selection& selection, const Selection& after, Cursor cursor, QString* error) {
     // `selection` is the view's now, for undo to put back; `after` is the one the step leaves

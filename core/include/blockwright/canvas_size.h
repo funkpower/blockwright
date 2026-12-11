@@ -1,7 +1,7 @@
 #pragma once
 // Canvas Size (PLAN §5, #397): the canvas made another size, the old canvas
 // placed in the new one by an anchor. Crop to Selection (#609) and Trim
-// (#397's last slice) are this with a shift they work out themselves.
+// (#610) are this with a shift they work out themselves.
 #include "blockwright/layer.h"
 #include "blockwright/sauce.h"
 #include "blockwright/selection.h"
@@ -77,5 +77,12 @@ LayerStack cropCanvas(const LayerStack& stack, const CellRect& rect, int cellWid
 // to Selection makes the canvas. Empty when nothing is selected or none of
 // it is on the canvas.
 CellRect cropRect(const Selection& selection, int width, int height);
+
+// Trim (#610): the smallest rectangle of `composite` holding every cell that
+// isn't blank (irc::isEdgeBlank, the lint's blank-edge-rows rule), so cropping
+// to it removes the blank rows and columns at all four edges. Empty when
+// every cell is blank: an all-blank canvas has nothing to keep, and Trim
+// leaves it as it is.
+std::optional<CellRect> trimBounds(const Canvas& composite);
 
 } // namespace bw

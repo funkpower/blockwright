@@ -1093,6 +1093,29 @@ void cropToSelection(State& s, const Step& st, Outcome& out) {
                                       std::clamp(s.symmetry.centre->second, 0, rect.height - 1)};
 }
 
+// Format > Trim as Document::trim does it (#610): the canvas cut to
+// trimBounds of what it shows through cropCanvas, the selection moved with
+// the cells and cut to the canvas. Nothing to trim, or a canvas with
+// nothing but blanks, changes nothing and a note says so.
+void trim(State& s, const Step& st, Outcome& out) {
+    const std::optional<CellRect> rect = trimBounds(compositeOf(s));
+    if (!rect) {
+        out.notes.push_back(steps::stepLabel(st) + ": changes nothing: the canvas is blank");
+        return;
+    }
+    if (rect->width == s.width() && rect->height == s.height()) {
+        out.notes.push_back(steps::stepLabel(st) + ": changes nothing: no edge is blank");
+        return;
+    }
+    const CellShift shift = cropShift(*rect);
+    s.p.layers = cropCanvas(s.p.layers, *rect, canvasCellWidth(s.p.sauce));
+    s.selection = resizedSelection(s.selection, shift, rect->width, rect->height);
+    if (s.symmetry.centre)
+        // as the view keeps it (CanvasView::fitSymmetryCentre)
+        s.symmetry.centre = std::pair{std::clamp(s.symmetry.centre->first, 0, rect->width - 1),
+                                      std::clamp(s.symmetry.centre->second, 0, rect->height - 1)};
+}
+
 // The Colours menu's palette steps (#497), as Document::setPalette,
 // fitToPalette and remapColours do them: the standard palette is none.
 void paletteStep(State& s, const Step& st, Outcome& out) {
@@ -1350,6 +1373,8 @@ void step(State& s, const Step& st, Outcome& out) {
         canvasSize(s, st, out);
     } else if (a == "cropToSelection") {
         cropToSelection(s, st, out);
+    } else if (a == "trim") {
+        trim(s, st, out);
     } else if (a == "palette" || a == "fitToPalette" || a == "remapColours") {
         paletteStep(s, st, out);
     } else if (a == "snapMicronColours") {

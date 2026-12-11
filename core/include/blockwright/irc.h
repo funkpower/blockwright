@@ -64,6 +64,13 @@ struct EncodeOptions {
 // the mIRC colour of the same name and shade, RGB as the nearest of the 99.
 std::uint8_t mircColor(const Color& c);
 
+// A blank cell, as the IRC encoding judges a row's end (#610): transparent,
+// or a space or NUL with no attribute that shows on a blank
+// (attr::showsOnBlank) on a background drawn as mIRC black. The lint's
+// blank-edge-rows and trailing-black checks and Format > Trim (trimBounds)
+// all judge by it, so they agree on every cell.
+bool isEdgeBlank(const Cell& c);
+
 // The palette colour (0-15) drawn as mIRC colour `mirc` (0-15): mircColor's
 // inverse over the 16. Out of range is taken mod 16.
 std::uint8_t paletteOfMirc(std::uint8_t mirc);

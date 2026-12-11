@@ -70,6 +70,12 @@ void MainWindow::createTargetActions(QMenu* format) {
     cropAction_->setStatusTip(tr("Make the canvas the selection's rectangle, cutting away the rest"));
     cropAction_->setToolTip(cropAction_->statusTip());
     cropAction_->setEnabled(false);
+    // always enabled: whether an edge is blank is found when chosen, and the
+    // status bar says when there is nothing to trim
+    QAction* trim = format->addAction(tr("T&rim"), this, &MainWindow::trim);
+    trim->setObjectName(QStringLiteral("trim"));
+    trim->setStatusTip(tr("Cut the blank rows and columns from every edge of the canvas"));
+    trim->setToolTip(trim->statusTip());
     format->addSeparator();
     QMenu* target = format->addMenu(tr("&Target"));
     target->setObjectName(QStringLiteral("targetMenu"));
@@ -452,6 +458,25 @@ bool MainWindow::cropCanvas(QString* error) {
         return false;
     }
     return true;
+}
+
+void MainWindow::trim() {
+    QString why;
+    if (trimCanvas(&why))
+        statusBar()->showMessage(
+            tr("Trimmed to %1 x %2").arg(doc_.canvas().width()).arg(doc_.canvas().height()), 5000);
+    else
+        statusBar()->showMessage(tr("Nothing to trim: %1").arg(why), 5000);
+}
+
+bool MainWindow::trimCanvas(QString* why) {
+    // a floating paste lands first, so what it covers counts
+    if (const QString held = view_->finishTool(); !held.isEmpty()) {
+        *why = tr("the floating selection can't land: %1").arg(held);
+        return false;
+    }
+    // a trim only shrinks the canvas, so the renderer always takes it
+    return doc_.trim(view_->selection(), view_->cellCursor(), why);
 }
 
 bool MainWindow::resizeCanvas(QSize size, Anchor anchor, QString* error) {

@@ -305,6 +305,9 @@ public:
     // (a floating selection is stamped first); the refusals are
     // resizeCanvas's. False, and `error`, when nothing is selected.
     bool cropCanvas(QString* error);
+    // Format > Trim once chosen (Document::trim; a floating selection is
+    // stamped first). False, and why in `why`, when nothing was trimmed.
+    bool trimCanvas(QString* why);
     // File > Open Recent, filled from the recent list each time it opens.
     QMenu* openRecentMenu() const { return openRecentMenu_; }
     // Opens the Python scene at `path` as a new project, a generator layer
@@ -511,6 +514,8 @@ private:
     void canvasSize();
     // Format > Crop to Selection: cropCanvas, refusals in a message box.
     void cropToSelection();
+    // Format > Trim: trimCanvas, the outcome in the status bar.
+    void trim();
     // The renderer and views take the canvas's new size (Document::canvasResized).
     void canvasResized();
     // The target label, Format > Target and the palette follow the

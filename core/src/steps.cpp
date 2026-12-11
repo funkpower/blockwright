@@ -94,6 +94,8 @@ const std::vector<ActionKeys>& actionKeys() {
         {"canvasSize", {"size", "anchor"}},
         // Format > Crop to Selection (#609)
         {"cropToSelection", {}},
+        // Format > Trim (#610)
+        {"trim", {}},
         // the Colours menu's palette items (#497)
         {"palette", {"preset", "colours"}},
         {"fitToPalette", {"preset", "colours"}},
@@ -583,7 +585,7 @@ Screenshot readScreenshot(const std::string& where, const QJsonValue& v) {
 }
 
 bool takesNoOptions(std::string_view action) {
-    return action == "view" || action == "canvasSize" || action == "cropToSelection" ||
+    return action == "view" || action == "canvasSize" || action == "cropToSelection" || action == "trim" ||
            action == "palette" || action == "fitToPalette" ||
            action == "remapColours" || action == "snapMicronColours";
 }

@@ -1,6 +1,7 @@
 #include "blockwright/canvas_size.h"
 
 #include "blockwright/ansi.h"
+#include "blockwright/irc.h"
 #include "blockwright/project.h"
 
 #include <algorithm>
@@ -128,6 +129,19 @@ CellRect cropRect(const Selection& selection, int width, int height) {
     if (selection.empty())
         return {};
     return intersect(selection.bounds(), CellRect{0, 0, width, height});
+}
+
+std::optional<CellRect> trimBounds(const Canvas& composite) {
+    int x0 = composite.width(), y0 = composite.height(), x1 = -1, y1 = -1;
+    for (int y = 0; y < composite.height(); ++y)
+        for (int x = 0; x < composite.width(); ++x)
+            if (!irc::isEdgeBlank(composite.at(x, y))) {
+                x0 = std::min(x0, x), x1 = std::max(x1, x);
+                y0 = std::min(y0, y), y1 = std::max(y1, y);
+            }
+    if (x1 < 0)
+        return std::nullopt;
+    return CellRect::fromCorners(x0, y0, x1, y1);
 }
 
 } // namespace bw

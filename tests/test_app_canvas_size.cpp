@@ -6,6 +6,7 @@
 
 #include "blockwright/canvas_size.h"
 #include "blockwright/composite.h"
+#include "blockwright/lint_rules.h"
 #include "blockwright/steps.h"
 #include "blockwright/text_source.h"
 
@@ -37,6 +38,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
+#include <QStatusBar>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -136,10 +138,11 @@ TEST_CASE("Format > Canvas Size... sits above Target with no default key") {
     REQUIRE(at >= 0);
     CHECK(size->text() == QStringLiteral("Canvas &Size..."));
     CHECK(size->shortcut().isEmpty());
-    // Crop to Selection follows it (#609), then the separator above Target
-    REQUIRE(at + 2 < items.size());
+    // Crop to Selection (#609) and Trim (#610) follow it, then the separator above Target
+    REQUIRE(at + 3 < items.size());
     CHECK(items[at + 1] == action(w, "cropToSelection"));
-    CHECK(items[at + 2]->isSeparator());
+    CHECK(items[at + 2] == action(w, "trim"));
+    CHECK(items[at + 3]->isSeparator());
 }
 
 TEST_CASE("the Canvas Size dialog holds File > New's limits and says what each side gets") {
@@ -918,4 +921,212 @@ TEST_CASE("a cropToSelection step with nothing selected is refused, naming the s
         CHECK(f.message.find("trim-it") != std::string::npos);
         CHECK(f.message.find("needs a selection") != std::string::npos);
     }
+}
+
+namespace {
+
+// A 12x8 canvas whose bottom layer holds art at (3, 2), 6x4, blank round it;
+// a canvas-sized cells layer moved to (2, 1) holding one mark at its (2, 1),
+// which shows at (4, 2), inside the art; and a reference picture at (12, 20).
+// The moved layer is active.
+void paintMargins(MainWindow& w) {
+    QString error;
+    REQUIRE(w.newCanvas(QSize(12, 8), true, &error));
+    Document* doc = w.document();
+    CellEdit e;
+    for (int y = 2; y < 6; ++y)
+        for (int x = 3; x < 9; ++x) {
+            Cell c;
+            c.ch = char32_t(U'a' + (x + 3 * y) % 26);
+            c.fg = Color::indexed(std::uint8_t(1 + x % 15));
+            e.changes.push_back({x, y, doc->canvas().at(x, y), c});
+        }
+    REQUIRE(doc->edit(e));
+    const LayerId ink = doc->addLayer(LayerKind::Cells);
+    REQUIRE(ink);
+    LayerProperties props = doc->layers().find(ink)->props;
+    props.x = 2;
+    props.y = 1;
+    REQUIRE(doc->setLayerProperties(ink, props, QStringLiteral("Move")));
+    REQUIRE(doc->setActiveLayer(ink));
+    Cell mark;
+    mark.ch = U'#';
+    mark.fg = Color::indexed(Yellow);
+    CellEdit m;
+    m.changes.push_back({4, 2, doc->layerCanvas().at(4, 2), mark});
+    REQUIRE(doc->edit(m));
+    REQUIRE(doc->addReferenceLayer(ReferenceImage{png(4, 4), 12, 20, 40, 32, 50}));
+    REQUIRE(doc->setActiveLayer(ink));
+    REQUIRE(doc->canvas().at(4, 2).ch == Glyph(U'#'));
+}
+
+std::size_t blankEdgeRows(const Canvas& c) {
+    std::size_t n = 0;
+    for (const lint::Finding& f : lint::checkRules(c))
+        n += f.kind == lint::Finding::Kind::BlankEdgeRows;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Format > Trim sits below Crop to Selection with no key, always enabled (#610)", "[trim]") {
+    MainWindow w;
+    QAction* trim = action(w, "trim");
+    QMenu* format = menuNamed(w, QStringLiteral("Format"));
+    REQUIRE(format);
+    const QList<QAction*> items = format->actions();
+    const qsizetype at = items.indexOf(action(w, "cropToSelection"));
+    REQUIRE(at >= 0);
+    REQUIRE(at + 1 < items.size());
+    CHECK(items[at + 1] == trim);
+    CHECK(trim->text() == QStringLiteral("T&rim"));
+    CHECK(trim->shortcut().isEmpty());
+    CHECK(trim->isEnabled());
+}
+
+TEST_CASE("Trim is one undo step that cuts every blank edge and gives back the layers, selection and cursor (#610)",
+          "[trim]") {
+    MainWindow w;
+    paintMargins(w);
+    Document* doc = w.document();
+    CanvasView* view = w.canvasView();
+    const LayerStack before = doc->layers();
+    const Canvas shownBefore = doc->canvas();
+    REQUIRE(blankEdgeRows(shownBefore) == 2);
+    const int steps = doc->undoStack()->count();
+    view->setSelection(Selection(CellRect{4, 3, 2, 2}));
+    view->setCellCursor(Cursor{5, 4});
+    const Selection selBefore = view->selection();
+    const Cursor cursorBefore = view->cellCursor();
+
+    action(w, "trim")->trigger();
+
+    CHECK(doc->undoStack()->count() == steps + 1);
+    CHECK(doc->undoStack()->undoText() == QStringLiteral("Trim"));
+    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Trimmed to 6 x 4"));
+    const LayerStack after = doc->layers();
+    CHECK(after == cropCanvas(before, CellRect{3, 2, 6, 4}, 8));
+    CHECK(doc->canvas().width() == 6);
+    CHECK(doc->canvas().height() == 4);
+    CHECK(showsCanvas(w));
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 6; ++x)
+            CHECK(doc->canvas().at(x, y) == shownBefore.at(x + 3, y + 2));
+    // the bottom layer is cut; the moved layer and the picture only move by (-3, -2)
+    REQUIRE(after.size() == 3);
+    CHECK(after[0].bounds() == CellRect{0, 0, 6, 4});
+    CHECK(after[1].bounds() == CellRect{-1, -1, 12, 8});
+    CHECK(after[1].cells == before[1].cells);
+    REQUIRE(after[2].props.reference);
+    CHECK(after[2].props.reference->x == 12 - 3 * 8);
+    CHECK(after[2].props.reference->y == 20 - 2 * 16);
+    // the selection and cursor move with the cells
+    CHECK(view->selection() == Selection(CellRect{1, 1, 2, 2}));
+    CHECK(view->cellCursor().x == 2);
+    CHECK(view->cellCursor().y == 2);
+    CHECK(blankEdgeRows(doc->canvas()) == 0);
+
+    doc->undoStack()->undo();
+    CHECK(doc->layers() == before);
+    CHECK(doc->canvas() == shownBefore);
+    CHECK(view->selection() == selBefore);
+    CHECK(view->cellCursor() == cursorBefore);
+    CHECK(showsCanvas(w));
+    doc->undoStack()->redo();
+    CHECK(doc->layers() == after);
+    doc->undoStack()->undo();
+    CHECK(doc->layers() == before);
+}
+
+TEST_CASE("Trim with no blank edge pushes no step and says so (#610)", "[trim]") {
+    MainWindow w;
+    paint(w);  // every cell drawn
+    Document* doc = w.document();
+    const LayerStack before = doc->layers();
+    const int steps = doc->undoStack()->count();
+    action(w, "trim")->trigger();
+    CHECK(doc->undoStack()->count() == steps);
+    CHECK(doc->layers() == before);
+    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Nothing to trim: no edge is blank"));
+
+    // and a second Trim after one has nothing left to cut
+    MainWindow m;
+    paintMargins(m);
+    action(m, "trim")->trigger();
+    const int once = m.document()->undoStack()->count();
+    action(m, "trim")->trigger();
+    CHECK(m.document()->undoStack()->count() == once);
+    CHECK(m.statusBar()->currentMessage() == QStringLiteral("Nothing to trim: no edge is blank"));
+}
+
+TEST_CASE("Trim leaves an all-blank canvas as it is and says so (#610)", "[trim]") {
+    MainWindow w;
+    QString error;
+    REQUIRE(w.newCanvas(QSize(10, 6), true, &error));
+    Document* doc = w.document();
+    const LayerStack before = doc->layers();
+    const int steps = doc->undoStack()->count();
+    QString why;
+    CHECK_FALSE(w.trimCanvas(&why));
+    CHECK(why == QStringLiteral("the canvas is blank"));
+    action(w, "trim")->trigger();
+    CHECK(doc->undoStack()->count() == steps);
+    CHECK(doc->layers() == before);
+    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Nothing to trim: the canvas is blank"));
+}
+
+TEST_CASE("Trim reads what the canvas shows: a hidden layer's cells don't count, and it works under Micron (#610)",
+          "[trim]") {
+    MainWindow w;
+    paintMargins(w);
+    Document* doc = w.document();
+    // a mark in the top-left corner on a layer of its own, then hidden
+    const LayerId corner = doc->addLayer(LayerKind::Cells);
+    REQUIRE(corner);
+    Cell mark;
+    mark.ch = U'*';
+    CellEdit e;
+    e.changes.push_back({0, 0, doc->layerCanvas().at(0, 0), mark});
+    REQUIRE(doc->edit(e));
+    LayerProperties props = doc->layers().find(corner)->props;
+    props.visible = false;
+    REQUIRE(doc->setLayerProperties(corner, props, QStringLiteral("Hide")));
+    REQUIRE(doc->setTarget(Target::Micron));
+    QString why;
+    REQUIRE(w.trimCanvas(&why));
+    CHECK(doc->canvas().width() == 6);
+    CHECK(doc->canvas().height() == 4);
+}
+
+TEST_CASE("a steps file's trim step gives what the menu gives (#610)", "[trim][replay]") {
+    MainWindow w;
+    paintMargins(w);
+    Document* doc = w.document();
+    const project::Project start = doc->project();
+    w.canvasView()->setSelection(Selection(CellRect{4, 3, 2, 2}));
+    QString why;
+    REQUIRE(w.trimCanvas(&why));
+
+    const steps::Script s = steps::parse(
+        R"({"version": 1, "start": {"blank": [1, 1]}, "steps": [
+            {"name": "box", "action": "select", "rect": [4, 3, 5, 4]},
+            {"name": "trim", "action": "trim"}]})");
+    Selection after;
+    const auto out = bwcli::replay::run(s, start, [&](const bwcli::replay::Moment& m) {
+        if (!m.before && m.step.name == "trim")
+            after = m.selection;
+    });
+    REQUIRE(out.captures.size() == 2);
+    CHECK(out.captures[1].project.layers == doc->layers());
+    CHECK(after == w.canvasView()->selection());
+    CHECK(blankEdgeRows(composite(out.captures[1].project.layers, {})) == 0);
+
+    // run again on the trimmed canvas, it changes nothing and a note says so
+    const steps::Script again = steps::parse(
+        R"({"version": 1, "start": {"blank": [1, 1]}, "steps": [{"name": "again", "action": "trim"}]})");
+    const auto twice = bwcli::replay::run(again, doc->project());
+    REQUIRE(twice.captures.size() == 1);
+    CHECK(twice.captures[0].project.layers == doc->layers());
+    REQUIRE_FALSE(twice.notes.empty());
+    CHECK(twice.notes.back().find("changes nothing: no edge is blank") != std::string::npos);
 }

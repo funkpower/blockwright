@@ -313,17 +313,12 @@ void flats(const Canvas& canvas, bool ice, bool keepRgb, const Box& box, int min
         }
 }
 
-// The cells of row y the IRC encoding keeps: up to the last that isn't a
-// black space with nothing drawn on it (encodeCanvas).
+// The cells of row y the IRC encoding keeps: up to the last that isn't
+// blank (irc::isEdgeBlank, which Format > Trim's trimBounds judges by too).
 int keptLength(const Canvas& canvas, int y) {
     int n = canvas.width();
-    while (n > 0) {
-        const Cell& c = canvas.at(n - 1, y);
-        const bool space = c.transparent || ((c.ch == U' ' || c.ch == 0) && !attr::showsOnBlank(c.attrs));
-        if (!space || (!c.transparent && irc::mircColor(c.bg) != 1))
-            break;
+    while (n > 0 && irc::isEdgeBlank(canvas.at(n - 1, y)))
         --n;
-    }
     return n;
 }
 

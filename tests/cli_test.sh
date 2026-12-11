@@ -1342,6 +1342,10 @@ expect "replay --help says SOURCE_DATE_EPOCH dates a start without SAUCE" 0 '^wh
 printf '{"version": 1, "start": {"blank": [8, 4]}, "steps": [{"name": "dot", "action": "glyph", "points": [[7, 3]]}, {"name": "grow", "action": "canvasSize", "size": [12, 6], "anchor": "centre"}]}' > "$rp/cs.json"
 expect "replay: a canvasSize step" 0 '^$' -- "$cli" replay --project "$rp/cs.json" -o "$rp/cs"
 if "$cli" info "$rp/cs/02-grow.bwp" | grep -q '^size: *12x6$'; then ok "replay --project: a canvasSize step's project is 12x6"; else bad "replay --project: a canvasSize step's project isn't 12x6"; fi
+# a trim step (#610): two marks on a blank 8x4 leave a 3x2 canvas
+printf '{"version": 1, "start": {"blank": [8, 4]}, "steps": [{"name": "dots", "action": "glyph", "points": [[3, 1], [5, 2]]}, {"name": "cut", "action": "trim"}]}' > "$rp/trim.json"
+expect "replay: a trim step" 0 '^$' -- "$cli" replay --project "$rp/trim.json" -o "$rp/trim"
+if "$cli" info "$rp/trim/02-cut.bwp" | grep -q '^size: *3x2$'; then ok "replay --project: a trim step's project is 3x2"; else bad "replay --project: a trim step's project isn't 3x2"; fi
 printf '{"version": 1, "start": {"blank": [8, 4]}, "steps": [{"name": "cut", "action": "canvasSize", "size": [4, 4]}, {"name": "far", "action": "glyph", "points": [[6, 1]]}]}' > "$rp/csfar.json"
 expect "replay: a point off the canvas a canvasSize step made, named" 1 'step 2 \(far\): cell \(6, 1\) is off the 4 x 4 canvas' -- "$cli" replay "$rp/csfar.json" -o "$rp/csfar"
 printf '{"version": 1, "start": {"blank": [8, 4]}, "steps": [{"name": "dot", "action": "glyph", "points": [[1, 1]]}, {"name": "far", "action": "shade", "points": [[9, 0]]}]}' > "$rp/bad.json"

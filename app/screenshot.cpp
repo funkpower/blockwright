@@ -525,7 +525,8 @@ std::vector<Shot> take(MainWindow& window, const steps::Script& script, project:
         const QSize size(m.project.layers.width(), m.project.layers.height());
         if (m.before)
             sizeBefore = size;
-        else if ((m.step.action == "canvasSize" || m.step.action == "cropToSelection") && size != sizeBefore) {
+        else if ((m.step.action == "canvasSize" || m.step.action == "cropToSelection" || m.step.action == "trim") &&
+                 size != sizeBefore) {
             const Canvas candidate(m.project.layers.width(), m.project.layers.height());
             AtlasRenderer probe;
             try {

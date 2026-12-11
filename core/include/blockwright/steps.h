@@ -53,6 +53,9 @@
 // with no keys: the canvas becomes the selection's rectangle (cropCanvas), and
 // it is refused when nothing is selected.
 //
+// Format > Trim is a step too (#610), "action": "trim", with no keys: the
+// canvas cut to trimBounds of what it shows; nothing to trim changes nothing.
+//
 // Format > Canvas Size... is a step too (#420), "action": "canvasSize":
 //
 //   {"name": ..., "action": "canvasSize", "size": [w, h],

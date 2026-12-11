@@ -1228,3 +1228,15 @@ TEST_CASE("a cropToSelection step takes no keys and no Tool Options (#609)", "[s
                           ContainsSubstring("cropToSelection takes no"));
     }
 }
+
+TEST_CASE("a trim step takes no keys and no Tool Options (#610)", "[steps][trim]") {
+    const steps::Script s = steps::parse(script(R"({"name": "cut", "action": "trim"})"));
+    REQUIRE(s.steps.size() == 1);
+    CHECK(s.steps[0].action == "trim");
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "trim") != steps::actions().end());
+    for (const char* extra : {R"("size": [3, 2])", R"("fg": 2)", R"("rect": [0, 0, 1, 1])"}) {
+        INFO(extra);
+        CHECK_THROWS_WITH(steps::parse(script(std::string(R"({"name": "cut", "action": "trim", )") + extra + "}")),
+                          ContainsSubstring("trim takes no"));
+    }
+}

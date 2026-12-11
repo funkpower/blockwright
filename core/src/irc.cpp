@@ -268,6 +268,12 @@ std::vector<MircCell> fitCells(std::span<const MircCell> cells, std::size_t budg
     return row;
 }
 
+bool isEdgeBlank(const Cell& c) {
+    if (c.transparent)
+        return true;
+    return (c.ch == U' ' || c.ch == 0) && !attr::showsOnBlank(c.attrs) && mircColor(c.bg) == kMircBlack;
+}
+
 std::uint8_t mircColor(const Color& c) {
     if (c.isIndexed())
         return kCgaToMirc[c.index & 15];

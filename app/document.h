@@ -303,6 +303,15 @@ public:
     // selection is the whole canvas.
     bool cropToSelection(const Selection& selection, Cursor cursor, QString* error = nullptr);
 
+    // Trim (PLAN §5, bw::trimBounds): the canvas cut to the smallest
+    // rectangle holding every cell of the composite that isn't blank
+    // (irc::isEdgeBlank, the lint's rule), as one undo step ("Trim"); the
+    // selection moves with the cells and is cut to the canvas. False, and
+    // nothing pushed, when there is nothing to trim, with the reason in
+    // `why`: "no edge is blank", or "the canvas is blank" when every cell
+    // is, which is left as it is.
+    bool trim(const Selection& selection, Cursor cursor, QString* why = nullptr);
+
     // ---- palette (PLAN §8, Palettes) -----------------------------------------
 
     // The 16 colours an indexed cell shows: the document's own
@@ -687,7 +696,7 @@ private:
     static QRegion otherCells(const Canvas& a, QPoint aAt, const Canvas& b, QPoint bAt, CellRect rect);
     // Starts over with `stack`, its bottom layer active.
     void resetLayers(LayerStack stack);
-    // Canvas Size and Crop to Selection: the step pushed with `text`.
+    // Canvas Size, Crop to Selection and Trim: the step pushed with `text`.
     bool resizeCanvasBy(const QString& text, int width, int height, CellShift shift, const Selection& selection,
                         const Selection& after, Cursor cursor, QString* error);
     // A Canvas Size step's stack (or the one before it), the active layer
