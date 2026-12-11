@@ -257,6 +257,49 @@ TEST_CASE("the fonts folder's catalogue lists every font and every file it can't
     CHECK(gone.rejected.empty());
 }
 
+TEST_CASE("a fonts folder expands a leading ~ and refuses a relative or missing path", "[tdf][fonts][folder]") {
+    using Problem = FontsFolderPath::Problem;
+    // a scratch home: nothing here reads HOME or the real home folder
+    const fs::path home = scratch("folder-home");
+    fs::create_directories(home / "tdfiglet" / "fonts");
+
+    const FontsFolderPath none = resolveFontsFolder({}, home);
+    CHECK(none.path.empty());
+    CHECK(none.problem == Problem::None);
+
+    const FontsFolderPath tilde = resolveFontsFolder("~/tdfiglet/fonts", home);
+    CHECK(tilde.problem == Problem::None);
+    CHECK(tilde.path == home / "tdfiglet" / "fonts");
+    CHECK(tilde.path.is_absolute());
+    CHECK(resolveFontsFolder("~", home).path == home);
+    CHECK(resolveFontsFolder("~", home).problem == Problem::None);
+    CHECK(resolveFontsFolder("~/", home).path == home);
+    // extra separators after the tilde never make the rest absolute
+    CHECK(resolveFontsFolder("~//tdfiglet/fonts", home).path == home / "tdfiglet" / "fonts");
+    CHECK(resolveFontsFolder("~///tdfiglet/fonts", home).path == home / "tdfiglet" / "fonts");
+    CHECK(resolveFontsFolder("~//tdfiglet/fonts", home).problem == Problem::None);
+    CHECK(resolveFontsFolder("~//", home).path == home);
+
+    const FontsFolderPath absolute = resolveFontsFolder(home / "tdfiglet" / "fonts", home);
+    CHECK(absolute.problem == Problem::None);
+    CHECK(absolute.path == home / "tdfiglet" / "fonts");
+
+    // never resolved against the current directory, even where it exists
+    const fs::path cwd = fs::current_path();
+    fs::current_path(home);
+    const FontsFolderPath relative = resolveFontsFolder("tdfiglet/fonts", home);
+    const FontsFolderPath user = resolveFontsFolder("~someone/fonts", home);
+    fs::current_path(cwd);
+    CHECK(relative.problem == Problem::Relative);
+    CHECK(user.problem == Problem::Relative);
+
+    const FontsFolderPath missing = resolveFontsFolder("~/nowhere", home);
+    CHECK(missing.problem == Problem::Missing);
+    CHECK(missing.path == home / "nowhere");
+    writeFile(home / "file.tdf", "x");
+    CHECK(resolveFontsFolder(home / "file.tdf", home).problem == Problem::Missing);
+}
+
 // ---- the project file -------------------------------------------------------
 
 TEST_CASE("a TheDraw text layer's font is copied into the project and reads back", "[tdf][fonts][project]") {

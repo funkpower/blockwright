@@ -34,13 +34,18 @@ inline constexpr char kDefaultTargetKey[] = "document/defaultTarget";
 Target defaultTargetSetting();
 void setDefaultTargetSetting(Target target);
 
-// The explicit setting, including empty, or the existing default under home.
+// The explicit setting, including empty, with a leading ~ expanded, or the
+// existing default under home when there is none or it is relative.
 // A null home resolves through testing::home, or QDir::homePath() when that
 // is null too; tests can inject a scratch home.
 QString fontsFolderSetting(const QString& home = {});
 bool fontsFolderIsDefault();
 // Keeps `folder` as the fonts folder; empty clears it.
 void setFontsFolderSetting(const QString& folder);
+
+// A fonts folder as typed or stored, resolved by bw::resolveFontsFolder
+// (PLAN §15) against `home`; a null home resolves as fontsFolderSetting's.
+FontsFolderPath resolveFontsFolder(const QString& text, const QString& home = {});
 
 // The catalogue of `folder` (bw::scanFontsFolder), or null for none (empty).
 std::shared_ptr<const FontCatalogue> loadFontsFolder(const QString& folder);
@@ -60,8 +65,12 @@ public:
     explicit PreferencesDialog(const QString& folder, std::shared_ptr<const FontCatalogue> catalogue = nullptr,
                                QWidget* parent = nullptr);
 
-    // The folder as entered, trimmed; empty for none.
+    // The folder as entered, trimmed, with a leading ~ expanded: absolute,
+    // or empty for none; relative text is returned as typed (OK is disabled).
     QString fontsFolder() const;
+    // False while the field holds a relative path or a folder that isn't
+    // there, unless it is the stored folder left untouched.
+    bool okAllowed() const;
     // An edited value or an explicit Browse/Clear choice; OK alone keeps defaults implicit.
     bool fontsFolderChanged() const;
     // The target chosen for new documents, shown as defaultTargetSetting().
@@ -86,11 +95,14 @@ private:
     // `always` (OK does, so fonts added to an unchanged folder are seen).
     void rescan(bool always = false);
     void showCatalogue();
+    void updateOk();
 
     class FontScanner* scanner_;
     QLabel* default_;
     QString scanned_;
     QString initialFolder_;
+    QString initialText_;
+    FontsFolderPath::Problem problem_ = FontsFolderPath::Problem::None;
     bool folderChosen_ = false;
     std::shared_ptr<const FontCatalogue> catalogue_;
     QLineEdit* folder_;

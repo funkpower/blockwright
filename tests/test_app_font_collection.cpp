@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSemaphore>
@@ -386,4 +387,151 @@ TEST_CASE("a background scan of 3501 synthetic faces meets the picker budget", "
     // still catching a filter that takes a second.
     CHECK(filterMs < 1000);
     CHECK(picker.previewsBuilt() < 20);
+}
+
+// #697: a typed folder is expanded, refused or reported missing (PLAN §15).
+namespace {
+struct CurrentDir {
+    QString old = QDir::currentPath();
+    explicit CurrentDir(const QString& dir) { REQUIRE(QDir::setCurrent(dir)); }
+    ~CurrentDir() { QDir::setCurrent(old); }
+};
+void type(PreferencesDialog& d, const QString& text) {
+    d.fontsFolderEdit()->setText(text);
+    emit d.fontsFolderEdit()->editingFinished();
+    await([&] { return !d.scanning(); });
+}
+bool okEnabled(PreferencesDialog& d) { return d.buttons()->button(QDialogButtonBox::Ok)->isEnabled(); }
+}
+
+TEST_CASE("Preferences expands a typed ~ and stores the absolute folder", "[fonts][collection][folder]") {
+    ResetFolder reset;
+    QTemporaryDir home;
+    REQUIRE(home.isValid());
+    ScratchHome scratch(home.path());
+    const QString folder = QDir::cleanPath(home.filePath(QStringLiteral("tdfiglet/fonts")));
+    REQUIRE(QDir().mkpath(folder));
+    writeFont(folder + QStringLiteral("/bw-all.tdf"), bwtest::readFile(bwtest::dataDir() / "tdf/bw-all.tdf"));
+    // launched from elsewhere: nothing typed is looked up here
+    REQUIRE(QDir().mkpath(home.filePath(QStringLiteral("run"))));
+    CurrentDir cwd(home.filePath(QStringLiteral("run")));
+    setFontsFolderSetting({});
+    MainWindow window;
+    auto* action = window.findChild<QAction*>(QStringLiteral("preferences"));
+    REQUIRE(action);
+    bool shown = false;
+    QString summary;
+    QString typed;
+    bool ok = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* d = qobject_cast<PreferencesDialog*>(QApplication::activeModalWidget());
+        if (!d)
+            return;
+        shown = true;
+        type(*d, QStringLiteral("~/tdfiglet/fonts"));
+        summary = d->fontsSummary()->text();
+        typed = d->fontsFolder();
+        ok = okEnabled(*d);
+        d->buttons()->button(QDialogButtonBox::Ok)->click();
+    });
+    action->trigger();
+    REQUIRE(shown);
+    CHECK(summary == QStringLiteral("3 TheDraw fonts"));
+    CHECK(typed == folder);
+    CHECK(ok);
+    const QString stored = appSettings()->value(QLatin1String(kFontsFolderKey)).toString();
+    CHECK(stored == folder);
+    CHECK(QDir::isAbsolutePath(stored));
+    CHECK(fontsFolderSetting() == folder);
+    await([&] { return !window.document()->fontsScanning(); });
+    REQUIRE(window.document()->fontsFolder());
+    CHECK(window.document()->fontsFolder()->fonts.size() == 3);
+
+    // "~" alone is the home folder
+    PreferencesDialog d(QString{});
+    type(d, QStringLiteral("~"));
+    CHECK(d.fontsFolder() == QDir::cleanPath(home.path()));
+    CHECK(okEnabled(d));
+}
+
+TEST_CASE("Preferences refuses a relative fonts folder", "[fonts][collection][folder]") {
+    ResetFolder reset;
+    QTemporaryDir home;
+    REQUIRE(home.isValid());
+    ScratchHome scratch(home.path());
+    const QString folder = home.filePath(QStringLiteral("tdfiglet/fonts"));
+    REQUIRE(QDir().mkpath(folder));
+    writeFont(folder + QStringLiteral("/bw-all.tdf"), bwtest::readFile(bwtest::dataDir() / "tdf/bw-all.tdf"));
+    // the relative path names a real folder from here, and is still refused
+    CurrentDir cwd(home.path());
+    setFontsFolderSetting({});
+    PreferencesDialog d(fontsFolderSetting());
+    CHECK(okEnabled(d));
+    type(d, QStringLiteral("tdfiglet/fonts"));
+    CHECK_FALSE(okEnabled(d));
+    CHECK_FALSE(d.catalogue());
+    CHECK(d.fontsSummary()->text().contains(QStringLiteral("absolute path")));
+    CHECK(d.fontsSummary()->text().contains(QStringLiteral("~/")));
+    CHECK(d.fontsList()->toPlainText().isEmpty());
+    // OK is refused even when the field is not left first
+    d.fontsFolderEdit()->setText(QStringLiteral("fonts"));
+    CHECK_FALSE(okEnabled(d));
+    d.buttons()->button(QDialogButtonBox::Ok)->click();
+    CHECK(d.result() != QDialog::Accepted);
+    CHECK(fontsFolderSetting().isEmpty());
+    type(d, QString{});
+    CHECK(okEnabled(d));
+}
+
+TEST_CASE("Preferences reports a typed folder that isn't there as missing", "[fonts][collection][folder]") {
+    ResetFolder reset;
+    QTemporaryDir home;
+    REQUIRE(home.isValid());
+    ScratchHome scratch(home.path());
+    const QString fonts = QDir::cleanPath(home.filePath(QStringLiteral("fonts")));
+    REQUIRE(QDir().mkpath(fonts));
+    setFontsFolderSetting({});
+    PreferencesDialog d(fontsFolderSetting());
+    type(d, QStringLiteral("~/nowhere"));
+    CHECK(d.fontsSummary()->text().startsWith(QStringLiteral("No such folder")));
+    CHECK_FALSE(d.fontsSummary()->text().contains(QStringLiteral("TheDraw")));
+    CHECK_FALSE(okEnabled(d));
+    type(d, home.filePath(QStringLiteral("gone")));
+    CHECK(d.fontsSummary()->text().startsWith(QStringLiteral("No such folder")));
+    CHECK_FALSE(okEnabled(d));
+    type(d, fonts);
+    CHECK(d.fontsSummary()->text() == QStringLiteral("0 TheDraw fonts"));
+    CHECK(okEnabled(d));
+
+    // a stored folder that has gone since is reported, and doesn't keep
+    // the other pages from being saved
+    const QString gone = QDir::cleanPath(home.filePath(QStringLiteral("unplugged")));
+    setFontsFolderSetting(gone);
+    PreferencesDialog kept(fontsFolderSetting());
+    await([&] { return !kept.scanning(); });
+    CHECK(kept.fontsSummary()->text().startsWith(QStringLiteral("No such folder")));
+    CHECK(okEnabled(kept));
+}
+
+TEST_CASE("a stored fonts folder with ~ is expanded and a relative one falls back to the default",
+          "[fonts][collection][folder]") {
+    ResetFolder reset;
+    QTemporaryDir home;
+    REQUIRE(home.isValid());
+    ScratchHome scratch(home.path());
+    const QString def = QDir::cleanPath(home.filePath(QStringLiteral("tdfiglet/fonts")));
+    const QString mine = QDir::cleanPath(home.filePath(QStringLiteral("mine")));
+    REQUIRE(QDir().mkpath(mine));
+    CurrentDir cwd(home.path());
+    appSettings()->setValue(QLatin1String(kFontsFolderKey), QStringLiteral("~/mine"));
+    CHECK(fontsFolderSetting() == mine);
+    CHECK_FALSE(fontsFolderIsDefault());
+    appSettings()->setValue(QLatin1String(kFontsFolderKey), QStringLiteral("mine"));
+    CHECK(fontsFolderSetting().isEmpty());
+    REQUIRE(QDir().mkpath(def));
+    CHECK(fontsFolderSetting() == def);
+    CHECK(fontsFolderIsDefault());
+    PreferencesDialog d(fontsFolderSetting());
+    CHECK(d.fontsFolder() == def);
+    CHECK_FALSE(d.findChild<QLabel*>(QStringLiteral("fontsDefault"))->isHidden());
 }

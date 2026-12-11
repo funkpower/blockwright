@@ -106,9 +106,11 @@ TEST_CASE("the fonts folder setting keeps an explicitly cleared value", "[fonts]
     CHECK(appSettings()->contains(QLatin1String(kFontsFolderKey)));
     CHECK_FALSE(loadFontsFolder({}));
 
-    setFontsFolderSetting(QStringLiteral("/some/fonts"));
-    CHECK(fontsFolderSetting() == QStringLiteral("/some/fonts"));
-    CHECK(appSettings()->value(QLatin1String(kFontsFolderKey)).toString() == QStringLiteral("/some/fonts"));
+    // absolute on every platform: a relative setting falls back to the default
+    const QString some = QDir::rootPath() + QStringLiteral("some/fonts");
+    setFontsFolderSetting(some);
+    CHECK(fontsFolderSetting() == some);
+    CHECK(appSettings()->value(QLatin1String(kFontsFolderKey)).toString() == some);
     setFontsFolderSetting({});
     CHECK(appSettings()->contains(QLatin1String(kFontsFolderKey)));
 }

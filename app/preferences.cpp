@@ -18,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include <filesystem>
+#include <optional>
 
 namespace bw {
 
@@ -33,19 +34,38 @@ QString shown(const FontCatalogue& c, const std::filesystem::path& p) {
     return qpath(rel.empty() ? p : rel);
 }
 
+QString homeFolder(const QString& home) {
+    return !home.isNull() ? home : !testing::home.isNull() ? testing::home : QDir::homePath();
+}
+
+// The stored setting with ~ expanded; nullopt when there is none, or when it
+// is relative (older settings), which leaves the default in use.
+std::optional<QString> storedFontsFolder(const QString& home) {
+    const auto s = appSettings();
+    if (!s->contains(QLatin1String(kFontsFolderKey)))
+        return std::nullopt;
+    const QString stored = s->value(QLatin1String(kFontsFolderKey)).toString().trimmed();
+    const FontsFolderPath r = resolveFontsFolder(stored, home);
+    if (r.problem == FontsFolderPath::Problem::Relative)
+        return std::nullopt;
+    return QDir::cleanPath(qpath(r.path));
+}
+
 } // namespace
 
+FontsFolderPath resolveFontsFolder(const QString& text, const QString& home) {
+    return resolveFontsFolder(fspath(text.trimmed()), fspath(homeFolder(home)));
+}
+
 QString fontsFolderSetting(const QString& home) {
-    const auto s = appSettings();
-    if (s->contains(QLatin1String(kFontsFolderKey)))
-        return s->value(QLatin1String(kFontsFolderKey)).toString();
-    const QString base = !home.isNull() ? home : !testing::home.isNull() ? testing::home : QDir::homePath();
-    const QString path = QDir(base).filePath(QStringLiteral("tdfiglet/fonts"));
+    if (const auto stored = storedFontsFolder(home))
+        return *stored;
+    const QString path = QDir(homeFolder(home)).filePath(QStringLiteral("tdfiglet/fonts"));
     return QDir(path).exists() ? path : QString();
 }
 
 bool fontsFolderIsDefault() {
-    return !appSettings()->contains(QLatin1String(kFontsFolderKey)) && !fontsFolderSetting().isEmpty();
+    return !storedFontsFolder({}) && !fontsFolderSetting().isEmpty();
 }
 
 void setFontsFolderSetting(const QString& folder) {
@@ -76,6 +96,7 @@ PreferencesDialog::PreferencesDialog(const QString& folder, std::shared_ptr<cons
     : QDialog(parent) {
     setWindowTitle(tr("Preferences"));
     folder_ = new QLineEdit(folder.trimmed(), this);
+    initialText_ = folder_->text();
     initialFolder_ = fontsFolder();
     folder_->setPlaceholderText(tr("None"));
     browse_ = new QPushButton(tr("&Browse..."), this);
@@ -127,6 +148,7 @@ PreferencesDialog::PreferencesDialog(const QString& folder, std::shared_ptr<cons
     layout->addWidget(buttons_);
     resize(560, 480);
 
+    connect(folder_, &QLineEdit::textChanged, this, [this] { updateOk(); });
     connect(folder_, &QLineEdit::editingFinished, this, [this] { rescan(); });
     connect(browse_, &QPushButton::clicked, this, [this] {
         const QString dir = QFileDialog::getExistingDirectory(this, tr("Fonts Folder"), fontsFolder());
@@ -143,7 +165,8 @@ PreferencesDialog::PreferencesDialog(const QString& folder, std::shared_ptr<cons
     });
     connect(buttons_, &QDialogButtonBox::accepted, this, [this] {
         rescan(true);  // a folder typed and not yet left, or fonts added to it since
-        accept();
+        if (okAllowed())
+            accept();
     });
     connect(buttons_, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
@@ -153,7 +176,9 @@ PreferencesDialog::PreferencesDialog(const QString& folder, std::shared_ptr<cons
         showCatalogue();
     });
     scanned_ = fontsFolder();
-    if (catalogue) {
+    problem_ = resolveFontsFolder(fontsFolder()).problem;
+    updateOk();
+    if (catalogue && problem_ == FontsFolderPath::Problem::None) {
         catalogue_ = std::move(catalogue);
         showCatalogue();
     } else {
@@ -163,7 +188,20 @@ PreferencesDialog::PreferencesDialog(const QString& folder, std::shared_ptr<cons
 
 void PreferencesDialog::addPage(QWidget* page, const QString& title) { pages_->addTab(page, title); }
 
-QString PreferencesDialog::fontsFolder() const { return folder_->text().trimmed(); }
+QString PreferencesDialog::fontsFolder() const {
+    const QString text = folder_->text().trimmed();
+    const FontsFolderPath r = resolveFontsFolder(text);
+    return r.problem == FontsFolderPath::Problem::Relative ? text : QDir::cleanPath(qpath(r.path));
+}
+
+bool PreferencesDialog::okAllowed() const {
+    // A folder kept from before that has gone since doesn't keep the other
+    // pages from being saved; one typed, chosen or edited has to be there.
+    return resolveFontsFolder(fontsFolder()).problem == FontsFolderPath::Problem::None ||
+           (!folderChosen_ && folder_->text().trimmed() == initialText_);
+}
+
+void PreferencesDialog::updateOk() { buttons_->button(QDialogButtonBox::Ok)->setEnabled(okAllowed()); }
 
 bool PreferencesDialog::fontsFolderChanged() const {
     return folderChosen_ || fontsFolder() != initialFolder_;
@@ -176,12 +214,23 @@ void PreferencesDialog::rescan(bool always) {
         return;
     scanned_ = fontsFolder();
     default_->setVisible(fontsFolderIsDefault() && scanned_ == fontsFolderSetting());
-    scanner_->start(scanned_);
+    problem_ = resolveFontsFolder(scanned_).problem;
+    updateOk();
+    // a folder that can't be read is not scanned: start() with none cancels
+    // an older scan and clears its catalogue
+    scanner_->start(problem_ == FontsFolderPath::Problem::None ? scanned_ : QString());
 }
 
 bool PreferencesDialog::scanning() const { return scanner_->scanning(); }
 
 void PreferencesDialog::showCatalogue() {
+    if (problem_ != FontsFolderPath::Problem::None) {
+        summary_->setText(problem_ == FontsFolderPath::Problem::Relative
+                              ? tr("Not a full path: use an absolute path or ~/…")
+                              : tr("No such folder: %1").arg(QDir::toNativeSeparators(scanned_)));
+        list_->clear();
+        return;
+    }
     if (scanning()) {
         summary_->setText(tr("Scanning fonts…"));
         list_->clear();

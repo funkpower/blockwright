@@ -139,6 +139,18 @@ struct FontCatalogue {
     std::vector<FaceEntry> entries() const;
 };
 
+// A fonts folder as typed in Preferences or kept in the settings (PLAN §15).
+// A leading "~" or "~/" is `home`; `path` is the folder after that, empty for
+// empty text. `problem` says why it can't be used: Relative when the path is
+// neither absolute nor under ~ (never resolved against the current
+// directory), Missing when it isn't a directory.
+struct FontsFolderPath {
+    enum class Problem { None, Relative, Missing };
+    std::filesystem::path path;
+    Problem problem = Problem::None;
+};
+FontsFolderPath resolveFontsFolder(const std::filesystem::path& typed, const std::filesystem::path& home);
+
 // The catalogue of `folder`; an empty one when the folder is empty or isn't
 // a directory, with a rejected entry for the folder when it can't be read.
 FontCatalogue scanFontsFolder(const std::filesystem::path& folder,

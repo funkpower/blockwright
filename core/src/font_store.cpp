@@ -137,6 +137,36 @@ bool isTdfName(const std::filesystem::path& p) {
 
 } // namespace
 
+FontsFolderPath resolveFontsFolder(const std::filesystem::path& typed, const std::filesystem::path& home) {
+    namespace fs = std::filesystem;
+    FontsFolderPath r;
+    const fs::path::string_type& s = typed.native();
+    if (s.empty())
+        return r;
+    const auto separator = [](fs::path::value_type c) {
+#ifdef _WIN32
+        return c == L'/' || c == L'\\';
+#else
+        return c == '/';
+#endif
+    };
+    if (s[0] == fs::path::value_type('~') && (s.size() == 1 || separator(s[1]))) {
+        std::size_t at = 1;
+        while (at < s.size() && separator(s[at]))
+            ++at;
+        const fs::path::string_type rest = s.substr(at);
+        r.path = rest.empty() ? home : home / fs::path(rest);
+    } else {
+        r.path = typed;
+    }
+    std::error_code ec;
+    if (!r.path.is_absolute())
+        r.problem = FontsFolderPath::Problem::Relative;
+    else if (!fs::is_directory(r.path, ec))
+        r.problem = FontsFolderPath::Problem::Missing;
+    return r;
+}
+
 FontCatalogue scanFontsFolder(const std::filesystem::path& folder, const std::function<bool()>& cancelled) {
     namespace fs = std::filesystem;
     FontCatalogue cat;
