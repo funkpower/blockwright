@@ -94,6 +94,18 @@ struct SceneAnswers {
 
 } // namespace
 
+TEST_CASE("openSceneFile keeps the session's light direction", "[scene][light]") {
+    if (const std::string why = bwtest::sceneSkipReason(); !why.empty())
+        SKIP(why);
+    QTemporaryDir tmp;
+    const QString scene = copyScene(tmp);
+    MainWindow w;
+    w.document()->setLight(Compass::E);
+    QString error;
+    REQUIRE(w.openSceneFile(scene, &error));
+    CHECK(w.document()->light() == Compass::E);
+}
+
 TEST_CASE("openSceneFile opens a scene as an unsaved project of generator layers", "[scene]") {
     if (const std::string why = bwtest::sceneSkipReason(); !why.empty())
         SKIP(why);

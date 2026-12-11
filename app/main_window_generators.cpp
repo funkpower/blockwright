@@ -238,6 +238,8 @@ bool MainWindow::openSceneFile(const QString& path, QString* error, const std::v
         return false;
     }
     project::Project p = std::move(*result.project);
+    // A scene file has no light: keep the session's (PLAN §10).
+    p.light = doc_.light();
     // As openProject: the renderer takes the composite first, so a canvas
     // too large to display leaves the open document as it was.
     AnsiDocument candidate;
