@@ -235,6 +235,9 @@ public:
     bool renameCollection(const QString& from, const QString& to, QString* error);
     // Copies the stamp (bundled or the user's) into the collection.
     bool addToCollection(const std::filesystem::path& stamp, const QString& collection, QString* error);
+    // Copies the smart prefab entry (bundled or the user's) into the
+    // collection, as a .prefab.json filed under its name (#587).
+    bool addPrefabToCollection(const std::filesystem::path& prefabFile, const QString& collection, QString* error);
     // Adds each .ans of `files` (a folder: the .ans files in it and below)
     // to the collection; how many were added. Each refused is listed in
     // *failed as "<file>: <why>", and the rest are added. A collection
@@ -288,6 +291,7 @@ private:
     void askNewCollection();
     void askRenameCollection();
     void askDeleteCollection();
+    static QString contentsOf(std::size_t stamps, std::size_t prefabs, const QString& owner = QString());
     void askAddFiles();
     void askAddFolder();
     void addPicked(const QString& title, const QStringList& files);
@@ -316,6 +320,7 @@ private:
     QImage thumbnail(const Entry& e);
     QImage thumbnail(const StyleEntry& e);
     QImage thumbnail(const PrefabItem& e);
+    void removeSelectedPrefab(const QListWidgetItem* it);
     QImage cachedThumbnail(const QByteArray& key, const std::function<QImage()>& render);
 
     std::filesystem::path bundled_, user_;

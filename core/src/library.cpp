@@ -1742,7 +1742,7 @@ Collection collectionAt(const fs::path& dir) {
         r = scan(dir);
     } catch (const LibraryError&) {
     }
-    Collection c{{}, dir, r.stamps.size()};
+    Collection c{{}, dir, r.stamps.size(), r.prefabs.size()};
     if (const std::optional<std::string> m = markerName(dir)) {
         c.name = *m;
     } else {
@@ -2072,7 +2072,9 @@ Removed deleteCollection(const fs::path& library, const std::string& name, Remov
     refuseBundledBelow(c.dir);
     if (!realDir(c.dir))
         throw LibraryError(c.dir.string() + " is no longer a folder");
-    return {c.stamps, discard(c.dir, how)};
+    Removed r{c.stamps, discard(c.dir, how)};
+    r.prefabs = c.prefabs;
+    return r;
 }
 
 Collection renameCollection(const fs::path& library, const std::string& from, const std::string& to) {
@@ -2092,6 +2094,12 @@ Collection renameCollection(const fs::path& library, const std::string& from, co
     // Every new sidecar is made before anything moves, so a stamp that can't
     // take the new category refuses the rename.
     const ScanResult r = scan(c.dir);
+    // A smart prefab that fails to read can't take the new category, and
+    // would be left on the old one after the folder moves: refuse first.
+    for (const Problem& p : r.problems)
+        if (isPrefabName(p.path))
+            throw LibraryError("can't rename the collection while " + p.path.string() + " is unreadable (" +
+                               p.message + "); fix or remove it first");
     std::vector<std::pair<fs::path, std::string>> sidecars;  // relative to the folder
     for (const Stamp& s : r.stamps) {
         StampMeta meta = s.meta;
@@ -2099,6 +2107,12 @@ Collection renameCollection(const fs::path& library, const std::string& from, co
         const fs::path side = pairedSidecar(s.path);
         checkWritable(side);
         sidecars.emplace_back(side.lexically_relative(c.dir), sidecarJson(meta));
+    }
+    for (const PrefabEntry& e : r.prefabs) {
+        PrefabEntry moved = e;
+        moved.category = to;
+        checkWritable(e.path);
+        sidecars.emplace_back(e.path.lexically_relative(c.dir), prefabEntryJson(moved));
     }
     if (move)
         renameDirNoReplace(c.dir, dir);
@@ -2236,6 +2250,34 @@ Added addStampFile(const fs::path& library, const std::string& collection, const
     return Adder(library, collection).add(ans);
 }
 
+fs::path addPrefabFile(const fs::path& library, const std::string& collection, const fs::path& prefabFile) {
+    if (!isPrefabName(prefabFile))
+        throw LibraryError("not a .prefab.json file");
+    refuseBundled(library);
+    const Collection c = requireCollection(library, collection);
+    refuseBundled(c.dir);
+    // readPrefabEntry is the scan's own check: the kind must be one this
+    // build has and the preset must pass prefab::checkPreset.
+    PrefabEntry entry = readPrefabEntry(prefabFile);
+    for (const PrefabEntry& held : scan(c.dir).prefabs)
+        if (held.name == entry.name)
+            throw LibraryError("the collection " + q(c.name) + " already holds a smart prefab named " + q(entry.name) +
+                               " (" + held.path.string() + ")");
+    entry.category = c.name;
+    const std::string json = prefabEntryJson(entry);
+    std::string base = collectionSlug(entry.name);
+    if (base.empty())
+        base = "prefab";
+    for (int n = 1; n < 1000; ++n) {
+        const fs::path target = c.dir / (base + (n > 1 ? "-" + std::to_string(n) : std::string()) + ".prefab.json");
+        if (present(target))
+            continue;
+        Staged(target, json).commitNoReplace();
+        return target;
+    }
+    throw LibraryError("no free file name for " + q(entry.name) + " in " + c.dir.string());
+}
+
 std::vector<fs::path> folderArt(const fs::path& dir) {
     std::vector<fs::path> found;
     std::error_code ec;
@@ -2274,7 +2316,7 @@ std::vector<AddOutcome> addStamps(const fs::path& library, const std::string& co
 }
 
 void requireRemovable(const fs::path& library, const fs::path& ans) {
-    if (!isArtName(ans))
+    if (!isArtName(ans) && !isPrefabName(ans))
         throw LibraryError(ans.string() + " isn't a stamp's .ans");
     refuseBundled(library);
     requireInside(library, ans, "removed");
@@ -2291,6 +2333,8 @@ void requireRemovable(const fs::path& library, const fs::path& ans) {
 
 Removed removeStamp(const fs::path& library, const fs::path& ans, Removal how) {
     requireRemovable(library, ans);
+    if (isPrefabName(ans))
+        return {0, discard(ans, how)};  // one file, no sidecar; no stamp goes
     const fs::path side = pairedSidecar(ans);
     if (!present(side) || realDir(side))
         return {1, discard(ans, how)};

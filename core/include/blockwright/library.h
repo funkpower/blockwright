@@ -476,6 +476,7 @@ struct Collection {
     std::string name;            // UTF-8, as a category is
     std::filesystem::path dir;   // <library>/<slug>
     std::size_t stamps = 0;      // stamps in it that read cleanly
+    std::size_t prefabs = 0;     // smart prefab entries in it that read cleanly
 };
 
 // The folder name for a collection called `name` (UTF-8), made as slug()
@@ -539,6 +540,7 @@ enum class Removal { Trash, Delete };
 struct Removed {
     std::size_t stamps = 0;  // the stamps that went
     bool trashed = false;    // moved to the trash rather than deleted
+    std::size_t prefabs = 0; // the smart prefab entries that went (a collection's)
 };
 
 // Removes the collection called `name`, its folder and everything in it.
@@ -608,6 +610,17 @@ std::vector<AddOutcome> addStamps(const std::filesystem::path& library, const st
                                   const std::vector<std::filesystem::path>& files,
                                   const std::function<bool(std::size_t done)>& next = {});
 
+// Adds the smart prefab `prefabFile` (isPrefabName) to the collection as a
+// copy (#587): a .prefab.json in the collection's folder, named for the
+// entry's name (slug), with the collection's name as its "category", which is
+// how a stamp belongs to one too, so the file format is unchanged and older
+// builds read it as any smart prefab. It is read as the scan reads one
+// (readPrefabEntry, so prefab::checkPreset validates its preset). Refused
+// when the collection doesn't exist or already holds a smart prefab with that
+// name. Returns the new path.
+std::filesystem::path addPrefabFile(const std::filesystem::path& library, const std::string& collection,
+                                    const std::filesystem::path& prefabFile);
+
 // The art files (isArtName, not directories) in `dir` itself, not its
 // subfolders', hidden (dot-prefixed) files left out, sorted by path: what the
 // CLI's `library add` and the dock's Add Folder to Collection take from a
@@ -628,6 +641,8 @@ std::vector<std::filesystem::path> folderArt(const std::filesystem::path& dir);
 // takes it. Only if a write-back fails does the art stay without its
 // sidecar, and the error says so.
 Removed removeStamp(const std::filesystem::path& library, const std::filesystem::path& ans, Removal how = Removal::Trash);
+// A smart prefab's .prefab.json (isPrefabName) is removed the same way: one
+// file with no sidecar, and the result counts no stamp.
 // What removeStamp checks before it removes anything (LibraryError when
 // `ans` isn't a stamp it would take), so a caller can say what would go.
 // It can't know beforehand whether the trash will take the files, or

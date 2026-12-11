@@ -2726,3 +2726,157 @@ TEST_CASE("a .prefab.json is never read as a stamp's sidecar, and no stamp is na
     CHECK_THAT(r2.problems[0].message, Catch::Matchers::ContainsSubstring("smart prefab"));
     CHECK(r2.prefabs.size() == 1);
 }
+
+// ---- Smart prefabs in collections (#587) ----
+
+TEST_CASE("a smart prefab added to a collection reads back under its name, and a file saved before still loads (#587)") {
+    const fs::path lib = scratch("collection-prefab");
+    const fs::path src = scratch("collection-prefab-src") / "night-sky.prefab.json";
+    put(src, prefabFile());
+    createCollection(lib, "My Skies");
+
+    // a collection folder written by an older build: a prefab with some other category, by hand
+    put(lib / "my-skies" / "old.prefab.json", [] {
+        std::string body = prefabFile();
+        body.replace(body.find("Night sky"), 9, "Old sky");
+        return body;
+    }());
+
+    const fs::path made = addPrefabFile(lib, "My Skies", src);
+    CHECK(made == lib / "my-skies" / "night-sky.prefab.json");
+    const ScanResult r = scan(lib);
+    CHECK(r.problems.empty());
+    REQUIRE(r.prefabs.size() == 2);
+    const PrefabEntry* got = nullptr;
+    for (const PrefabEntry& e : r.prefabs)
+        if (e.path == made)
+            got = &e;
+    REQUIRE(got);
+    CHECK(got->name == "Night sky");
+    CHECK(got->category == "My Skies");
+    CHECK(got->prefab == "sky");
+    CHECK(got->params == parsePrefabEntry(prefabFile()).params);
+    CHECK(collectionOf(lib, made)->name == "My Skies");
+    // the old file still loads, in the same folder
+    CHECK(readPrefabEntry(lib / "my-skies" / "old.prefab.json").name == "Old sky");
+
+    // the same name again is refused, and so is a missing collection or an invalid source
+    CHECK_THROWS_AS(addPrefabFile(lib, "My Skies", src), LibraryError);
+    CHECK_THROWS_AS(addPrefabFile(lib, "Nope", src), LibraryError);
+    const fs::path bad = scratch("collection-prefab-bad") / "bad.prefab.json";
+    std::string body = prefabFile();
+    body.replace(body.find("\"horizon\": 12"), 13, "\"horizon\": 99999");
+    put(bad, body);
+    CHECK_THROWS_AS(addPrefabFile(lib, "My Skies", bad), LibraryError);
+    CHECK_THROWS_AS(addPrefabFile(lib, "My Skies", lib / "my-skies" / "x.txt"), LibraryError);
+    CHECK(scan(lib).prefabs.size() == 2);
+}
+
+TEST_CASE("a collection naming a missing or invalid prefab is a scan problem; rename and remove follow it (#587)") {
+    const fs::path lib = scratch("collection-prefab-problems");
+    const fs::path src = scratch("collection-prefab-problems-src") / "night-sky.prefab.json";
+    put(src, prefabFile());
+    createCollection(lib, "Skies");
+    const fs::path made = addPrefabFile(lib, "Skies", src);
+
+    // an invalid entry in the collection's folder is a problem naming it
+    put(lib / "skies" / "broken.prefab.json", "{\"kind\": \"smart-prefab\", \"name\": \"B\"}");
+    ScanResult r = scan(lib);
+    REQUIRE(r.problems.size() == 1);
+    CHECK(r.problems[0].path == lib / "skies" / "broken.prefab.json");
+    CHECK(r.prefabs.size() == 1);
+    fs::remove(lib / "skies" / "broken.prefab.json");
+
+    // rename rewrites the category of the prefab with the stamps'
+    const Collection renamed = renameCollection(lib, "Skies", "Heavens");
+    const PrefabEntry moved = readPrefabEntry(renamed.dir / "night-sky.prefab.json");
+    CHECK(moved.category == "Heavens");
+    CHECK(moved.name == "Night sky");
+
+    // remove takes the one file; no stamp goes
+    const Removed gone = removeStamp(lib, renamed.dir / "night-sky.prefab.json", Removal::Delete);
+    CHECK(gone.stamps == 0);
+    CHECK(scan(lib).prefabs.empty());
+    (void)made;
+}
+
+TEST_CASE("a collection counts its smart prefabs, and deleting it reports them (#587)") {
+    const fs::path lib = scratch("collection-prefab-count");
+    const fs::path src = scratch("collection-prefab-count-src") / "night-sky.prefab.json";
+    put(src, prefabFile());
+    createCollection(lib, "Skies");
+    CHECK(collections(lib)[0].prefabs == 0);
+    addPrefabFile(lib, "Skies", src);
+    const Collection c = collections(lib)[0];
+    CHECK(c.stamps == 0);
+    CHECK(c.prefabs == 1);
+    const Removed r = deleteCollection(lib, "Skies", Removal::Delete);
+    CHECK(r.stamps == 0);
+    CHECK(r.prefabs == 1);
+}
+
+TEST_CASE("renaming a collection refuses while a smart prefab in it is unreadable, before anything moves (#587)") {
+    const fs::path lib = scratch("collection-prefab-rename-bad");
+    const fs::path src = scratch("collection-prefab-rename-bad-src") / "night-sky.prefab.json";
+    put(src, prefabFile());
+    createCollection(lib, "Sky2");
+    const fs::path good = addPrefabFile(lib, "Sky2", src);
+    std::string body = prefabFile();
+    body.replace(body.find("\"horizon\": 12"), 13, "\"horizon\": 99999");
+    put(lib / "sky2" / "bad.prefab.json", body);
+
+    try {
+        renameCollection(lib, "Sky2", "Sky3");
+        FAIL("rename went ahead with an unreadable prefab in the folder");
+    } catch (const LibraryError& e) {
+        CHECK(std::string(e.what()).find("bad.prefab.json") != std::string::npos);
+    }
+    CHECK(fs::exists(lib / "sky2" / "bad.prefab.json"));
+    CHECK_FALSE(fs::exists(lib / "sky3"));
+    CHECK(readPrefabEntry(good).category == "Sky2");
+
+    fs::remove(lib / "sky2" / "bad.prefab.json");
+    const Collection renamed = renameCollection(lib, "Sky2", "Sky3");
+    CHECK(readPrefabEntry(renamed.dir / "night-sky.prefab.json").category == "Sky3");
+}
+
+TEST_CASE("renaming a collection refuses while a smart prefab with an upper-case suffix is unreadable (#587)") {
+    // The scan picks out prefabs by isPrefabName, which ignores case, so the
+    // rename's check has to as well.
+    const fs::path lib = scratch("collection-prefab-rename-bad-case");
+    const fs::path src = scratch("collection-prefab-rename-bad-case-src") / "night-sky.prefab.json";
+    put(src, prefabFile());
+    createCollection(lib, "Sky2");
+    const fs::path good = addPrefabFile(lib, "Sky2", src);
+    std::string body = prefabFile();
+    body.replace(body.find("\"horizon\": 12"), 13, "\"horizon\": 99999");
+    put(lib / "sky2" / "Bad.PREFAB.JSON", body);
+    REQUIRE(scan(lib / "sky2").problems.size() == 1);
+
+    try {
+        renameCollection(lib, "Sky2", "Sky3");
+        FAIL("rename went ahead with an unreadable Bad.PREFAB.JSON in the folder");
+    } catch (const LibraryError& e) {
+        CHECK(std::string(e.what()).find("Bad.PREFAB.JSON") != std::string::npos);
+    }
+    CHECK(fs::exists(lib / "sky2" / "Bad.PREFAB.JSON"));
+    CHECK_FALSE(fs::exists(lib / "sky3"));
+    CHECK(readPrefabEntry(good).category == "Sky2");
+}
+
+TEST_CASE("a smart prefab's file name is slugged as UTF-8 and avoids Windows device names (#587)") {
+    const fs::path lib = scratch("collection-prefab-utf8");
+    const fs::path srcDir = scratch("collection-prefab-utf8-src");
+    createCollection(lib, "Skies");
+    auto named = [&](const std::string& name, const std::string& file) {
+        std::string body = prefabFile();
+        body.replace(body.find("Night sky"), 9, name);
+        put(srcDir / file, body);
+        return addPrefabFile(lib, "Skies", srcDir / file);
+    };
+    const fs::path star = named("\xE2\x98\x85", "a.prefab.json");
+    CHECK(star == lib / "skies" / "u2605.prefab.json");
+    CHECK(star.filename() == collectionSlug("\xE2\x98\x85") + ".prefab.json");
+    CHECK(readPrefabEntry(star).name == "\xE2\x98\x85");
+    CHECK(named("con", "b.prefab.json") == lib / "skies" / "con-.prefab.json");
+}

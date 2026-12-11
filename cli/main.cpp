@@ -24,8 +24,8 @@
 //   blockwright-cli library new [--dir DIR] <collection>
 //   blockwright-cli library delete [--dir DIR] [--yes] [--permanent] <collection>
 //   blockwright-cli library rename [--dir DIR] <collection> <new name>
-//   blockwright-cli library add [--dir DIR] <collection> <file.ans|folder>...
-//   blockwright-cli library remove [--dir DIR] [--yes] [--permanent] <stamp.ans>...
+//   blockwright-cli library add [--dir DIR] <collection> <file.ans|file.prefab.json|folder>...
+//   blockwright-cli library remove [--dir DIR] [--yes] [--permanent] <stamp.ans|file.prefab.json>...
 //   blockwright-cli library edit [--dir DIR] [--name N] [--category C] [--tags t1,t2] <stamp.ans>
 //   blockwright-cli pack [--allow-lossy] [--target ansi|irc|micron] [--colours 16|99] <in.ans|project> <out.bwp>
 //   blockwright-cli unpack [--allow-lossy] [--target ansi|irc|micron] [--colours 16|99] <in.ans|project> <dir>
@@ -1516,7 +1516,7 @@ std::string listPath(const std::filesystem::path& p) { return printable(p.string
 // Without a dir, the bundled library and then the user library (or --dir
 // alone): in each, the stamps and then the text styles. The user library
 // (or --dir) starts with its collections, empty ones included, one a line:
-// "collection", name, how many stamps, path. Entries that can't be read, and
+// "collection", name, how many stamps, how many smart prefabs, path. Entries that can't be read, and
 // a user library whose collections can't be listed, are warnings on stderr;
 // the exit status is still 0.
 int libraryList(const std::optional<std::string>& dir, const std::optional<std::filesystem::path>& userDir) {
@@ -1585,7 +1585,7 @@ std::filesystem::path userLibrary(const std::optional<std::filesystem::path>& di
     return dir ? *dir : bw::library::userLibraryDir();
 }
 
-// library list's collection lines: "collection", name, how many stamps,
+// library list's collection lines: "collection", name, how many stamps, how many smart prefabs,
 // path, tab-separated. A library that can't be listed is a warning, as an
 // unreadable entry is: library list still exits 0.
 void listCollections(const std::filesystem::path& lib) {
@@ -1597,7 +1597,7 @@ void listCollections(const std::filesystem::path& lib) {
         return;
     }
     for (const bw::library::Collection& c : cs)
-        std::cout << "collection\t" << c.name << "\t" << c.stamps << "\t" << listPath(c.dir) << "\n";
+        std::cout << "collection\t" << c.name << "\t" << c.stamps << "\t" << c.prefabs << "\t" << listPath(c.dir) << "\n";
 }
 
 // A stamp's name typed as UTF-8, as SAUCE holds it: CP437.
@@ -1615,6 +1615,7 @@ std::string cp437Name(const std::string& utf8) {
     return out;
 }
 
+std::string prefabCount(std::size_t n) { return std::to_string(n) + (n == 1 ? " prefab" : " prefabs"); }
 std::string stampCount(std::size_t n) { return std::to_string(n) + (n == 1 ? " stamp" : " stamps"); }
 
 // library new <collection>: makes the collection's folder; prints it.
@@ -1641,7 +1642,7 @@ int libraryDelete(const std::filesystem::path& lib, const std::string& name, boo
         throw Failure{"library delete: no collection named \"" + printable(name) + "\" in " + listPath(lib)};
     if (!yes) {
         std::cerr << "blockwright-cli: library delete: this would remove " << listPath(c->dir) << " and its "
-                  << stampCount(c->stamps) << "; run again with --yes\n";
+                  << stampCount(c->stamps) << " and " << prefabCount(c->prefabs) << "; run again with --yes\n";
         return kBadInput;
     }
     bw::library::Removed r;
@@ -1654,7 +1655,7 @@ int libraryDelete(const std::filesystem::path& lib, const std::string& name, boo
         throw Failure{"library delete: " + printable(e.what())};
     }
     std::cout << (r.trashed ? "moved to the trash\t" : "deleted\t") << listPath(c->dir) << "\t"
-              << stampCount(r.stamps) << "\n";
+              << stampCount(r.stamps) << " and " << prefabCount(r.prefabs) << "\n";
     return kOk;
 }
 
@@ -1694,8 +1695,23 @@ int libraryAdd(const std::filesystem::path& lib, const std::string& collection,
             refuse(in, e.what());
         }
     }
+    // smart prefabs (.prefab.json) go in one by one; the art goes through addStamps
+    std::vector<std::filesystem::path> art;
+    for (const std::filesystem::path& f : files) {
+        if (!bw::library::isPrefabName(f)) {
+            art.push_back(f);
+            continue;
+        }
+        try {
+            const std::filesystem::path made = bw::library::addPrefabFile(lib, collection, f);
+            std::cout << "added\t" << printable(bw::library::readPrefabEntry(made).name) << "\t" << listPath(made)
+                      << "\n";
+        } catch (const bw::library::LibraryError& e) {
+            refuse(f, e.what());
+        }
+    }
     // one scan of the library for all of them (addStamps), not one per file
-    for (const bw::library::AddOutcome& o : bw::library::addStamps(lib, collection, files)) {
+    for (const bw::library::AddOutcome& o : bw::library::addStamps(lib, collection, art)) {
         if (o.added)
             std::cout << "added\t" << printable(bw::cp437ToUtf8(o.added->name)) << "\t" << listPath(o.added->path)
                       << "\n";
@@ -1862,23 +1878,26 @@ int main(int argc, char** argv) {
         "                       make a collection: a folder in the user library\n"
         "                       (or --dir), named for the collection\n"
         "  library delete <collection> --yes [--permanent]\n"
-        "                       move a collection's folder and its stamps to the\n"
-        "                       trash, or with --permanent delete them; where the\n"
-        "                       trash refuses, nothing goes and it exits 1; without\n"
-        "                       --yes it says what would go and exits 1. Neither\n"
+        "                       move a collection's folder, its stamps and its\n"
+        "                       smart prefabs to the trash, or with --permanent\n"
+        "                       delete them; where the trash refuses, nothing goes\n"
+        "                       and it exits 1; without --yes it says what would\n"
+        "                       go and exits 1. Neither\n"
         "                       this nor new, rename, add, remove or edit changes\n"
         "                       the bundled library\n"
         "  library rename <collection> <new name>\n"
         "                       rename a collection, its folder and its stamps'\n"
-        "                       category\n"
-        "  library add <collection> <file.ans|folder>...\n"
-        "                       copy stamps, or .ans files (a folder's own, not\n"
+        "                       and smart prefabs' category; refused while a\n"
+        "                       smart prefab in it is unreadable\n"
+        "  library add <collection> <file.ans|file.prefab.json|folder>...\n"
+        "                       copy smart prefabs (a .prefab.json, filed under\n"
+        "                       the collection's name), stamps, or .ans files (a folder's own, not\n"
         "                       hidden ones or its subfolders'), into a collection;\n"
         "                       one without a sidecar is named from its SAUCE\n"
         "                       title, else its file name; a folder with no .ans\n"
         "                       file is refused and the rest are added\n"
-        "  library remove <stamp.ans>... --yes [--permanent]\n"
-        "                       move a stamp in the user library (or --dir) and its\n"
+        "  library remove <stamp.ans|file.prefab.json>... --yes [--permanent]\n"
+        "                       move a stamp (or smart prefab) in the user library (or --dir) and its\n"
         "                       sidecar to the trash, or with --permanent delete\n"
         "                       them\n"
         "  library edit <stamp.ans> [--name N] [--category C] [--tags t1,t2]\n"
@@ -1886,7 +1905,7 @@ int main(int argc, char** argv) {
         "                       category that is another collection's name moves\n"
         "                       it there. library list shows the user library's\n"
         "                       collections (and --dir's) first: collection, name,\n"
-        "                       stamps, path\n"
+        "                       stamps, smart prefabs, path\n"
         "  pack <in> <out.bwp>  write an .ans or a project as a project zip\n"
         "  unpack <in> <dir>    write an .ans or a project as a project directory;\n"
         "                       <dir> must be empty or a project already. A\n"

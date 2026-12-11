@@ -2104,3 +2104,46 @@ TEST_CASE("the Library dock refuses smart prefab presets the kind can't draw or 
     CHECK(o.w.generatorRunner()->started() == 0);
     CHECK(d.layers().size() == layers);
 }
+
+// Smart prefab entries in a collection (#587): added from the dock, listed
+// when the collection is picked, placed as from the main grid.
+TEST_CASE("a collection holds a smart prefab: add, filter, place without asking, remove") {
+    BundledCli cli;
+    TwoLayersWindow o;
+    PrefabDock lib(o.w);
+    Document& d = *o.w.document();
+    Truster trust(QMessageBox::No);
+    QString error;
+    REQUIRE(lib.dock->createCollection(QStringLiteral("Skies"), &error));
+    // a rescan rebuilds the dock's list, so keep a copy of the path, not a pointer into it
+    fs::path nightPath;
+    for (const LibraryDock::PrefabItem& p : lib.dock->prefabs())
+        if (p.prefab.name == "Night sky")
+            nightPath = p.prefab.path;
+    REQUIRE_FALSE(nightPath.empty());
+    REQUIRE(lib.dock->addPrefabToCollection(nightPath, QStringLiteral("Skies"), &error));
+    CHECK(fs::exists(fpath(lib.user.path()) / "skies" / "night-sky.prefab.json"));
+    // a second add of the same name is refused
+    CHECK_FALSE(lib.dock->addPrefabToCollection(nightPath, QStringLiteral("Skies"), &error));
+    CHECK_FALSE(error.isEmpty());
+
+    const auto found = lib.dock->categoryList()->findItems(QStringLiteral("Skies"), Qt::MatchExactly);
+    REQUIRE(found.size() == 1);
+    lib.dock->categoryList()->setCurrentItem(found.first());
+    REQUIRE(lib.dock->grid()->count() == 1);
+    QListWidgetItem* it = lib.item(QStringLiteral("Night sky"));
+    CHECK_FALSE(it->icon().isNull());
+
+    const std::size_t before = d.layers().size();
+    emit lib.dock->grid()->itemActivated(it);
+    REQUIRE(waitFor([&] { return d.layers().size() == before + 1; }));
+    CHECK(trust.asked == 0);
+    const auto files = scriptFiles(d, d.activeLayer());
+    CHECK(files.at("generator.json") == prefab::spec("sky"));
+    CHECK(files.at("params.json") == R"({"horizon":16,"ramp":"violet","time":"night"})");
+
+    const fs::path copy = fpath(lib.user.path()) / "skies" / "night-sky.prefab.json";
+    REQUIRE(lib.dock->removeStamp(copy, &error, library::Removal::Delete));
+    CHECK(lib.dock->grid()->count() == 0);
+    CHECK(fs::exists(nightPath));
+}

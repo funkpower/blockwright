@@ -4118,6 +4118,38 @@ TEST_CASE("Delete Collection on an empty collection says so, not \"the 0 stamps 
     CHECK_FALSE(fs::exists(f.userPath() / "empty"));
 }
 
+TEST_CASE("Delete Collection on a collection holding only smart prefabs doesn't call it empty (#587)", "[library][collections]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Skies"));
+    {
+        std::ofstream o(f.userPath() / "skies" / "dusk.prefab.json");
+        o << R"({"kind":"smart-prefab","name":"Dusk","category":"Skies","tags":[],"prefab":"sky","params":{"time":"dusk"}})";
+    }
+    f.dock->rescan();
+    REQUIRE(f.dock->collections().size() == 1);
+    CHECK(f.dock->collections()[0].stamps == 0);
+    CHECK(f.dock->collections()[0].prefabs == 1);
+    pickCategory(f.dock, QStringLiteral("Skies"));
+    std::vector<Box> boxes;
+
+    answerBoxes(f.w, {QMessageBox::No}, &boxes, [&] { act(f.w, "deleteLibraryCollection")->trigger(); });
+    REQUIRE(boxes.size() == 1);
+    CHECK(boxes[0].text == QStringLiteral("Delete the collection \"Skies\" and the 1 smart prefab in it?\nThey go to the trash."));
+
+    f.trashRefuses = true;
+    answerBoxes(f.w, {QMessageBox::Yes, QMessageBox::No}, &boxes, [&] { act(f.w, "deleteLibraryCollection")->trigger(); });
+    REQUIRE(boxes.size() == 2);
+    CHECK(boxes[1].text.endsWith(QStringLiteral(
+        "Delete the collection \"Skies\" and the 1 smart prefab in it permanently? This can't be undone.")));
+    CHECK_FALSE(boxes[1].text.contains(QStringLiteral("empty")));
+
+    f.trashRefuses = false;
+    answerBoxes(f.w, {QMessageBox::Yes}, &boxes, [&] { act(f.w, "deleteLibraryCollection")->trigger(); });
+    REQUIRE(boxes.size() == 1);
+    CHECK(status(f.w) == QStringLiteral("Moved the collection \"Skies\" and its 1 smart prefab to the trash"));
+    CHECK_FALSE(fs::exists(f.userPath() / "skies"));
+}
+
 TEST_CASE("answerBoxes stops answering when its call returns, though fewer boxes opened", "[library][collections]") {
     CollectionFixture f;
     makeCollection(f.dock, QStringLiteral("Rocks"));

@@ -803,14 +803,14 @@ bool LibraryDock::deleteCollection(const QString& name, QString* error, library:
         return false;
     }
     rescan();
-    if (!r.stamps)
+    if (!r.stamps && !r.prefabs)
         emit message((r.trashed ? tr("Moved the empty collection \"%1\" to the trash")
                                 : tr("Deleted the empty collection \"%1\""))
                          .arg(name));
     else
         emit message((r.trashed ? tr("Moved the collection \"%1\" and %2 to the trash")
                                 : tr("Deleted the collection \"%1\" and %2"))
-                         .arg(name, plural(int(r.stamps), tr("its %n stamp"), tr("its %n stamps"))));
+                         .arg(name, contentsOf(r.stamps, r.prefabs, tr("its"))));
     return true;
 }
 
@@ -854,6 +854,24 @@ bool LibraryDock::addToCollection(const std::filesystem::path& stamp, const QStr
     }
     rescan();
     emit message(tr("Added %1 to the collection \"%2\"").arg(fromCp437(added.name), collection));
+    return true;
+}
+
+bool LibraryDock::addPrefabToCollection(const std::filesystem::path& prefabFile, const QString& collection,
+                                        QString* error) {
+    try {
+        if (!findCollection(collection)) {
+            *error = tr("\"%1\" is not one of your collections").arg(collection);
+            return false;
+        }
+        library::addPrefabFile(user_, collection.toStdString(), prefabFile);
+    } catch (const std::exception& e) {
+        *error = errorText(e);
+        rescan();
+        return false;
+    }
+    rescan();
+    emit message(tr("Added %1 to the collection \"%2\"").arg(qpath(prefabFile.filename()), collection));
     return true;
 }
 
@@ -1052,6 +1070,17 @@ void LibraryDock::askRenameCollection() {
         refused(tr("Collection not renamed: %1").arg(error));
 }
 
+// "the 2 stamps and 1 smart prefab in it", leaving out a kind it holds none of.
+QString LibraryDock::contentsOf(std::size_t stamps, std::size_t prefabs, const QString& owner) {
+    QStringList parts;
+    if (stamps)
+        parts << plural(int(stamps), tr("%n stamp"), tr("%n stamps"));
+    if (prefabs)
+        parts << plural(int(prefabs), tr("%n smart prefab"), tr("%n smart prefabs"));
+    const QString all = parts.join(tr(" and "));
+    return owner.isEmpty() ? tr("the %1 in it").arg(all) : tr("%1 %2").arg(owner, all);
+}
+
 void LibraryDock::askDeleteCollection() {
     const library::Collection* c = pickedCollection(tr("deleted"));
     if (!c)
@@ -1059,16 +1088,16 @@ void LibraryDock::askDeleteCollection() {
     const QString name = qtext(c->name);
     const bool bundledToo = std::any_of(entries_.begin(), entries_.end(),
                                         [&](const Entry& e) { return e.bundled && e.stamp.meta.category == c->name; });
-    QString text = c->stamps ? tr("Delete the collection \"%1\" and %2?")
-                                   .arg(name, plural(int(c->stamps), tr("the %n stamp in it"), tr("the %n stamps in it")))
-                             : tr("Delete the empty collection \"%1\"?").arg(name);
-    text += QLatin1Char('\n') + (c->stamps ? tr("They go to the trash.") : tr("It goes to the trash."));
+    const bool holds = c->stamps || c->prefabs;
+    const QString inside = contentsOf(c->stamps, c->prefabs);
+    QString text = holds ? tr("Delete the collection \"%1\" and %2?").arg(name, inside)
+                         : tr("Delete the empty collection \"%1\"?").arg(name);
+    text += QLatin1Char('\n') + (holds ? tr("They go to the trash.") : tr("It goes to the trash."));
     if (bundledToo)
         text += QLatin1Char('\n') + tr("The bundled stamps in \"%1\" stay.").arg(name);
     if (bw::question(this, tr("Delete Collection"), text, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) !=
         QMessageBox::Yes)
         return;
-    const int stamps = int(c->stamps);
     QString error;
     bool noTrash = false;
     if (deleteCollection(name, &error, library::Removal::Trash, &noTrash))
@@ -1080,9 +1109,9 @@ void LibraryDock::askDeleteCollection() {
     // The trash refused and nothing went: deleting for good is asked for
     // again, by name, default No.
     const QString again =
-        stamps ? tr("The trash can't take the collection \"%1\" (%2).\n"
+        holds ? tr("The trash can't take the collection \"%1\" (%2).\n"
                     "Delete the collection \"%1\" and %3 permanently? This can't be undone.")
-                     .arg(name, error, plural(stamps, tr("the %n stamp in it"), tr("the %n stamps in it")))
+                     .arg(name, error, inside)
                : tr("The trash can't take the collection \"%1\" (%2).\n"
                     "Delete the empty collection \"%1\" permanently? This can't be undone.")
                      .arg(name, error);
@@ -1236,7 +1265,16 @@ void LibraryDock::askAddToCollection() {
         return;
     }
     if (it && grid_->selectedItems().contains(const_cast<QListWidgetItem*>(it)) && it->data(kPrefabRole).toBool()) {
-        refused(tr("%1 is a smart prefab, not a stamp; nothing added").arg(it->text()));
+        const library::PrefabEntry* p = findPrefabKey(it->data(kPathRole).toByteArray());
+        if (!p)
+            return;
+        const std::filesystem::path file = p->path;
+        const QString into = askCollection(tr("Add to Collection"));
+        if (into.isEmpty())
+            return;
+        QString err;
+        if (!addPrefabToCollection(file, into, &err))
+            refused(tr("Smart prefab not added: %1").arg(err));
         return;
     }
     const Entry* e = currentEntry();
@@ -1273,6 +1311,11 @@ void LibraryDock::askEditStamp() {
 }
 
 void LibraryDock::askRemoveStamp() {
+    const QListWidgetItem* cur = grid_->currentItem();
+    if (cur && grid_->selectedItems().contains(const_cast<QListWidgetItem*>(cur)) && cur->data(kPrefabRole).toBool()) {
+        removeSelectedPrefab(cur);
+        return;
+    }
     const Entry* e = currentUserStamp(tr("removed"));
     if (!e)
         return;
@@ -1318,6 +1361,43 @@ void LibraryDock::askRemoveStamp() {
     }
     if (!removeStamp(path, &error, library::Removal::Delete))
         notRemoved(error);
+}
+
+void LibraryDock::removeSelectedPrefab(const QListWidgetItem* it) {
+    const QByteArray key = it->data(kPathRole).toByteArray();
+    const PrefabItem* item = nullptr;
+    for (const PrefabItem& e : prefabs_)
+        if (stampKey(e.prefab.path) == key)
+            item = &e;
+    if (!item)
+        return;
+    const QString name = qtext(item->prefab.name);
+    if (item->bundled) {
+        refused(tr("%1 is a bundled smart prefab, which can't be changed; nothing removed. Add to Collection copies "
+                   "it into one of your own")
+                    .arg(name));
+        return;
+    }
+    const std::filesystem::path path = item->prefab.path;
+    if (bw::question(this, tr("Remove Smart Prefab"),
+                     tr("Remove the smart prefab %1 (%2)?").arg(name, qpath(path)) + QLatin1Char('\n') +
+                         tr("It goes to the trash."),
+                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    QString error;
+    bool noTrash = false;
+    if (removeStamp(path, &error, library::Removal::Trash, &noTrash))
+        return;
+    if (!noTrash || bw::warning(this, tr("Remove Smart Prefab"),
+                                tr("The smart prefab %1 can't go to the trash: %2.\n"
+                                   "Delete it (%3) permanently? This can't be undone.")
+                                    .arg(name, error, qpath(path)),
+                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        refused(tr("Smart prefab not removed: %1").arg(error));
+        return;
+    }
+    if (!removeStamp(path, &error, library::Removal::Delete))
+        refused(tr("Smart prefab not removed: %1").arg(error));
 }
 
 StampDropFilter::StampDropFilter(CanvasView* view) : QObject(view), view_(view) {
