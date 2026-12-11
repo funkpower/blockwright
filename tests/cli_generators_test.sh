@@ -93,9 +93,15 @@ same "the stopped add left the project alone" "$tmp/p.bwp" "$tmp/before.bwp"
 # and so does what it started
 mkdir -p "$tmp/lingering"
 printf '{"command": ["sh", "gen.sh"]}' > "$tmp/lingering/generator.json"
-printf '(sleep 1; printf leaked > "%s") </dev/null >/dev/null 2>&1 &\nsleep 30\n' "$tmp/term-marker" > "$tmp/lingering/gen.sh"
+printf '(sleep 1; printf leaked > "%s") </dev/null >/dev/null 2>&1 &\nprintf up > "%s"\nsleep 30\n' "$tmp/term-marker" "$tmp/term-started" > "$tmp/lingering/gen.sh"
 "$cli" add-generator "$tmp/p.bwp" "$tmp/lingering" >/dev/null 2>&1 & clipid=$!
-sleep 0.5
+# wait (up to 60 s, for a slow machine) until the generator has started its
+# child; ending the CLI before that would test nothing
+for _ in $(seq 1 600); do
+  [[ -e $tmp/term-started ]] && break
+  sleep 0.1
+done
+if [[ -e $tmp/term-started ]]; then ok "the generator started its child before SIGTERM"; else bad "the generator never started; the SIGTERM check below proves nothing"; fi
 kill -TERM "$clipid"
 wait "$clipid"; st=$?
 if [[ $st -eq 143 ]]; then ok "SIGTERM ends the CLI as it would have"; else bad "SIGTERM: exit $st, wanted 143"; fi
