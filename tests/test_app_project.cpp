@@ -30,8 +30,10 @@
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QList>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QStatusBar>
@@ -1124,4 +1126,96 @@ TEST_CASE("the unsaved-changes prompt shows its title, as the heading where boxe
         CHECK(d.isModified());
     else
         CHECK_FALSE(d.isModified());
+}
+
+TEST_CASE("File > Open Project Directory opens what openFile gives, asking first about unsaved edits") {
+    QTemporaryDir tmp;
+    REQUIRE(tmp.isValid());
+    // A QFileDialog writes Qt's own settings when it is destroyed. Only where
+    // they are in the scratch directory may this test build one.
+    const QString scratch = QFileInfo(bwtest::scratchSettingsFile()).absolutePath();
+    if (!bwtest::qtSettingsInScratch(scratch))
+        SKIP("a QFileDialog would write Qt's native settings, which can't be moved off the user's on this platform");
+    const QString dir = tmp.filePath(QStringLiteral("piece"));
+    const project::Project p = writeSampleDirectory(dir);
+    const QString tux = tuxAt(tmp.filePath(QStringLiteral("tux.ans")));
+
+    MainWindow w;
+    QString error;
+    REQUIRE(w.openFile(tux, &error));
+
+    // Answers whatever modal widget is up: the unsaved-changes box with
+    // `button`, the directory dialog with `choose` (empty cancels it).
+    bool asked = false, shown = false;
+    QString started;
+    QMessageBox::StandardButton button = QMessageBox::Discard;
+    QString choose;
+    QTimer poll;
+    poll.setInterval(5);
+    QPointer<QWidget> handled;  // each widget is answered once
+    QObject::connect(&poll, &QTimer::timeout, &w, [&] {
+        QWidget* modal = QApplication::activeModalWidget();
+        if (!modal || modal == handled)
+            return;
+        handled = modal;
+        if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+            asked = true;
+            box->button(button)->click();
+        } else if (auto* dialog = qobject_cast<QFileDialog*>(modal)) {
+            shown = true;
+            started = dialog->directory().absolutePath();
+            if (choose.isEmpty()) {
+                dialog->reject();
+            } else {
+                // the name typed into the dialog's own field: selectFile
+                // races the model loading the folder
+                auto* edit = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
+                CHECK(edit);
+                if (edit)
+                    edit->setText(choose);
+                QMetaObject::invokeMethod(dialog, "accept");
+            }
+        }
+    });
+    const auto open = [&] {
+        asked = shown = false;
+        poll.start();
+        action(w, "openDirectory")->trigger();
+        poll.stop();
+    };
+
+    // a cancelled dialog leaves the document alone, and starts in its folder
+    open();
+    CHECK_FALSE(asked);
+    REQUIRE(shown);
+    CHECK(QDir::cleanPath(started) == QDir::cleanPath(tmp.path()));
+    CHECK(w.document()->path() == tux);
+    CHECK(w.document()->form() == FileForm::Ansi);
+
+    // unsaved edits: Cancel stops at the prompt, before the dialog
+    drawAt(w, 0, 0, U'#');
+    REQUIRE(w.document()->isModified());
+    button = QMessageBox::Cancel;
+    choose = dir;
+    open();
+    CHECK(asked);
+    CHECK_FALSE(shown);
+    CHECK(w.document()->path() == tux);
+    CHECK(w.document()->isModified());
+
+    // Discard goes on to the dialog and opens the directory as openFile does
+    button = QMessageBox::Discard;
+    open();
+    CHECK(asked);
+    REQUIRE(shown);
+    Document& d = *w.document();
+    CHECK(d.path() == dir);
+    CHECK(d.form() == FileForm::ProjectDirectory);
+    CHECK(d.project() == p);
+    CHECK_FALSE(d.isModified());
+
+    MainWindow viaFile;
+    REQUIRE(viaFile.openFile(dir, &error));
+    CHECK(viaFile.document()->project() == d.project());
+    CHECK(viaFile.document()->form() == d.form());
 }

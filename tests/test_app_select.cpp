@@ -31,6 +31,7 @@
 #include <QStatusBar>
 #include <QTabletEvent>
 #include <QTemporaryDir>
+#include <string_view>
 #include <QTimer>
 #include <QUndoStack>
 
@@ -471,6 +472,18 @@ TEST_CASE("guides and reference layers are drawn, never exported") {
     REQUIRE(w.saveFile(plain, &error));
 
     CHECK(act(w, "guideNone")->isChecked());
+    const int steps = w.document()->undoStack()->count();
+    struct Guide {
+        const char* name;
+        QSize size;
+    };
+    for (const Guide& g : {Guide{"guide80x25", {80, 25}}, Guide{"guide80x40", {80, 40}}, Guide{"guide80x50", {80, 50}}}) {
+        act(w, g.name)->trigger();
+        CHECK(v->guide() == g.size);
+        for (const char* other : {"guideNone", "guide80x25", "guide80x40", "guide80x50"})
+            CHECK(act(w, other)->isChecked() == (std::string_view(other) == g.name));
+        CHECK(w.document()->undoStack()->count() == steps);
+    }
     act(w, "guide80x25")->trigger();
     CHECK(v->guide() == QSize(80, 25));
     CHECK(act(w, "guide80x25")->isChecked());

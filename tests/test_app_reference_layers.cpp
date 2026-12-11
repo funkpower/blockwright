@@ -230,6 +230,14 @@ TEST_CASE("Layer > Reference Opacity sets the active reference layer's, as an un
     d->undoStack()->undo();
     CHECK(d->layers().find(id)->props.reference->opacity == 50);
     CHECK(act(w, "referenceOpacity50")->isChecked());
+    act(w, "referenceOpacity75")->trigger();
+    CHECK(d->layers().find(id)->props.reference->opacity == 75);
+    CHECK(act(w, "referenceOpacity75")->isChecked());
+    CHECK_FALSE(act(w, "referenceOpacity50")->isChecked());
+    CHECK(d->undoStack()->undoText() == QStringLiteral("Reference Opacity"));
+    d->undoStack()->undo();
+    CHECK(d->layers().find(id)->props.reference->opacity == 50);
+    CHECK(act(w, "referenceOpacity50")->isChecked());
 }
 
 TEST_CASE("paint tools leave a reference layer alone; Alt+drag refuses a hidden one", "[reference]") {
