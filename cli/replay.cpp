@@ -1078,6 +1078,7 @@ void paletteStep(State& s, const Step& st, Outcome& out) {
     if (st.action == "remapColours") {
         if (st.remapScope == Step::RemapScope::Document) {
             edits = remapLayers(s.stack(), st.colourMap);
+            styles = remapStyles(s.stack(), st.colourMap);
         } else {
             editable(s, st);
             if (st.remapScope == Step::RemapScope::Selection)
@@ -1091,6 +1092,10 @@ void paletteStep(State& s, const Step& st, Outcome& out) {
             CellEdit e = remapEdit(l.cells, st.colourMap, area, l.props.kind == LayerKind::Pixels);
             if (!e.changes.empty())
                 edits.emplace_back(l.props.id, std::move(e));
+            if (st.remapScope == Step::RemapScope::Layer)
+                for (auto& m : remapStyles(s.stack(), st.colourMap))
+                    if (m.first == l.props.id)
+                        styles.push_back(std::move(m));
         }
     }
     const bool palette = st.action != "remapColours" && to != s.p.palette;

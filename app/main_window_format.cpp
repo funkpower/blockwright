@@ -268,13 +268,17 @@ void MainWindow::remapColours() {
         return;
     view_->finishTool();
     QString error;
-    int skipped = 0;
-    const int n = doc_.remapColours(dialog.map(), dialog.scope(), sel.bounds(), &error, &skipped);
-    if (!n) {
+    int skipped = 0, styles = 0;
+    const int n = doc_.remapColours(dialog.map(), dialog.scope(), sel.bounds(), &error, &skipped, &styles);
+    if (!n && !styles) {
         statusBar()->showMessage(tr("Nothing remapped: %1").arg(error), 5000);
         return;
     }
-    QString msg = plural(n, tr("%n cell remapped"), tr("%n cells remapped"));
+    QString msg = n ? plural(n, tr("%n cell remapped"), tr("%n cells remapped")) : QString();
+    if (styles) {
+        const QString st = plural(styles, tr("%n layer style remapped"), tr("%n layer styles remapped"));
+        msg = msg.isEmpty() ? st : tr("%1; %2").arg(msg, st);
+    }
     if (skipped)
         msg += tr("; %1 left as they are (live text and generators draw their own)")
                    .arg(plural(skipped, tr("%n layer"), tr("%n layers")));

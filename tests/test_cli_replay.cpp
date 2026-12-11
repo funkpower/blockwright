@@ -3012,6 +3012,27 @@ library::TextStyleEntry bundledStyle(const std::string& name) {
 
 } // namespace
 
+TEST_CASE("remapColours maps a cells layer's style under document and layer scope, not a selection (#564)",
+          "[replay][palette]") {
+    const auto colours = [](const Layer& l) {
+        std::vector<int> out;
+        for (const Effect& e : l.props.style->effects)
+            std::visit([&](const auto& fx) { if constexpr (requires { fx.colour; }) out.push_back(fx.colour); },
+                       e.settings);
+        return out;
+    };
+    const std::string styled = R"({"name": "a", "action": "selectAll"},
+        {"name": "s", "action": "applyTextStyle", "style": "shadow"},
+        {"name": "sel", "action": "select", "rect": [0, 0, 3, 3]})";
+    for (const char* scope : {"document", "layer", "selection"}) {
+        INFO(scope);
+        const auto out = blank(styled + R"(, {"name": "r", "action": "remapColours", "map": "8=12,3=11", "scope": ")" +
+                               scope + "\"}");
+        CHECK(colours(out.captures.back().project.layers.layers().back()) ==
+              (std::string(scope) == "selection" ? std::vector<int>{8, 8, 3} : std::vector<int>{12, 12, 11}));
+    }
+}
+
 TEST_CASE("an editText step replaces the active text layer's whole text in its own settings (#422)",
           "[replay][text][edit-text]") {
     const auto out = replayed(onText(R"({"name": "big", "action": "text", "textOptions": {"colour": 12, "letterSpacing": 1}},

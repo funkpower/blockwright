@@ -567,12 +567,16 @@ void Document::applyPalette(const std::optional<Palette>& palette) {
 }
 
 int Document::remapColours(const ColourMap& map, RemapScope scope, const CellRect& selection, QString* error,
-                           int* skipped) {
+                           int* skipped, int* styleCount) {
     if (skipped)
         *skipped = 0;
+    if (styleCount)
+        *styleCount = 0;
     std::vector<std::pair<LayerId, CellEdit>> edits;
+    std::vector<std::pair<LayerId, TextStyle>> mapped;
     if (scope == RemapScope::Document) {
         edits = bw::remapLayers(stack_, map, skipped);
+        mapped = remapStyles(stack_, map);
     } else {
         if (!editable()) {
             if (error)
@@ -592,18 +596,30 @@ int Document::remapColours(const ColourMap& map, RemapScope scope, const CellRec
         CellEdit e = remapEdit(l.cells, map, area, l.props.kind == LayerKind::Pixels);
         if (!e.changes.empty())
             edits.emplace_back(l.props.id, std::move(e));
+        // a style belongs to the whole layer: the Layer scope maps it, a
+        // selection leaves it
+        if (scope == RemapScope::Layer)
+            for (auto& m : remapStyles(stack_, map))
+                if (m.first == l.props.id)
+                    mapped.push_back(std::move(m));
     }
     std::size_t n = 0;
     for (const auto& [id, e] : edits)
         n += e.changes.size();
-    if (!n) {
+    if (!n && mapped.empty()) {
         if (error)
             *error = tr("no cell holds a colour the map moves");
         return 0;
     }
+    std::vector<LayerPropsEdit> styles;
+    for (const auto& [id, style] : mapped)
+        styles.push_back(styleEdit(*stack_.find(id), style, doc_.ice));
     emit layersAboutToChange();
     emit commandAboutToPush();
-    undo_.push(new PaletteCommand(this, tr("Remap Colours"), doc_.palette, doc_.palette, std::move(edits)));
+    undo_.push(new PaletteCommand(this, tr("Remap Colours"), doc_.palette, doc_.palette, std::move(edits),
+                                  std::move(styles)));
+    if (styleCount)
+        *styleCount = int(mapped.size());
     return int(n);
 }
 
