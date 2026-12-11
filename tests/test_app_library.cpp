@@ -19,6 +19,7 @@
 #include "blockwright/halfblock.h"
 #include "blockwright/layer.h"
 #include "blockwright/library.h"
+#include "blockwright/prefab.h"
 #include "blockwright/project.h"
 #include "blockwright/render.h"
 #include "blockwright/stamp_slice.h"
@@ -4662,14 +4663,32 @@ TEST_CASE("a prefab render failure that is not a size refusal gets no placeholde
     CollectionFixture f;
     makeCollection(f.dock, QStringLiteral("Trees"));
     {
-        // checkPreset accepts this: the depth is only checked while drawing.
+        // A valid preset: the scan lists it.
         std::ofstream o(f.userPath() / "trees" / "deep.prefab.json");
-        o << R"({"kind":"smart-prefab","name":"Deep trees","category":"Trees","tags":[],"prefab":"tree-line","params":{"depth":"deep"}})";
+        o << R"({"kind":"smart-prefab","name":"Deep trees","category":"Trees","tags":[],"prefab":"tree-line","params":{"depth":"far"}})";
     }
+    // No library file can make render fail with a plain error now, so the
+    // dock's renderer throws one: not a PrefabSizeError.
+    f.dock->setPrefabRendererForTest([](std::string_view, std::string_view) -> bw::Canvas {
+        throw bw::prefab::PrefabError("the renderer failed for another reason");
+    });
     f.dock->rescan();
     pickCategory(f.dock, QStringLiteral("Trees"));
     QListWidgetItem* it = item(f.dock, QStringLiteral("Deep trees"));
     REQUIRE(it != nullptr);
     CHECK_FALSE(it->toolTip().contains(QStringLiteral("No preview")));
     CHECK_FALSE(it->toolTip().contains(QStringLiteral("preview canvas")));
+}
+
+TEST_CASE("a prefab whose preset the kind can't draw is not listed, so it gets no placeholder (#632)", "[library][prefab]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Trees"));
+    {
+        // checkPreset refuses this depth, so the scan drops the file
+        std::ofstream o(f.userPath() / "trees" / "deep.prefab.json");
+        o << R"({"kind":"smart-prefab","name":"Deep trees","category":"Trees","tags":[],"prefab":"tree-line","params":{"depth":"deep"}})";
+    }
+    f.dock->rescan();
+    pickCategory(f.dock, QStringLiteral("Trees"));
+    CHECK(f.dock->grid()->count() == 0);
 }

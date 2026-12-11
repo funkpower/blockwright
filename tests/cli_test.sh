@@ -933,6 +933,13 @@ expect "library check: a good library" 0 '^2 stamps, 0 text styles, 0 problems$'
 expect "library list: tab-separated" 0 $'^stamp\tsky\tSmall star\t5x3\t14\t-\tstar,night\t.*[/\\\\]sky[/\\\\]small-star\\.ans$' -- "$cli" library list "$lib"
 expect "library list: sorted by path" 0 $'^stamp\tfigures\tTux\t30x17\t79\t-\tpenguin,linux\t' -- bash -c '"$1" library list "$2" | head -1' _ "$cli" "$lib"
 expect "library list: no dir lists the bundled and user libraries" 0 $'^stamp\tsky\tSmall star\t' -- env BLOCKWRIGHT_BUNDLED_LIBRARY="$lib" BLOCKWRIGHT_USER_LIBRARY="$tmp/no-user-lib" "$cli" library list
+# a smart prefab's enum values the kind can't draw (#632): the same refusal as `prefab`
+pl=$tmp/prefab-enum-lib
+mkdir -p "$pl"
+printf '%s' '{"kind":"smart-prefab","name":"Deep","category":"c","tags":[],"prefab":"tree-line","params":{"depth":"deep"}}' >"$pl/deep.prefab.json"
+printf '%s' '{"kind":"smart-prefab","name":"Star","category":"c","tags":[],"prefab":"sun-moon","params":{"body":"star"}}' >"$pl/star.prefab.json"
+expect "library check: a tree-line depth the kind can't draw (#632)" 1 'deep\.prefab\.json: .*"depth" is "deep", not far, mid or near' -- "$cli" library check "$pl"
+expect "library check: a sun-moon body the kind can't draw (#632)" 1 'star\.prefab\.json: .*"body" is "star", not sun or moon' -- "$cli" library check "$pl"
 expect "library check: missing dir" 1 'nope: not a directory' -- "$cli" library check "$tmp/nope"
 expect "library check: needs a dir" 2 'library check takes one directory' -- "$cli" library check
 expect "library: needs a subcommand" 2 'library needs a subcommand' -- "$cli" library

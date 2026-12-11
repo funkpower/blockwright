@@ -705,6 +705,10 @@ TEST_CASE("checkPreset refuses what render refuses, and keys the kind doesn't de
             CHECK_THROWS_WITH(prefab::render(kind, in), Catch::Matchers::ContainsSubstring(why));
     };
     refused("sky", R"({"time":"noon"})", "\"time\" is \"noon\"");
+    refused("sun-moon", R"({"body":"star"})", "\"body\" is \"star\", not sun or moon");
+    refused("tree-line", R"({"depth":"deep"})", "\"depth\" is \"deep\", not far, mid or near");
+    CHECK_NOTHROW(prefab::checkPreset("sun-moon", R"({"body":"sun"})"));
+    CHECK_NOTHROW(prefab::checkPreset("tree-line", R"({"depth":"near"})"));
     refused("stars", R"({"colour":0})", "\"colour\" is 0");
     refused("stars", R"({"density":1001})", "density");
     refused("stars", R"({"args":"-x"})", "\"args\" is not one stars takes");

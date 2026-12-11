@@ -56,6 +56,8 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 class QAction;
@@ -192,6 +194,11 @@ public:
     // the libraries.
     int thumbnailRenders() const { return renders_; }
     const QHash<QByteArray, QImage>& thumbnailCache() const { return thumbnails_; }
+    // Draws a smart prefab's thumbnail (kind, input JSON); prefab::render by
+    // default. For tests only: lets one make the render fail in ways no
+    // library file can once the scan has refused it.
+    using PrefabRenderer = std::function<Canvas(std::string_view, std::string_view)>;
+    void setPrefabRendererForTest(PrefabRenderer r) { prefabRender_ = std::move(r); }
 
     QLineEdit* searchEdit() const { return search_; }
     QListWidget* categoryList() const { return categories_; }
@@ -334,6 +341,7 @@ private:
     QHash<QByteArray, QImage> thumbnails_;
     QHash<QByteArray, QString> thumbReasons_;  // why a prefab has a placeholder
     int renders_ = 0;
+    PrefabRenderer prefabRender_;
     bool ice_ = true;
 
     QLineEdit* search_;

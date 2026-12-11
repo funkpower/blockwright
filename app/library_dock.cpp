@@ -527,7 +527,8 @@ QImage LibraryDock::thumbnail(const PrefabItem& e) {
                                   ", \"ice\": true}, \"params\": " + e.prefab.params + "}";
         try {
             thumbReasons_.remove(e.thumbKey);
-            return stampIcon(prefab::render(e.prefab.prefab, input), 8, kIconBox);
+            return stampIcon(prefabRender_ ? prefabRender_(e.prefab.prefab, input) : prefab::render(e.prefab.prefab, input),
+                             8, kIconBox);
         } catch (const prefab::PrefabSizeError& ex) {
             // The preset is valid but needs more room than the thumbnail
             // canvas has. Show a placeholder and keep the reason for the

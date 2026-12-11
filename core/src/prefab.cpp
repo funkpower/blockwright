@@ -381,6 +381,14 @@ std::map<std::string, generator::ParamValue> drawParams(std::string_view kind, s
         const std::string& time = std::get<std::string>(p.at("time"));
         if (time != "dawn" && time != "day" && time != "dusk" && time != "night")
             fail("parameter \"time\" is \"" + time + "\", not dawn, day, dusk or night");
+    } else if (kind == "sun-moon") {
+        const std::string& body = std::get<std::string>(p.at("body"));
+        if (body != "sun" && body != "moon")
+            fail("parameter \"body\" is \"" + body + "\", not sun or moon");
+    } else if (kind == "tree-line") {
+        const std::string& depth = std::get<std::string>(p.at("depth"));
+        if (depth != "far" && depth != "mid" && depth != "near")
+            fail("parameter \"depth\" is \"" + depth + "\", not far, mid or near");
     } else if (kind == "stars" || kind == "figures") {
         if (int(std::get<double>(p.at("colour"))) == Black)
             fail("parameter \"colour\" is 0, black, the key colour: the " + std::string(kind) + " would not show");
