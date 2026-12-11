@@ -1070,6 +1070,29 @@ void canvasSize(State& s, const Step& st, Outcome& out) {
                                       std::clamp(s.symmetry.centre->second, 0, h - 1)};
 }
 
+// Format > Crop to Selection as MainWindow::cropCanvas does it: the canvas
+// becomes the selection's rectangle through cropCanvas, nothing is selected
+// afterwards, and a selection of the whole canvas changes nothing. Refused
+// when nothing is selected.
+void cropToSelection(State& s, const Step& st, Outcome& out) {
+    needSelection(s, st);
+    const CellRect rect = cropRect(s.selection, s.width(), s.height());
+    if (rect.empty())
+        fail(st, "cropToSelection: the selection is off the canvas");
+    if (const auto problem = canvasSizeProblem(s.stack(), rect.width, rect.height))
+        fail(st, "the canvas can't be made " + std::to_string(rect.width) + " x " + std::to_string(rect.height) +
+                     ": " + *problem);
+    if (rect.width == s.width() && rect.height == s.height()) {
+        out.notes.push_back(steps::stepLabel(st) + ": changes nothing");
+        return;
+    }
+    s.p.layers = cropCanvas(s.p.layers, rect, canvasCellWidth(s.p.sauce));
+    s.selection = Selection();
+    if (s.symmetry.centre)
+        s.symmetry.centre = std::pair{std::clamp(s.symmetry.centre->first, 0, rect.width - 1),
+                                      std::clamp(s.symmetry.centre->second, 0, rect.height - 1)};
+}
+
 // The Colours menu's palette steps (#497), as Document::setPalette,
 // fitToPalette and remapColours do them: the standard palette is none.
 void paletteStep(State& s, const Step& st, Outcome& out) {
@@ -1325,6 +1348,8 @@ void step(State& s, const Step& st, Outcome& out) {
         clone(s, st, out);
     } else if (a == "canvasSize") {
         canvasSize(s, st, out);
+    } else if (a == "cropToSelection") {
+        cropToSelection(s, st, out);
     } else if (a == "palette" || a == "fitToPalette" || a == "remapColours") {
         paletteStep(s, st, out);
     } else if (a == "snapMicronColours") {

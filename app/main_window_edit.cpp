@@ -440,6 +440,8 @@ void MainWindow::createEditingActions(QMenu* file, QMenu* edit, QMenu* view) {
         for (QAction* a : needSelection)
             a->setEnabled(any);
         paste->setEnabled(!selectTool_->clipboard().empty());
+        if (cropAction_)
+            cropAction_->setEnabled(any);
     };
     connect(selectTool_, &Tool::changed, this, updateSelection);
     connect(view_, &CanvasView::selectionChanged, this, updateSelection);

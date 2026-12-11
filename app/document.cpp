@@ -364,9 +364,10 @@ private:
 // deterministic), with the cell width it was first done at.
 class CanvasSizeCommand : public QUndoCommand {
 public:
-    CanvasSizeCommand(Document* doc, LayerStack before, int width, int height, CellShift shift, int cellWidth,
-                      Selection selectionBefore, Selection selectionAfter, Cursor cursorBefore, Cursor cursorAfter)
-        : QUndoCommand(Document::tr("Canvas Size")), doc_(doc), before_(std::move(before)), width_(width),
+    CanvasSizeCommand(const QString& text, Document* doc, LayerStack before, int width, int height, CellShift shift,
+                      int cellWidth, Selection selectionBefore, Selection selectionAfter, Cursor cursorBefore,
+                      Cursor cursorAfter)
+        : QUndoCommand(text), doc_(doc), before_(std::move(before)), width_(width),
           height_(height), shift_(shift), cellWidth_(cellWidth), selectionBefore_(selectionBefore),
           selectionAfter_(selectionAfter), cursorBefore_(cursorBefore), cursorAfter_(cursorAfter) {}
 
@@ -821,6 +822,25 @@ void Document::applyFormat(const DocumentFormat& format) {
 
 bool Document::resizeCanvas(int width, int height, Anchor anchor, const Selection& selection, Cursor cursor,
                             QString* error) {
+    const CellShift shift = anchorShift(stack_.width(), stack_.height(), width, height, anchor);
+    return resizeCanvasBy(tr("Canvas Size"), width, height, shift, selection,
+                          resizedSelection(selection, shift, width, height), cursor, error);
+}
+
+bool Document::cropToSelection(const Selection& selection, Cursor cursor, QString* error) {
+    const CellRect rect = cropRect(selection, stack_.width(), stack_.height());
+    if (rect.empty()) {
+        if (error)
+            *error = tr("nothing is selected");
+        return false;
+    }
+    return resizeCanvasBy(tr("Crop to Selection"), rect.width, rect.height, cropShift(rect), selection, Selection(),
+                          cursor, error);
+}
+
+bool Document::resizeCanvasBy(const QString& text, int width, int height, CellShift shift,
+                              const Selection& selection, const Selection& after, Cursor cursor, QString* error) {
+    // `selection` is the view's now, for undo to put back; `after` is the one the step leaves
     if (const auto problem = canvasSizeProblem(stack_, width, height)) {
         if (error)
             *error = QString::fromStdString(*problem);
@@ -830,14 +850,12 @@ bool Document::resizeCanvas(int width, int height, Anchor anchor, const Selectio
         return true;
     emit layersAboutToChange();
     emit commandAboutToPush();
-    const CellShift shift = anchorShift(stack_.width(), stack_.height(), width, height, anchor);
-    const Selection after = resizedSelection(selection, shift, width, height);
     // past the end stays where the cursor's cell stays; the view keeps it
     // only while that cell is still at the row's end
     const int toX = std::clamp(cursor.x + shift.dx, 0, width - 1), toY = std::clamp(cursor.y + shift.dy, 0, height - 1);
     const Cursor to{toX, toY, cursor.pastEnd && toX == cursor.x + shift.dx && toY == cursor.y + shift.dy};
-    undo_.push(new CanvasSizeCommand(this, stack_, width, height, shift, canvasCellWidth(doc_.sauce), selection, after,
-                                     cursor, to));
+    undo_.push(new CanvasSizeCommand(text, this, stack_, width, height, shift, canvasCellWidth(doc_.sauce), selection,
+                                     after, cursor, to));
     return true;
 }
 

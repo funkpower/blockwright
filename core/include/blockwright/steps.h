@@ -49,6 +49,10 @@
 // A clone step's "source" is a click of the pointer's (Ctrl+click), before
 // its stroke.
 //
+// Format > Crop to Selection is a step too (#609), "action": "cropToSelection",
+// with no keys: the canvas becomes the selection's rectangle (cropCanvas), and
+// it is refused when nothing is selected.
+//
 // Format > Canvas Size... is a step too (#420), "action": "canvasSize":
 //
 //   {"name": ..., "action": "canvasSize", "size": [w, h],

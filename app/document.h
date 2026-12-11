@@ -295,6 +295,14 @@ public:
     bool resizeCanvas(int width, int height, Anchor anchor, const Selection& selection, Cursor cursor,
                       QString* error = nullptr);
 
+    // Crop to Selection (PLAN §5, bw::cropCanvas): the canvas made the
+    // selection's bounding rectangle, as one undo step ("Crop to Selection")
+    // that leaves nothing selected; `selection` and `cursor` are the view's
+    // now. False, with the reason in `error`, when nothing is selected or
+    // canvasSizeProblem refuses the size; true and nothing pushed when the
+    // selection is the whole canvas.
+    bool cropToSelection(const Selection& selection, Cursor cursor, QString* error = nullptr);
+
     // ---- palette (PLAN §8, Palettes) -----------------------------------------
 
     // The 16 colours an indexed cell shows: the document's own
@@ -679,6 +687,9 @@ private:
     static QRegion otherCells(const Canvas& a, QPoint aAt, const Canvas& b, QPoint bAt, CellRect rect);
     // Starts over with `stack`, its bottom layer active.
     void resetLayers(LayerStack stack);
+    // Canvas Size and Crop to Selection: the step pushed with `text`.
+    bool resizeCanvasBy(const QString& text, int width, int height, CellShift shift, const Selection& selection,
+                        const Selection& after, Cursor cursor, QString* error);
     // A Canvas Size step's stack (or the one before it), the active layer
     // kept, then the selection and cursor the view is to show.
     void applyCanvasSize(LayerStack stack, const Selection& selection, Cursor cursor);

@@ -1,7 +1,7 @@
 #pragma once
 // Canvas Size (PLAN §5, #397): the canvas made another size, the old canvas
-// placed in the new one by an anchor. Crop to Selection and Trim (#397's
-// later slices) are this with a shift they work out themselves.
+// placed in the new one by an anchor. Crop to Selection (#609) and Trim
+// (#397's last slice) are this with a shift they work out themselves.
 #include "blockwright/layer.h"
 #include "blockwright/sauce.h"
 #include "blockwright/selection.h"
@@ -65,5 +65,17 @@ int canvasCellWidth(const std::optional<Sauce>& sauce);
 // Document::resizeCanvas (Format > Canvas Size...) and the replay's
 // canvasSize step (PLAN §9) both take it from here.
 Selection resizedSelection(const Selection& selection, CellShift shift, int width, int height);
+
+// Crop (#609): the canvas made `rect`, a rectangle of the old canvas in
+// cells. It is resizeCanvas at rect's size with the old canvas's top-left
+// at (-rect.x, -rect.y), so layers follow the rules above. Crop to Selection
+// and Trim both call it.
+CellShift cropShift(const CellRect& rect);
+LayerStack cropCanvas(const LayerStack& stack, const CellRect& rect, int cellWidth);
+
+// The part of `selection` that lies on a width by height canvas: what Crop
+// to Selection makes the canvas. Empty when nothing is selected or none of
+// it is on the canvas.
+CellRect cropRect(const Selection& selection, int width, int height);
 
 } // namespace bw

@@ -336,3 +336,17 @@ TEST_CASE("the action dump lists the glyph sets an ANSI document hides, and wher
     REQUIRE(irc.findChild<QAction*>(QStringLiteral("glyphSet21"))->isVisible());
     CHECK(byId(dumped(irc), QStringLiteral("glyphSet21")) == set21);
 }
+
+TEST_CASE("the action dump lists Crop to Selection under Format (#609)", "[list-actions]") {
+    MainWindow w;
+    bool found = false;
+    for (const QJsonValue& v : dumped(w)) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("id")).toString() != QStringLiteral("cropToSelection"))
+            continue;
+        found = true;
+        CHECK(o.value(QStringLiteral("menu")).toString() == QStringLiteral("Format"));
+        CHECK(o.value(QStringLiteral("shortcuts")).toArray().isEmpty());
+    }
+    CHECK(found);
+}

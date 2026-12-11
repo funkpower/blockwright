@@ -92,6 +92,8 @@ const std::vector<ActionKeys>& actionKeys() {
         {"openReferenceImage", {"file"}},
         // the canvas: Format > Canvas Size... (#420)
         {"canvasSize", {"size", "anchor"}},
+        // Format > Crop to Selection (#609)
+        {"cropToSelection", {}},
         // the Colours menu's palette items (#497)
         {"palette", {"preset", "colours"}},
         {"fitToPalette", {"preset", "colours"}},
@@ -581,7 +583,8 @@ Screenshot readScreenshot(const std::string& where, const QJsonValue& v) {
 }
 
 bool takesNoOptions(std::string_view action) {
-    return action == "view" || action == "canvasSize" || action == "palette" || action == "fitToPalette" ||
+    return action == "view" || action == "canvasSize" || action == "cropToSelection" ||
+           action == "palette" || action == "fitToPalette" ||
            action == "remapColours" || action == "snapMicronColours";
 }
 

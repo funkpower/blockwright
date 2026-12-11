@@ -1216,3 +1216,15 @@ TEST_CASE("a palette step's bad value is refused, naming the step (#497)", "[ste
         CHECK_THAT(got, ContainsSubstring(want));
     }
 }
+
+TEST_CASE("a cropToSelection step takes no keys and no Tool Options (#609)", "[steps][crop]") {
+    const steps::Script s = steps::parse(script(R"({"name": "crop", "action": "cropToSelection"})"));
+    REQUIRE(s.steps.size() == 1);
+    CHECK(s.steps[0].action == "cropToSelection");
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "cropToSelection") != steps::actions().end());
+    for (const char* extra : {R"("size": [3, 2])", R"("fg": 2)", R"("anchor": "top")", R"("rect": [0, 0, 1, 1])"}) {
+        INFO(extra);
+        CHECK_THROWS_WITH(steps::parse(script(std::string(R"({"name": "crop", "action": "cropToSelection", )") + extra + "}")),
+                          ContainsSubstring("cropToSelection takes no"));
+    }
+}

@@ -301,6 +301,10 @@ public:
     // for a project or a canvas too large to display, leaving the document
     // as it was.
     bool resizeCanvas(QSize size, Anchor anchor, QString* error);
+    // Format > Crop to Selection once chosen: the canvas made the selection's rectangle, without asking anything
+    // (a floating selection is stamped first); the refusals are
+    // resizeCanvas's. False, and `error`, when nothing is selected.
+    bool cropCanvas(QString* error);
     // File > Open Recent, filled from the recent list each time it opens.
     QMenu* openRecentMenu() const { return openRecentMenu_; }
     // Opens the Python scene at `path` as a new project, a generator layer
@@ -505,6 +509,8 @@ private:
     void createTargetActions(QMenu* format);
     // Format > Canvas Size...: the dialog, then resizeCanvas.
     void canvasSize();
+    // Format > Crop to Selection: cropCanvas, refusals in a message box.
+    void cropToSelection();
     // The renderer and views take the canvas's new size (Document::canvasResized).
     void canvasResized();
     // The target label, Format > Target and the palette follow the
@@ -710,6 +716,7 @@ private:
     QString ircSource_;
     QList<QAction*> glyphSetActions_;
     QAction* iceAction_ = nullptr;
+    QAction* cropAction_ = nullptr;
     QAction* ninePxAction_ = nullptr;
     QAction* otherFormAction_ = nullptr;
     QAction* snapshotAction_ = nullptr;

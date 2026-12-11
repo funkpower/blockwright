@@ -320,3 +320,49 @@ TEST_CASE("a real piece grows and shrinks around its centre and comes back") {
         for (int x = 0; x < w - 4; ++x)
             CHECK(cutShown.at(x, y) == doc.canvas.at(x, y));
 }
+
+TEST_CASE("cropRect is the selection's bounds on the canvas, empty with none or off it (#609)", "[crop]") {
+    CHECK(cropRect(Selection(), 10, 6).empty());
+    CHECK(cropRect(Selection(CellRect{2, 1, 4, 3}), 10, 6) == CellRect{2, 1, 4, 3});
+    // a selection past the edge is cut to the canvas
+    CHECK(cropRect(Selection(CellRect{8, 4, 5, 5}), 10, 6) == CellRect{8, 4, 2, 2});
+    CHECK(cropRect(Selection(CellRect{10, 0, 3, 3}), 10, 6).empty());
+    CHECK(cropShift(CellRect{3, 2, 4, 2}) == CellShift{-3, -2});
+}
+
+TEST_CASE("cropCanvas cuts a canvas-sized layer and only moves every other (#609)", "[crop]") {
+    LayerStack old = background(10, 6);
+    old.add(marked(LayerKind::Cells, 4, 3, "Small", 5, 2));
+    old.add(marked(LayerKind::Pixels, 10, 6, "Pixels"));
+    const CellRect rect{3, 1, 5, 3};
+    const LayerStack next = cropCanvas(old, rect, 8);
+
+    CHECK(next.width() == 5);
+    CHECK(next.height() == 3);
+    REQUIRE(next.size() == 3);
+    // canvas-sized layers are the new canvas, holding the rectangle's cells
+    for (const std::size_t i : {std::size_t(0), std::size_t(2)}) {
+        CHECK(next[i].bounds() == CellRect{0, 0, 5, 3});
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 5; ++x)
+                CHECK(next[i].cells.at(x, y) == old[i].cells.at(x + 3, y + 1));
+    }
+    // the smaller layer keeps every cell and moves by the shift
+    CHECK(next[1].bounds() == CellRect{2, 1, 4, 3});
+    CHECK(next[1].cells == old[1].cells);
+    CHECK(next == resizeCanvas(old, 5, 3, {-3, -1}, 8));
+}
+
+TEST_CASE("cropping to the top-left rectangle shifts nothing, and a rectangle moves a picture by whole cells (#609)",
+          "[crop]") {
+    LayerStack old = background(8, 4);
+    Layer ref = makeLayer(LayerKind::Reference, 0, 0, "Ref");
+    ref.props.reference = ReferenceImage{nullptr, 40, 50, 16, 16, 50};
+    old.add(std::move(ref));
+    const LayerStack same = cropCanvas(old, CellRect{0, 0, 5, 2}, 9);
+    CHECK(same[1].props.reference->x == 40);
+    const LayerStack moved = cropCanvas(old, CellRect{2, 1, 5, 2}, 9);
+    REQUIRE(moved[1].props.reference);
+    CHECK(moved[1].props.reference->x == 40 - 2 * 9);
+    CHECK(moved[1].props.reference->y == 50 - 1 * 16);
+}

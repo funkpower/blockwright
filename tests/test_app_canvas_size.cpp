@@ -16,6 +16,7 @@
 #include "main_window.h"
 #include "message_box.h"
 #include "replay.h"
+#include "read_file.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -135,8 +136,10 @@ TEST_CASE("Format > Canvas Size... sits above Target with no default key") {
     REQUIRE(at >= 0);
     CHECK(size->text() == QStringLiteral("Canvas &Size..."));
     CHECK(size->shortcut().isEmpty());
-    REQUIRE(at + 1 < items.size());
-    CHECK(items[at + 1]->isSeparator());
+    // Crop to Selection follows it (#609), then the separator above Target
+    REQUIRE(at + 2 < items.size());
+    CHECK(items[at + 1] == action(w, "cropToSelection"));
+    CHECK(items[at + 2]->isSeparator());
 }
 
 TEST_CASE("the Canvas Size dialog holds File > New's limits and says what each side gets") {
@@ -766,4 +769,153 @@ TEST_CASE("a steps file's canvasSize step keeps the symmetry centre where the vi
             REQUIRE(w.canvasView()->symmetryChoice().centre);
             CHECK(centre == w.canvasView()->symmetryChoice().centre);
         }
+}
+
+TEST_CASE("Format > Crop to Selection sits below Canvas Size... with no key, off until something is selected (#609)",
+          "[crop]") {
+    MainWindow w;
+    QAction* crop = action(w, "cropToSelection");
+    QMenu* format = menuNamed(w, QStringLiteral("Format"));
+    REQUIRE(format);
+    const QList<QAction*> items = format->actions();
+    const qsizetype at = items.indexOf(action(w, "canvasSize"));
+    REQUIRE(at >= 0);
+    REQUIRE(at + 1 < items.size());
+    CHECK(items[at + 1] == crop);
+    CHECK(crop->text() == QStringLiteral("&Crop to Selection"));
+    CHECK(crop->shortcut().isEmpty());
+
+    CHECK_FALSE(crop->isEnabled());
+    w.canvasView()->setSelection(Selection(CellRect{1, 1, 3, 2}));
+    CHECK(crop->isEnabled());
+    w.canvasView()->setSelection(Selection());
+    CHECK_FALSE(crop->isEnabled());
+}
+
+TEST_CASE("Crop to Selection is one undo step that gives back every layer, the selection and the cursor (#609)",
+          "[crop]") {
+    MainWindow w;
+    paint(w);
+    Document* doc = w.document();
+    CanvasView* view = w.canvasView();
+    // a canvas-sized pixels layer too, so the three kinds are there: the
+    // full-canvas cells layer, the moved ink layer, the pixels layer, and
+    // the reference picture
+    REQUIRE(doc->addLayer(LayerKind::Pixels));
+    const LayerStack before = doc->layers();
+    const Canvas shownBefore = doc->canvas();
+    const int steps = doc->undoStack()->count();
+    view->setSelection(Selection(CellRect{3, 2, 5, 3}));
+    view->setCellCursor(Cursor{4, 3});
+    const Selection selBefore = view->selection();
+    const Cursor cursorBefore = view->cellCursor();
+
+    action(w, "cropToSelection")->trigger();
+
+    CHECK(doc->undoStack()->count() == steps + 1);
+    CHECK(doc->undoStack()->undoText() == QStringLiteral("Crop to Selection"));
+    CHECK(doc->isModified());
+    const LayerStack after = doc->layers();
+    CHECK(after == cropCanvas(before, CellRect{3, 2, 5, 3}, 8));
+    CHECK(doc->canvas().width() == 5);
+    CHECK(doc->canvas().height() == 3);
+    CHECK(doc->canvas() == composite(after, {}));
+    CHECK(showsCanvas(w));
+    // the canvas shows the selection's cells
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 5; ++x)
+            CHECK(doc->canvas().at(x, y) == shownBefore.at(x + 3, y + 2));
+    // the full-canvas layers are cut to the canvas; the ink layer only moved by (-3, -2)
+    REQUIRE(after.size() == 4);
+    // (bottom to top: background, ink, the new pixels layer, the picture)
+    CHECK(after[0].bounds() == CellRect{0, 0, 5, 3});
+    CHECK(after[2].props.kind == LayerKind::Pixels);
+    CHECK(after[2].bounds() == CellRect{0, 0, 5, 3});
+    CHECK(after[1].bounds() == CellRect{-1, -1, 10, 6});
+    CHECK(after[1].cells == before[1].cells);
+    REQUIRE(after[3].props.reference);
+    CHECK(after[3].props.reference->x == 12 - 3 * 8);
+    CHECK(after[3].props.reference->y == 20 - 2 * 16);
+    // nothing is selected afterwards
+    CHECK(view->selection().empty());
+    CHECK_FALSE(action(w, "cropToSelection")->isEnabled());
+
+    doc->undoStack()->undo();
+    CHECK(doc->layers() == before);
+    CHECK(doc->canvas() == shownBefore);
+    CHECK(view->selection() == selBefore);
+    CHECK(view->cellCursor() == cursorBefore);
+    CHECK(showsCanvas(w));
+    CHECK(action(w, "cropToSelection")->isEnabled());
+
+    doc->undoStack()->redo();
+    CHECK(doc->layers() == after);
+    CHECK(view->selection().empty());
+    CHECK(showsCanvas(w));
+    doc->undoStack()->undo();
+    CHECK(doc->layers() == before);
+}
+
+TEST_CASE("Crop to Selection with the whole canvas selected pushes no step (#609)", "[crop]") {
+    MainWindow w;
+    paint(w);
+    Document* doc = w.document();
+    const LayerStack before = doc->layers();
+    const int steps = doc->undoStack()->count();
+    w.canvasView()->setSelection(Selection(CellRect{0, 0, 10, 6}));
+    action(w, "cropToSelection")->trigger();
+    CHECK(doc->undoStack()->count() == steps);
+    CHECK(doc->layers() == before);
+}
+
+TEST_CASE("Crop to Selection with nothing selected is refused and changes nothing (#609)", "[crop]") {
+    MainWindow w;
+    paint(w);
+    Document* doc = w.document();
+    const LayerStack before = doc->layers();
+    const int steps = doc->undoStack()->count();
+    QString error;
+    CHECK_FALSE(w.cropCanvas(&error));
+    CHECK(error == QStringLiteral("nothing is selected"));
+    CHECK(doc->undoStack()->count() == steps);
+    CHECK(doc->layers() == before);
+}
+
+TEST_CASE("a steps file's cropToSelection step gives what the menu gives (#609)", "[crop][replay]") {
+    MainWindow w;
+    paint(w);
+    Document* doc = w.document();
+    REQUIRE(doc->addLayer(LayerKind::Pixels));
+    const project::Project start = doc->project();
+    w.canvasView()->setSelection(Selection(CellRect{3, 2, 5, 3}));
+    QString error;
+    REQUIRE(w.cropCanvas(&error));
+
+    const steps::Script s = steps::parse(
+        R"({"version": 1, "start": {"blank": [1, 1]}, "steps": [
+            {"name": "box", "action": "select", "rect": [3, 2, 7, 4]},
+            {"name": "crop", "action": "cropToSelection"}]})");
+    Selection after = Selection(CellRect{0, 0, 1, 1});
+    const auto out = bwcli::replay::run(s, start, [&](const bwcli::replay::Moment& m) {
+        if (!m.before && m.step.name == "crop")
+            after = m.selection;
+    });
+    REQUIRE(out.captures.size() == 2);
+    CHECK(out.captures[1].project.layers == doc->layers());
+    CHECK(after.empty());
+}
+
+TEST_CASE("a cropToSelection step with nothing selected is refused, naming the step (#609)", "[crop][replay]") {
+    MainWindow w;
+    paint(w);
+    const steps::Script s = steps::parse(
+        R"({"version": 1, "start": {"blank": [1, 1]}, "steps": [
+            {"name": "trim-it", "action": "cropToSelection"}]})");
+    try {
+        bwcli::replay::run(s, w.document()->project());
+        FAIL("the step was not refused");
+    } catch (const bwcli::Failure& f) {
+        CHECK(f.message.find("trim-it") != std::string::npos);
+        CHECK(f.message.find("needs a selection") != std::string::npos);
+    }
 }

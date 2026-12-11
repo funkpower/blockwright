@@ -63,6 +63,13 @@ void MainWindow::createTargetActions(QMenu* format) {
     size->setObjectName(QStringLiteral("canvasSize"));
     size->setStatusTip(tr("Make the canvas another size, keeping it at a side, a corner or the centre"));
     size->setToolTip(size->statusTip());
+    // enabled while something is selected or floating (as Edit's selection
+    // items are); no key of its own, as Canvas Size
+    cropAction_ = format->addAction(tr("&Crop to Selection"), this, &MainWindow::cropToSelection);
+    cropAction_->setObjectName(QStringLiteral("cropToSelection"));
+    cropAction_->setStatusTip(tr("Make the canvas the selection's rectangle, cutting away the rest"));
+    cropAction_->setToolTip(cropAction_->statusTip());
+    cropAction_->setEnabled(false);
     format->addSeparator();
     QMenu* target = format->addMenu(tr("&Target"));
     target->setObjectName(QStringLiteral("targetMenu"));
@@ -405,6 +412,46 @@ void MainWindow::canvasSize() {
     QString error;
     if (!resizeCanvas(dialog.canvasSize(), dialog.anchor(), &error))
         bw::warning(this, tr("Canvas Size"), tr("The canvas can't be made that size: %1.").arg(error));
+}
+
+void MainWindow::cropToSelection() {
+    // a floating paste lands first, so the selection is what it covers
+    QString error;
+    if (!cropCanvas(&error))
+        bw::warning(this, tr("Crop to Selection"), tr("The canvas can't be cropped: %1.").arg(error));
+}
+
+bool MainWindow::cropCanvas(QString* error) {
+    if (const QString why = view_->finishTool(); !why.isEmpty()) {
+        *error = tr("the floating selection can't land: %1").arg(why);
+        return false;
+    }
+    const CellRect rect = cropRect(view_->selection(), doc_.canvas().width(), doc_.canvas().height());
+    if (rect.empty()) {
+        *error = tr("nothing is selected");
+        return false;
+    }
+    if (const auto problem = canvasSizeProblem(doc_.layers(), rect.width, rect.height)) {
+        *error = QString::fromStdString(*problem);
+        return false;
+    }
+    if (rect.width == doc_.canvas().width() && rect.height == doc_.canvas().height())
+        return true;
+    // as resizeCanvas: the renderer takes the size first
+    const int gw = glyphWidth(doc_.ansi());
+    const Canvas candidate(rect.width, rect.height);
+    try {
+        renderer_.setCanvas(&candidate, gw);
+    } catch (const std::exception&) {
+        renderer_.setCanvas(&doc_.canvas(), gw);
+        *error = tr("the canvas is too large to display");
+        return false;
+    }
+    if (!doc_.cropToSelection(view_->selection(), view_->cellCursor(), error)) {
+        renderer_.setCanvas(&doc_.canvas(), gw);
+        return false;
+    }
+    return true;
 }
 
 bool MainWindow::resizeCanvas(QSize size, Anchor anchor, QString* error) {

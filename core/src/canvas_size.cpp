@@ -118,4 +118,16 @@ Selection resizedSelection(const Selection& selection, CellShift shift, int widt
     return kept.empty() ? Selection() : Selection(kept);
 }
 
+CellShift cropShift(const CellRect& rect) { return {-rect.x, -rect.y}; }
+
+LayerStack cropCanvas(const LayerStack& stack, const CellRect& rect, int cellWidth) {
+    return resizeCanvas(stack, rect.width, rect.height, cropShift(rect), cellWidth);
+}
+
+CellRect cropRect(const Selection& selection, int width, int height) {
+    if (selection.empty())
+        return {};
+    return intersect(selection.bounds(), CellRect{0, 0, width, height});
+}
+
 } // namespace bw
