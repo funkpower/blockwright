@@ -76,7 +76,12 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/*.metainfo.xml
 %if %{with check}
 export QT_QPA_PLATFORM=offscreen
-# The nested-build tests hang in mock; the name filter also works on release tarballs that predate the label.
+# Skipped in mock, issue #666: these four tests configure and build a second
+# tree of the source (tests/install_notices_outside_test.sh), which hangs in
+# mock's offline, confined chroot. The cause is not confirmed; mock is not
+# available to the maintainers' dev machine. CI runs them (.forgejo/workflows/ci.yml).
+# Drop this filter once a mock build is shown to run them. The name filter, not
+# the nested-build label, also works on release tarballs that predate the label.
 %ctest -- -E '^install_notices_(absolute_docdir|space_path|multi_config|multi_config_debug_env)$'
 %endif
 
