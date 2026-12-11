@@ -34,7 +34,8 @@ public:
 inline constexpr std::string_view kProgram = "blockwright-cli";
 inline constexpr std::string_view kSubcommand = "prefab";
 
-// The kinds built in, in the order --list prints them: "sky", "stars".
+// The kinds built in, in the order --list prints them: "sky", "stars",
+// "sun-moon", "mountains", "tree-line", "ground", "water".
 const std::vector<std::string>& kinds();
 bool known(std::string_view kind);
 
@@ -77,6 +78,32 @@ void checkPreset(std::string_view kind, std::string_view paramsJson);
 //   of `seed` and the cell picking which and which glyph (· . + *), each in
 //   `colour`. Colour 0, the key colour, is refused: those stars would not
 //   show.
+// - sun-moon: a disc of `radius` columns (half that in rows, as cells are
+//   twice as tall as wide) centred on column `x`, row `y`, in half blocks
+//   of the lightest colour of the ramp `glow`, with `halo` rows of glow
+//   around it stepping down the ramp a rung at a time. `body` is sun or
+//   moon; a moon shows `phase` percent lit (100 full, 0 new), lit from the
+//   right, its dark side blank so the sky shows through. Every distance is
+//   integer: a disc test on half-cell pixels and a chamfer distance for the
+//   glow.
+// - mountains: a ridge line from ridged value noise (octaves of a hash of
+//   `seed`; `roughness` sets how much the finer octaves count), at most
+//   `height` rows above the layer's bottom and filled down to it, its
+//   slopes in a lit and a shaded colour from the ramp `ramp`. Above the
+//   ridge is blank.
+// - tree-line: a row of trees standing on the layer's bottom row, pines and
+//   round crowns on brown trunks in green and light green; `depth` far,
+//   mid or near sets their size (far trees are the shortest), `density`
+//   the percent of places with a tree and `seed` which, how tall and how
+//   wide. Above and between the trees is blank.
+// - ground: the whole layer in bands down the ramp `ramp`, lightest at the
+//   top; with `texture`, a hash of `seed` and the cell scatters marks
+//   (. , ' `) on its plain cells.
+// - water: the whole layer in bands down the ramp `ramp`, lightest at the
+//   top, with runs of ripples (~) on every other row, `ripples` starts in
+//   100 cells, placed by a hash of `seed`.
+// Without iCE, a band or glow shade that needs a bright background is drawn
+// as its nearest solid colour, as for sky.
 Canvas render(std::string_view kind, std::string_view input);
 
 // render's cells as the CLI writes them on stdout: a CP437 .ans with a SAUCE
