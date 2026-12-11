@@ -50,7 +50,8 @@
 // --palette and --fit-palette take a preset's name (cga, xterm, ...;
 // bw::palettePresets) or a palette file (bw::readPaletteFile).
 //
-// Every command that reads an .ans also reads an XBIN (.xb, or any file that
+// Every command that reads an .ans, except the library commands (they take
+// .ans stamps and .prefab.json files only), also reads an XBIN (.xb, or any file that
 // starts with the XBIN header) or a BIN (.bin), a Micron page (.mu, PLAN
 // §17, Opening a page; info, lint and pack take it as the Micron target),
 // and a project (PLAN §6), a .bwp zip or a project directory, as its
@@ -1744,7 +1745,13 @@ int libraryAdd(const std::filesystem::path& lib, const std::string& collection,
         throw Failure{"library add: no collection named \"" + printable(collection) + "\" in " + listPath(lib)};
     int status = kOk;
     const auto refuse = [&](const std::filesystem::path& file, std::string_view why) {
-        std::cerr << "blockwright-cli: library add: " << listPath(file) << ": " << printable(why) << "\n";
+        std::cerr << "blockwright-cli: library add: " << listPath(file) << ": " << printable(why);
+        if (why == "not an .ans file") {
+            std::filesystem::path as = file;
+            as.replace_extension(".ans");
+            std::cerr << ": convert it first, blockwright-cli convert " << listPath(file) << " " << listPath(as);
+        }
+        std::cerr << "\n";
         status = kBadInput;
     };
     std::vector<std::filesystem::path> files;
@@ -2022,7 +2029,9 @@ int main(int argc, char** argv) {
         "                       tools and write the canvas after each step as\n"
         "                       NN-<name>.ans (and .bwp with --project, .png with\n"
         "                       --render); replay --help gives the format\n\n"
-        "Every command that reads an .ans also reads an XBIN (.xb) or BIN (.bin),\n"
+        "Every command that reads an .ans, but not the library commands (library\n"
+        "add takes .ans stamps and .prefab.json files; convert any other input\n"
+        "to .ans first), also reads an XBIN (.xb) or BIN (.bin),\n"
         "a Micron page (.mu) as NomadNet draws it, warning of what its cells\n"
         "don't keep (links, fields, headings, alignment, ...), and a project (a\n"
         ".bwp zip or a project directory) as its flattened composite. info, lint\n"

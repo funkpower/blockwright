@@ -69,6 +69,10 @@ printf 'not art' > "$tmp/tree-empty/notes.txt"
 "$cli" library new Folders >/dev/null
 expect "add takes a folder's own .ans files" 1 "^added	Top	$lib/folders/top\.ans\$" -- \
   "$cli" library add Folders "$tmp/tree-empty" "$tmp/tree"
+"$cli" convert "$data/library/sky/small-star.ans" "$tmp/star.xb" >/dev/null 2>&1
+expect "add refuses an XBIN, naming convert" 1 'star\.xb: not an \.ans file: convert it first, blockwright-cli convert .*star\.xb .*star\.ans' -- \
+  "$cli" library add "My Trees" "$tmp/star.xb"
+expect "--help says the library commands take .ans only" 0 'but not the library commands' -- "$cli" --help
 expect "add refuses a folder with no .ans file, naming it" 1 "tree-empty: no \.ans files in the folder" -- \
   "$cli" library add Folders "$tmp/tree-empty"
 gone "add left a hidden .ans" "$lib/folders/hid.ans"
