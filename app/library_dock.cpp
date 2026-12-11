@@ -12,6 +12,8 @@
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
+#include <QPointer>
+#include <QTimer>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -30,6 +32,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSpinBox>
+#include <QUrl>
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -138,7 +141,8 @@ void StampGrid::fitGridToItems() {
 }
 
 void StampGrid::keyPressEvent(QKeyEvent* e) {
-    if (e->key() == Qt::Key_Delete && e->modifiers() == Qt::NoModifier) {
+    // the key labelled Delete on a Mac sends Backspace
+    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && e->modifiers() == Qt::NoModifier) {
         emit deletePressed();
         e->accept();
         return;
@@ -219,6 +223,10 @@ LibraryDock::LibraryDock(QWidget* parent) : QWidget(parent) {
     grid_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(grid_, &QWidget::customContextMenuRequested, this, &LibraryDock::showGridMenu);
     connect(grid_, &StampGrid::deletePressed, this, &LibraryDock::askRemoveStamp);
+    for (QWidget* w : {grid_->viewport(), categories_->viewport()}) {
+        w->setAcceptDrops(true);
+        w->installEventFilter(this);
+    }
     categories_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(categories_, &QWidget::customContextMenuRequested, this, &LibraryDock::showCategoryMenu);
 }
@@ -779,9 +787,13 @@ bool LibraryDock::addToCollection(const std::filesystem::path& stamp, const QStr
 
 int LibraryDock::addFilesToCollection(const QString& collection, const QStringList& files, QStringList* failed,
                                       QString* refusal) {
+    // entries the caller already put in *failed (a drop's non-file URLs) are
+    // refused files too: they count in the status
+    const qsizetype listed = failed->size();
     // the collection itself refused: nothing is tried, so no file is
     // refused; the status says why, and how many files that leaves out
     const auto refuseAll = [&](const QString& why, qsizetype n) {
+        n += listed;
         failed->clear();
         if (refusal)
             *refusal = why;
@@ -1031,6 +1043,113 @@ void LibraryDock::addPicked(const QString& title, const QStringList& files) {
         return;
     QStringList failed;
     QString refusal;
+    addFilesToCollection(collection, files, &failed, &refusal);
+    if (!refusal.isEmpty())
+        bw::warning(this, title, tr("Nothing was added: %1").arg(refusal));
+    else if (!failed.isEmpty())
+        bw::warning(this, title, tr("These files were not added:\n%1").arg(failed.join(QLatin1Char('\n'))));
+}
+
+namespace {
+
+// The local files and folders a drop carries; empty for a drag from the dock
+// itself (a stamp's key) or from anywhere that offers no file URLs.
+QStringList droppedFiles(const QMimeData* mime) {
+    QStringList files;
+    if (!mime || !mime->hasUrls())
+        return files;
+    for (const QUrl& u : mime->urls())
+        if (u.isLocalFile())
+            files << u.toLocalFile();
+    return files;
+}
+
+} // namespace
+
+QString LibraryDock::dropCollection(const QObject* viewport, const QPoint& pos) const {
+    QString name;
+    if (viewport == categories_->viewport()) {
+        const QListWidgetItem* it = categories_->itemAt(pos);
+        if (it && categories_->row(it) > 0)
+            name = it->text();
+    } else {
+        name = pickedCategory();
+    }
+    return !name.isEmpty() && findCollection(name) ? name : QString();
+}
+
+bool LibraryDock::eventFilter(QObject* watched, QEvent* e) {
+    if (watched != grid_->viewport() && watched != categories_->viewport())
+        return QWidget::eventFilter(watched, e);
+    const QEvent::Type type = e->type();
+    if (type != QEvent::DragEnter && type != QEvent::DragMove && type != QEvent::Drop)
+        return QWidget::eventFilter(watched, e);
+    auto* drag = static_cast<QDropEvent*>(e);
+    const QMimeData* mime = drag->mimeData();
+    const QStringList files = droppedFiles(mime);
+    QStringList remote;
+    if (mime && mime->hasUrls())
+        for (const QUrl& u : mime->urls())
+            if (!u.isLocalFile())
+                remote << u.toString();
+    if (files.isEmpty()) {
+        if (remote.isEmpty()) {
+            // a stamp's own drag, or none of ours: the grid takes no drops
+            // (it would add a blank tile), the list keeps its default
+            if (watched != grid_->viewport())
+                return QWidget::eventFilter(watched, e);
+            drag->ignore();
+            return true;
+        }
+        drag->ignore();
+        if (type != QEvent::DragMove)
+            refused(tr("Nothing added: only files on this computer can be dropped"));
+        return true;
+    }
+    drag->setDropAction(Qt::CopyAction);
+    if (type == QEvent::DragEnter) {
+        // a refused enter ends the drag (no move or drop follows), so the
+        // verdict is per row, at each move and again at the drop
+        dropStatus_.clear();
+        drag->accept();
+        return true;
+    }
+    const QString collection = dropCollection(watched, drag->position().toPoint());
+    // the status line follows the row under the pointer; a move says so only
+    // when the verdict changes, the drop always says it
+    const auto say = [&](const QString& text) {
+        if (type == QEvent::Drop || text != dropStatus_)
+            refused(text);
+        dropStatus_ = text;
+    };
+    if (collection.isEmpty()) {
+        drag->ignore();
+        say(tr("Nothing added: files can only be dropped on one of your own collections"));
+        return true;
+    }
+    drag->accept();
+    if (type == QEvent::DragMove)
+        say(tr("Drop to add to the collection \"%1\"").arg(collection));
+    if (type == QEvent::Drop) {
+        dropStatus_.clear();
+        // answer the drop first; the progress and warning boxes would hold up
+        // the app the files came from
+        QPointer<LibraryDock> self(this);
+        QTimer::singleShot(0, this, [self, collection, files, remote] {
+            if (self)
+                self->importDropped(collection, files, remote);
+        });
+    }
+    return true;
+}
+
+void LibraryDock::importDropped(const QString& collection, const QStringList& files, const QStringList& remote) {
+    QStringList failed;
+    QString refusal;
+    const QString title = tr("Add Files to Collection");
+    // listed first, so the status counts them with the files that were refused
+    for (const QString& r : remote)
+        failed << tr("%1: not a file on this computer").arg(r);
     addFilesToCollection(collection, files, &failed, &refusal);
     if (!refusal.isEmpty())
         bw::warning(this, title, tr("Nothing was added: %1").arg(refusal));

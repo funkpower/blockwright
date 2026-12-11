@@ -63,10 +63,13 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QUndoStack>
+#include <QUrl>
 
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <fstream>
+#include <map>
 #include <cstring>
 #include <memory>
 #include <utility>
@@ -4135,4 +4138,388 @@ TEST_CASE("answerBoxes stops answering when its call returns, though fewer boxes
     REQUIRE(boxes.size() == 1);
     CHECK(boxes[0].text.contains(QStringLiteral("Flint")));
     CHECK_FALSE(fs::exists(f.userPath() / "rocks" / "flint.ans"));
+}
+
+namespace {
+
+// Enters at the first point, moves through the rest, drops at `pos`; whether
+// the drop was accepted. The import runs queued, so the loop is spun after.
+bool dropVia(QWidget* viewport, const QMimeData* mime, const std::vector<QPoint>& path, QPoint pos, bool spin = true) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    auto pt = [](QPoint p) { return QPointF(p); };
+#else
+    auto pt = [](QPoint p) { return p; };
+#endif
+    QDragEnterEvent enter(pt(path.front()), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    enter.ignore();
+    QApplication::sendEvent(viewport, &enter);
+    if (!enter.isAccepted())
+        return false;  // a refused drag never gets to move or drop
+    for (size_t i = 1; i < path.size(); ++i) {
+        QDragMoveEvent mv(pt(path[i]), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+        mv.ignore();
+        QApplication::sendEvent(viewport, &mv);
+    }
+    QDragMoveEvent last(pt(pos), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    last.ignore();
+    QApplication::sendEvent(viewport, &last);
+    if (!last.isAccepted())
+        return false;
+    QDropEvent d(QPointF(pos), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    d.ignore();
+    QApplication::sendEvent(viewport, &d);
+    if (spin)
+        QCoreApplication::processEvents();
+    return d.isAccepted();
+}
+
+bool dropOn(QWidget* viewport, const QMimeData* mime, QPoint pos, bool spin = true) {
+    return dropVia(viewport, mime, {pos}, pos, spin);
+}
+
+QMimeData* fileUrls(const QStringList& paths) {
+    auto* mime = new QMimeData;
+    QList<QUrl> urls;
+    for (const QString& p : paths)
+        urls << QUrl::fromLocalFile(p);
+    mime->setUrls(urls);
+    return mime;
+}
+
+// Every file under `root` with its bytes, by relative path.
+std::map<std::string, std::string> snapshot(const fs::path& root) {
+    std::map<std::string, std::string> all;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        if (!e.is_regular_file())
+            continue;
+        std::ifstream in(e.path(), std::ios::binary);
+        all[fs::relative(e.path(), root).generic_string()] =
+            std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    return all;
+}
+
+QPoint categoryPos(LibraryDock* dock, const QString& name) {
+    const auto found = dock->categoryList()->findItems(name, Qt::MatchExactly);
+    REQUIRE_FALSE(found.isEmpty());
+    return dock->categoryList()->visualItemRect(found.first()).center();
+}
+
+}  // namespace
+
+TEST_CASE("Files dropped on a collection, or on the grid with one picked, are added to it",
+          "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    makeCollection(f.dock, QStringLiteral("Other"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    const QString b = putFile(src.path(), QStringLiteral("b.ans"), "bb");
+
+    // on the collection in the list: the grid shows what is picked, not it
+    std::unique_ptr<QMimeData> mime(fileUrls({a, b}));
+    CHECK(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Imports"))));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 2);
+    CHECK(f.dock->findCollection(QStringLiteral("Other"))->stamps == 0);
+    CHECK(status(f.w) == QStringLiteral("Added 2 stamps to the collection \"Imports\""));
+    pickCategory(f.dock, QStringLiteral("Imports"));
+    QStringList names = f.dock->shownNames();
+    names.sort();
+    CHECK(names == QStringList{QStringLiteral("a"), QStringLiteral("b")});
+    CHECK(fs::exists(f.userPath() / "imports" / "a.ans"));
+
+    // after a restart (a window over the same directory)
+    {
+        MainWindow again;
+        again.libraryWidget()->setDirectories(bwtest::dataDir() / "library", f.userPath());
+        CHECK(again.libraryWidget()->findCollection(QStringLiteral("Imports"))->stamps == 2);
+    }
+
+    // on the grid, with a collection picked
+    const QString c = putFile(src.path(), QStringLiteral("c.ans"), "cc");
+    pickCategory(f.dock, QStringLiteral("Other"));
+    mime.reset(fileUrls({c}));
+    CHECK(dropOn(f.dock->grid()->viewport(), mime.get(), QPoint(5, 5)));
+    CHECK(f.dock->findCollection(QStringLiteral("Other"))->stamps == 1);
+    CHECK(f.dock->shownNames() == QStringList{QStringLiteral("c")});
+}
+
+TEST_CASE("A folder dropped on a collection adds the files the CLI's library add adds",
+          "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    putFile(src.path(), QStringLiteral("folder/a.ans"), "aa");
+    putFile(src.path(), QStringLiteral("folder/b.ANS"), "bb");
+    putFile(src.path(), QStringLiteral("folder/deeper/c.ans"), "cc");
+    putFile(src.path(), QStringLiteral("folder/._d.ans"), "dd");
+    putFile(src.path(), QStringLiteral("folder/notes.txt"), "text");
+    const QString folder = QDir(src.path()).filePath(QStringLiteral("folder"));
+
+    std::unique_ptr<QMimeData> mime(fileUrls({folder}));
+    CHECK(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Imports"))));
+
+    // the CLI's path: folderArt, then addStamps, into a library of its own
+    QTemporaryDir cliLib;
+    REQUIRE(cliLib.isValid());
+    const fs::path cli = fspath(cliLib.path());
+    library::createCollection(cli, "Imports");
+    const auto found = library::folderArt(fspath(folder));
+    for (const library::AddOutcome& o : library::addStamps(cli, "Imports", found))
+        CHECK(o.added);
+    CHECK(snapshot(f.userPath() / "imports") == snapshot(cli / "imports"));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == int(found.size()));
+    CHECK(found.size() == 2);
+}
+
+TEST_CASE("A drop on the bundled library, or with no collection picked, writes nothing",
+          "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    const auto before = snapshot(f.userPath());
+    std::unique_ptr<QMimeData> mime(fileUrls({a}));
+
+    // a bundled category, the All row, and the grid under each
+    pickCategory(f.dock, QStringLiteral("sky"));
+    CHECK_FALSE(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("sky"))));
+    CHECK_FALSE(dropOn(f.dock->grid()->viewport(), mime.get(), QPoint(5, 5)));
+    CHECK(status(f.w).startsWith(QStringLiteral("Nothing added")));
+    pickCategory(f.dock, QStringLiteral("All"));
+    CHECK_FALSE(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("All"))));
+    CHECK_FALSE(dropOn(f.dock->grid()->viewport(), mime.get(), QPoint(5, 5)));
+    CHECK(snapshot(f.userPath()) == before);
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 0);
+}
+
+TEST_CASE("A drop with a file the core refuses adds the others and names the refused one",
+          "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString good = putFile(src.path(), QStringLiteral("good.ans"), "gg");
+    const QString blank = putFile(src.path(), QStringLiteral("blank.ans"), "   \r\n   ");
+    const QString missing = QDir(src.path()).filePath(QStringLiteral("missing.ans"));
+    std::vector<QString> unreadable;
+#ifndef _WIN32
+    const QString locked = putFile(src.path(), QStringLiteral("locked.ans"), "ll");
+    if (QFile::setPermissions(locked, {}) && !QFile(locked).open(QIODevice::ReadOnly))
+        unreadable.push_back(locked);
+#endif
+
+    QStringList paths{good, blank, missing};
+    for (const QString& u : unreadable)
+        paths << u;
+    std::unique_ptr<QMimeData> mime(fileUrls(paths));
+    std::vector<Box> boxes;
+    // the import is queued by the drop, so the answering polls
+    answerBoxes(f.w, {QMessageBox::Ok}, &boxes, [&] {
+        CHECK(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Imports"))));
+    });
+    REQUIRE(boxes.size() == 1);
+    const Box& box = boxes.front();
+    CHECK(box.text.startsWith(QStringLiteral("These files were not added:")));
+    CHECK(box.text.contains(blank + QStringLiteral(": ")));
+    CHECK(box.text.contains(missing + QStringLiteral(": ")));
+    for (const QString& u : unreadable) {
+        CHECK(box.text.contains(u + QStringLiteral(": ")));
+        QFile::setPermissions(u, QFile::ReadOwner | QFile::WriteOwner);
+    }
+    CHECK(box.text.contains(QStringLiteral("good.ans")) == false);
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 1);
+    CHECK(status(f.w).startsWith(QStringLiteral("Added 1 stamp to the collection \"Imports\"; ")));
+    pickCategory(f.dock, QStringLiteral("Imports"));
+    CHECK(f.dock->shownNames() == QStringList{QStringLiteral("good")});
+}
+
+TEST_CASE("A stamp dragged out of the grid is not taken as a file drop", "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    const std::unique_ptr<QMimeData> mime = dragged(f.dock, QStringLiteral("Small star"));
+    CHECK_FALSE(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Imports"))));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 0);
+}
+
+TEST_CASE("A drag that enters over All and moves onto a collection can be dropped", "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    std::unique_ptr<QMimeData> mime(fileUrls({a}));
+    QWidget* vp = f.dock->categoryList()->viewport();
+    CHECK(dropVia(vp, mime.get(), {categoryPos(f.dock, QStringLiteral("All")), categoryPos(f.dock, QStringLiteral("Imports"))},
+                  categoryPos(f.dock, QStringLiteral("Imports"))));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 1);
+
+    // released over All: refused, with the reason
+    const QString b = putFile(src.path(), QStringLiteral("b.ans"), "bb");
+    mime.reset(fileUrls({b}));
+    CHECK_FALSE(dropVia(vp, mime.get(), {categoryPos(f.dock, QStringLiteral("All"))}, categoryPos(f.dock, QStringLiteral("All"))));
+    CHECK(status(f.w).startsWith(QStringLiteral("Nothing added")));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 1);
+}
+
+TEST_CASE("A stamp dragged onto the grid adds no tile", "[library][collections][drop]") {
+    CollectionFixture f;
+    pickCategory(f.dock, QStringLiteral("sky"));
+    const int before = f.dock->grid()->count();
+    REQUIRE(before == 1);
+    const std::unique_ptr<QMimeData> mime = dragged(f.dock, QStringLiteral("Small star"));
+    CHECK_FALSE(dropOn(f.dock->grid()->viewport(), mime.get(), QPoint(5, 5)));
+    CHECK(f.dock->grid()->count() == before);
+}
+
+TEST_CASE("Non-file URLs in a drop are reported", "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    auto* mime = new QMimeData;
+    const QUrl web(QStringLiteral("https://example.org/x.ans"));
+    mime->setUrls({QUrl::fromLocalFile(a), web});
+    std::unique_ptr<QMimeData> own(mime);
+    std::vector<Box> boxes;
+    answerBoxes(f.w, {QMessageBox::Ok}, &boxes, [&] {
+        CHECK(dropOn(f.dock->categoryList()->viewport(), own.get(), categoryPos(f.dock, QStringLiteral("Imports"))));
+    });
+    REQUIRE(boxes.size() == 1);
+    const Box& box = boxes.front();
+    CHECK(box.text.contains(QStringLiteral("https://example.org/x.ans: not a file on this computer")));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 1);
+    // the status counts the refused link with the stamp that was added
+    CHECK(status(f.w) == QStringLiteral("Added 1 stamp to the collection \"Imports\"; 1 file refused"));
+
+    // only a web URL: refused outright
+    auto* only = new QMimeData;
+    only->setUrls({web});
+    own.reset(only);
+    CHECK_FALSE(dropOn(f.dock->categoryList()->viewport(), own.get(), categoryPos(f.dock, QStringLiteral("Imports"))));
+    CHECK(status(f.w).startsWith(QStringLiteral("Nothing added")));
+}
+
+TEST_CASE("The status line follows the row under a drag's pointer", "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    std::unique_ptr<QMimeData> mime(fileUrls({a}));
+    QWidget* vp = f.dock->categoryList()->viewport();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    auto pt = [](QPoint p) { return QPointF(p); };
+#else
+    auto pt = [](QPoint p) { return p; };
+#endif
+    const QPoint all = categoryPos(f.dock, QStringLiteral("All"));
+    const QPoint imports = categoryPos(f.dock, QStringLiteral("Imports"));
+    QDragEnterEvent enter(pt(all), Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(vp, &enter);
+    REQUIRE(enter.isAccepted());
+    const auto move = [&](QPoint at) {
+        QDragMoveEvent mv(pt(at), Qt::CopyAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+        mv.ignore();
+        QApplication::sendEvent(vp, &mv);
+        return mv.isAccepted();
+    };
+    CHECK_FALSE(move(all));
+    CHECK(status(f.w).startsWith(QStringLiteral("Nothing added: files can only be dropped")));
+    // onto a collection: the cursor allows the copy and the line stops refusing
+    CHECK(move(imports));
+    CHECK(status(f.w) == QStringLiteral("Drop to add to the collection \"Imports\""));
+    // back over All, and the refusal returns
+    CHECK_FALSE(move(all));
+    CHECK(status(f.w).startsWith(QStringLiteral("Nothing added: files can only be dropped")));
+    // a move that doesn't change the verdict writes nothing
+    f.w.statusBar()->showMessage(QStringLiteral("other"));
+    CHECK_FALSE(move(all));
+    CHECK(status(f.w) == QStringLiteral("other"));
+    CHECK(f.dock->findCollection(QStringLiteral("Imports"))->stamps == 0);
+}
+
+TEST_CASE("A drop whose window is closed before the queued import runs writes nothing", "[library][collections][drop]") {
+    QTemporaryDir user;
+    REQUIRE(user.isValid());
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    auto* w = new MainWindow;
+    LibraryDock* dock = w->libraryWidget();
+    dock->setDirectories(bwtest::dataDir() / "library", fspath(user.path()));
+    makeCollection(dock, QStringLiteral("Imports"));
+    std::unique_ptr<QMimeData> mime(fileUrls({a}));
+    CHECK(dropOn(dock->categoryList()->viewport(), mime.get(), categoryPos(dock, QStringLiteral("Imports")), false));
+    delete w;
+    QCoreApplication::processEvents();
+    CHECK_FALSE(fs::exists(fspath(user.path()) / "imports" / "a.ans"));
+}
+
+TEST_CASE("A drop whose collection is deleted before the queued import runs is refused, writing nothing",
+          "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Imports"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString a = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    std::unique_ptr<QMimeData> mime(fileUrls({a}));
+    CHECK(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Imports")), false));
+    QString error;
+    REQUIRE(f.dock->deleteCollection(QStringLiteral("Imports"), &error, library::Removal::Delete));
+    std::vector<Box> boxes;
+    answerBoxes(f.w, {QMessageBox::Ok}, &boxes, [&] { QCoreApplication::processEvents(); });
+    REQUIRE(boxes.size() == 1);
+    CHECK(boxes.front().text.contains(QStringLiteral("\"Imports\" is not one of your collections")));
+    CHECK(status(f.w).startsWith(QStringLiteral("Nothing added: \"Imports\" is not one of your collections")));
+    CHECK_FALSE(fs::exists(f.userPath() / "imports"));
+}
+
+TEST_CASE("Backspace removes a selected user stamp as Delete does, and a bundled one is left",
+          "[library][collections][drop]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Rocks"));
+    saveStamp(f.w, QStringLiteral("Pebble"), QStringLiteral("Rocks"));
+    const fs::path pebble = f.userPath() / "rocks" / "pebble.ans";
+    pickCategory(f.dock, QStringLiteral("Rocks"));
+    pickStamp(f.dock, QStringLiteral("Pebble"));
+
+    Box box;
+    answerBox(f.w, QMessageBox::No, &box);
+    press(f.dock->grid(), Qt::Key_Backspace);
+    REQUIRE(box.ran);
+    CHECK(box.defaultButton == QMessageBox::No);
+    CHECK(box.text.startsWith(QStringLiteral("Remove the stamp Pebble (")));
+    CHECK(fs::exists(pebble));
+
+    answerBox(f.w, QMessageBox::Yes, &box);
+    press(f.dock->grid(), Qt::Key_Backspace);
+    REQUIRE(box.ran);
+    CHECK_FALSE(fs::exists(pebble));
+    CHECK(f.trashed.size() == 2);
+    CHECK(status(f.w).startsWith(QStringLiteral("Moved ")));
+
+    // a bundled stamp: no question, nothing removed
+    pickCategory(f.dock, QStringLiteral("sky"));
+    pickStamp(f.dock, QStringLiteral("Small star"));
+    answerBox(f.w, QMessageBox::Yes, &box);
+    press(f.dock->grid(), Qt::Key_Backspace);
+    CHECK_FALSE(box.ran);
+    CHECK(f.trashed.size() == 2);
+    CHECK(status(f.w).contains(QStringLiteral("bundled")));
+    CHECK(f.dock->shownNames() == QStringList{QStringLiteral("Small star")});
+
+    // a modifier is not the key
+    pickCategory(f.dock, QStringLiteral("Rocks"));
+    saveStamp(f.w, QStringLiteral("Flint"), QStringLiteral("Rocks"));
+    pickStamp(f.dock, QStringLiteral("Flint"));
+    answerBox(f.w, QMessageBox::Yes, &box);
+    QKeyEvent shifted(QEvent::KeyPress, Qt::Key_Backspace, Qt::ShiftModifier);
+    QApplication::sendEvent(f.dock->grid(), &shifted);
+    CHECK_FALSE(box.ran);
+    CHECK(fs::exists(f.userPath() / "rocks" / "flint.ans"));
 }
