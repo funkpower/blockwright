@@ -208,6 +208,40 @@ TEST_CASE("the recent list keeps the last ten, newest first, each once", "[start
     }
 }
 
+TEST_CASE("a file reached through a symlinked folder is one recent entry", "[start-screen][recent]") {
+    clearRecent();
+    QTemporaryDir tmp;
+    REQUIRE(tmp.isValid());
+    REQUIRE(QDir(tmp.path()).mkdir(QStringLiteral("art")));
+    QFile f(tmp.filePath(QStringLiteral("art/x.ans")));
+    REQUIRE(f.open(QIODevice::WriteOnly));
+    f.write("x");
+    f.close();
+    if (!QFile::link(tmp.filePath(QStringLiteral("art")), tmp.filePath(QStringLiteral("link"))))
+        SKIP("symlinks can't be created here");
+    const QString real = tmp.filePath(QStringLiteral("art/x.ans"));
+    const QString viaLink = tmp.filePath(QStringLiteral("link/x.ans"));
+
+    addRecentFile(real);
+    addRecentFile(viaLink);
+    // one entry, showing the path last opened
+    CHECK(recentFiles() == QStringList{viaLink});
+
+    SECTION("remove matches through the link too") {
+        removeRecentFile(real);
+        CHECK(recentFiles().isEmpty());
+    }
+    SECTION("a missing file falls back to its absolute path") {
+        const QString gone = tmp.filePath(QStringLiteral("link/gone.ans"));
+        addRecentFile(gone);
+        addRecentFile(tmp.filePath(QStringLiteral("link/./gone.ans")));
+        CHECK(recentFiles() == QStringList{gone, viaLink});
+        // a different absolute path is a different entry
+        addRecentFile(tmp.filePath(QStringLiteral("art/gone.ans")));
+        CHECK(recentFiles().size() == 3);
+    }
+}
+
 TEST_CASE("opening and saving put the file first in the recent list", "[start-screen][recent]") {
     clearRecent();
     QTemporaryDir tmp;

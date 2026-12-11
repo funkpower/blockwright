@@ -13,6 +13,14 @@ const QString kKey = QStringLiteral("recent/files");
 
 QString normalized(const QString& path) { return QDir::cleanPath(QFileInfo(path).absoluteFilePath()); }
 
+// What entries are compared by: the canonical path when the file exists
+// (links resolved), else the absolute path.
+QString key(const QString& path) {
+    const QFileInfo fi(path);
+    const QString c = fi.canonicalFilePath();
+    return c.isEmpty() ? QDir::cleanPath(fi.absoluteFilePath()) : c;
+}
+
 void store(const QStringList& list) { appSettings()->setValue(kKey, list); }
 
 } // namespace
@@ -30,7 +38,8 @@ void addRecentFile(const QString& path) {
         return;
     const QString p = normalized(path);
     QStringList list = recentFiles();
-    list.removeAll(p);
+    const QString k = key(p);
+    list.removeIf([&](const QString& e) { return key(e) == k; });
     list.prepend(p);
     while (list.size() > kRecentLimit)
         list.removeLast();
@@ -39,7 +48,8 @@ void addRecentFile(const QString& path) {
 
 void removeRecentFile(const QString& path) {
     QStringList list = recentFiles();
-    if (list.removeAll(path) || list.removeAll(normalized(path)))
+    const QString k = key(path);
+    if (list.removeIf([&](const QString& e) { return key(e) == k; }))
         store(list);
 }
 

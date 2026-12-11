@@ -15,10 +15,13 @@ inline constexpr int kRecentLimit = 10;
 // whatever a hand-edited settings file holds. A path that no longer exists
 // is still listed (the start screen shows it disabled).
 QStringList recentFiles();
-// Puts `path` (made absolute and clean) first, taking it out from further
-// down and dropping what falls past kRecentLimit.
+// Puts `path` (made absolute and clean, as opened) first, taking out any entry
+// for the same file from further down and dropping what falls past
+// kRecentLimit. Entries are the same file when their canonical paths match
+// (so a symlinked folder doesn't list a file twice), or, for a file that no
+// longer exists, their absolute paths.
 void addRecentFile(const QString& path);
-// Takes `path` out of the list.
+// Takes the entry for the same file as `path` out of the list.
 void removeRecentFile(const QString& path);
 
 } // namespace bw
