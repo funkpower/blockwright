@@ -92,9 +92,11 @@ NewSceneDialog::NewSceneDialog(QWidget* parent) : QDialog(parent) {
 
     connect(time_, &QComboBox::currentIndexChanged, this, &NewSceneDialog::timeChanged);
     connect(rows_, &QSpinBox::valueChanged, this, &NewSceneDialog::rowsChanged);
-    connect(horizon_, &QSpinBox::valueChanged, this, [this] {
-        if (!settingHorizon_)
+    connect(horizon_, &QSpinBox::valueChanged, this, [this](int v) {
+        if (!settingHorizon_) {
             horizonSet_ = true;
+            horizonWanted_ = v;
+        }
     });
     for (QCheckBox* box : {sky_, sunMoon_, stars_, mountains_, treeLines_, ground_, water_, smoke_, fire_, figures_})
         connect(box, &QCheckBox::toggled, this, &NewSceneDialog::refresh);
@@ -133,8 +135,9 @@ void NewSceneDialog::rowsChanged() {
     const int rows = rows_->value();
     settingHorizon_ = true;
     horizon_->setRange(1, rows - 1);
-    if (!horizonSet_)
-        horizon_->setValue(sceneStarter::defaultHorizon(rows));
+    // The user's horizon is kept in horizonWanted_ and only the box is
+    // clamped: typing 40 passes through 4, and an arrow can step down and back.
+    horizon_->setValue(horizonSet_ ? std::min(horizonWanted_, rows - 1) : sceneStarter::defaultHorizon(rows));
     settingHorizon_ = false;
 
     // The starter refuses figures under 7 rows; don't offer them, so the

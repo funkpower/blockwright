@@ -239,6 +239,39 @@ TEST_CASE("under 7 rows the Standing figures box is off, disabled and says why",
     CHECK(d.figuresCheck()->isEnabled());
 }
 
+TEST_CASE("a horizon the user set survives typing a row count through a small one", "[new-scene]") {
+    NewSceneDialog d;
+    d.horizonBox()->setValue(20);
+    // typing 40 passes through 4
+    d.rowsBox()->setValue(4);
+    CHECK(d.horizonBox()->value() == 3);
+    d.rowsBox()->setValue(40);
+    CHECK(d.horizonBox()->value() == 20);
+    CHECK(d.options().horizon == 20);
+}
+
+TEST_CASE("an arrow down to a small row count and back restores the user's horizon", "[new-scene]") {
+    NewSceneDialog d;
+    d.rowsBox()->setValue(30);
+    d.horizonBox()->setValue(20);
+    for (int r = 29; r >= 12; --r)
+        d.rowsBox()->setValue(r);
+    CHECK(d.horizonBox()->value() == 11);
+    for (int r = 13; r <= 30; ++r)
+        d.rowsBox()->setValue(r);
+    CHECK(d.horizonBox()->value() == 20);
+}
+
+TEST_CASE("a horizon set while the rows clamp it wins over the earlier one", "[new-scene]") {
+    NewSceneDialog d;
+    d.horizonBox()->setValue(20);
+    d.rowsBox()->setValue(12);
+    CHECK(d.horizonBox()->value() == 11);
+    d.horizonBox()->setValue(6);
+    d.rowsBox()->setValue(40);
+    CHECK(d.horizonBox()->value() == 6);
+}
+
 TEST_CASE("OK opens an untitled, unmodified scene of generator layers and asks nothing", "[new-scene]") {
     BundledCli cli;
     MainWindow w;

@@ -63,6 +63,8 @@ private:
     QDialogButtonBox* buttons_ = nullptr;
     // The horizon follows the rows until the user sets it.
     bool horizonSet_ = false;
+    // The horizon the user set, kept while the rows are too few to show it.
+    int horizonWanted_ = 0;
     // The user's Standing figures tick, kept while the rows are too few for it.
     bool figuresWanted_ = false;
     bool settingHorizon_ = false;
