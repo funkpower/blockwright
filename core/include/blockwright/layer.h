@@ -162,6 +162,12 @@ struct Layer {
 // A transparent cell: what a new layer is made of.
 Cell transparentCell();
 
+// A layer's name as the editor takes it (Document::renameLayer): UTF-8 with
+// the whitespace at either end dropped (QString::trimmed). Empty when nothing
+// else is left, a name the editor and a steps file both refuse (#691). The
+// replay compares layer names through it too.
+std::string trimmedLayerName(const std::string& name);
+
 // A layer of `kind`, width by height transparent cells, at (x, y). Its id is
 // 0 until a stack adds it.
 Layer makeLayer(LayerKind kind, int width, int height, std::string name = {}, int x = 0, int y = 0);

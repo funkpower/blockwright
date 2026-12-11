@@ -5,6 +5,7 @@
 #include "blockwright/cp437.h"
 #include "blockwright/frame.h"
 #include "blockwright/face.h"
+#include "blockwright/layer.h"
 #include "blockwright/library.h"
 #include "blockwright/project.h"
 #include "blockwright/tdf.h"
@@ -833,12 +834,17 @@ Step readStep(const QJsonValue& v, int number) {
     if (st.action == "setActiveLayer") {
         if (!o.contains("layer"))
             fail(where, "setActiveLayer needs \"layer\", a layer's name");
-        st.layer = stringOf(where, "layer", o["layer"]);
+        // trimmed, as a name the editor sets is (trimmedLayerName)
+        st.layer = trimmedLayerName(stringOf(where, "layer", o["layer"]));
+        if (st.layer.empty())
+            fail(where, "\"layer\" is blank: a layer's name has more than spaces");
     }
     if (o.contains("rename")) {
-        st.rename = stringOf(where, "rename", o["rename"]);
+        // Rename Layer trims the name and refuses a blank one
+        // (Document::renameLayer)
+        st.rename = trimmedLayerName(stringOf(where, "rename", o["rename"]));
         if (st.rename->empty())
-            fail(where, "\"rename\" is empty");
+            fail(where, "\"rename\" is blank: the editor refuses a layer name of only spaces");
     }
     if (o.contains("visible"))
         st.visible = boolOf(where, "visible", o["visible"]);

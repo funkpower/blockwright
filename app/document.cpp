@@ -1613,11 +1613,11 @@ void Document::putGenerator(LayerId id, const std::optional<std::string>& params
 
 bool Document::renameLayer(LayerId id, const QString& name) {
     const Layer* l = stack_.find(id);
-    const QString trimmed = name.trimmed();
-    if (!l || trimmed.isEmpty())
+    std::string trimmed = trimmedLayerName(name.toStdString());
+    if (!l || trimmed.empty())
         return false;
     LayerProperties p = l->props;
-    p.name = trimmed.toStdString();
+    p.name = std::move(trimmed);
     return setLayerProperties(id, p, tr("Rename Layer"));
 }
 

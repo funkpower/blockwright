@@ -603,12 +603,16 @@ void saveToLibrary(State& s, const Step& step, Outcome& out) {
     s.saved.push_back({steps::stepLabel(step), step.stamp, std::move(files), inCollection ? step.category : std::string()});
 }
 
+// The layer a step names, its name and the step's both trimmed
+// (trimmedLayerName). The editor lets two layers share a name; a steps file
+// addresses layers by name, so a name more than one layer has stops it.
 Layer* layerNamed(State& s, const Step& step, const std::string& name) {
     Layer* found = nullptr;
     for (std::size_t i = 0; i < s.stack().size(); ++i)
-        if (s.stack()[i].props.name == name) {
+        if (trimmedLayerName(s.stack()[i].props.name) == name) {
             if (found)
-                fail(step, "two layers are named \"" + name + "\"");
+                fail(step, "\"" + name + "\" matches more than one layer: a steps file names a layer by its name, "
+                           "so it can't tell them apart");
             found = &s.stack()[i];
         }
     if (!found)
@@ -1492,7 +1496,7 @@ void step(State& s, const Step& st, Outcome& out) {
         const LayerKind kind = a == "newPixelLayer" ? LayerKind::Pixels : LayerKind::Cells;
         if (st.rename)
             for (const Layer& l : s.stack().layers())
-                if (l.props.name == *st.rename)
+                if (trimmedLayerName(l.props.name) == *st.rename)
                     fail(st, "a layer is already named \"" + *st.rename + "\"");
         Layer layer = makeLayer(kind, s.width(), s.height(), st.rename ? *st.rename : freeLayerName(s));
         s.active = s.stack().add(std::move(layer), s.index() + 1);
@@ -1513,9 +1517,9 @@ void step(State& s, const Step& st, Outcome& out) {
         s.active = layerNamed(s, st, st.layer)->props.id;
     } else if (a == "layerProperties") {
         Layer& l = s.layer();
-        if (st.rename && *st.rename != l.props.name)
+        if (st.rename && *st.rename != trimmedLayerName(l.props.name))
             for (const Layer& other : s.stack().layers())
-                if (other.props.name == *st.rename)
+                if (trimmedLayerName(other.props.name) == *st.rename)
                     fail(st, "a layer is already named \"" + *st.rename + "\"");
         if (st.rename)
             l.props.name = *st.rename;

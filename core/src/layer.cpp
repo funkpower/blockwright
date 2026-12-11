@@ -4,6 +4,8 @@
 #include "blockwright/ramp.h"
 #include "blockwright/style_draw.h"
 
+#include <QString>
+
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -171,6 +173,8 @@ Cell transparentCell() {
     c.transparent = true;
     return c;
 }
+
+std::string trimmedLayerName(const std::string& name) { return QString::fromStdString(name).trimmed().toStdString(); }
 
 Layer makeLayer(LayerKind kind, int width, int height, std::string name, int x, int y) {
     Layer l;

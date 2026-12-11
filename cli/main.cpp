@@ -1266,7 +1266,9 @@ mouse button (default left).
                  "locked", "alphaLocked", "mode": normal|charsOnly|
                  coloursOnly (refused on a pixels layer, as the Layers
                  dock disables its Mode items there); bakeLayer, no keys:
-                 Layer > Bake Layer
+                 Layer > Bake Layer; a layer name is trimmed as Rename
+                 Layer trims it, a blank one is refused, and a name
+                 more than one layer has stops the replay
   document       documentSettings with at least one of "ice": bool (View >
                  iCE Colours), "letterSpacing9": bool (View > 9 px Letter
                  Spacing; a SAUCE record it makes is dated as a capture's

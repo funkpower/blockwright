@@ -4003,6 +4003,62 @@ TEST_CASE("the Windows write probe retries a taken name and counts only a probe 
     }
 }
 
+TEST_CASE("replay names layers as the editor does: trimmed, never blank (#691)", "[replay][layers]") {
+    // the issue's repro: " x " is stored as x, and a later step finds it by x
+    const auto out = blank(R"({"name": "a", "action": "newCellsLayer", "rename": " ink "},
+                              {"name": "b", "action": "layerProperties", "rename": " x "},
+                              {"name": "c", "action": "newPixelLayer", "rename": "dots"},
+                              {"name": "d", "action": "setActiveLayer", "layer": "x"},
+                              {"name": "e", "action": "keyboard", "at": [1, 1], "text": "q"})");
+    CHECK(layerNames(out.captures[0].project)[1] == "ink");
+    const project::Project& p = out.captures.back().project;
+    const auto names = layerNames(p);
+    REQUIRE(names.size() == 3);
+    CHECK(names[1] == "x");
+    CHECK(names[2] == "dots");
+    CHECK(layerNamed(p, "x").cells.at(1, 1).ch == U'q');
+
+    // a blank name stops the file, naming the step
+    CHECK_THROWS_WITH(blank(R"({"name": "a", "action": "newCellsLayer", "rename": "   "})"),
+                      ContainsSubstring("step 1 (a): \"rename\" is blank"));
+    CHECK_THROWS_WITH(blank(R"({"name": "a", "action": "layerProperties", "rename": " "})"),
+                      ContainsSubstring("step 1 (a): \"rename\" is blank"));
+
+    // a trimmed name another layer has is a duplicate the replay refuses
+    CHECK_THAT(onBlank(R"({"name": "a", "action": "newCellsLayer", "rename": "ink"},
+                          {"name": "b", "action": "newCellsLayer", "rename": " ink "})"),
+               ContainsSubstring("step 2 (b): a layer is already named \"ink\""));
+}
+
+TEST_CASE("a layer name more than one layer has stops the replay, naming the step (#691)", "[replay][layers]") {
+    // the editor lets two layers share a name; a steps file can't tell them apart
+    project::Project twice = patterned();
+    twice.layers.add(patternLayer("ink", U'A'));
+    twice.layers.add(patternLayer("ink", U'K'));
+    CHECK(refusedOnPattern(R"({"name": "a", "action": "selectAll"},
+                              {"name": "use", "action": "setActiveLayer", "layer": "ink"})",
+                           twice) ==
+          "step 2 (use): \"ink\" matches more than one layer: a steps file names a layer by its name, so it can't "
+          "tell them apart");
+
+    // compared trimmed: a stored " ink " and "ink" are the same name to a step
+    project::Project spaced = patterned();
+    spaced.layers.add(patternLayer(" ink ", U'A'));
+    spaced.layers.add(patternLayer("ink", U'K'));
+    CHECK_THAT(refusedOnPattern(R"({"name": "use", "action": "setActiveLayer", "layer": "ink"})", spaced),
+               ContainsSubstring("step 1 (use): \"ink\" matches more than one layer"));
+
+    // one stored with spaces is found by its trimmed name, and a step that
+    // names neither duplicate runs
+    project::Project one = patterned();
+    one.layers.add(patternLayer(" ink ", U'A'));
+    const auto out = onPattern(R"({"name": "use", "action": "setActiveLayer", "layer": "ink"},
+                                  {"name": "hide", "action": "layerProperties", "visible": false})",
+                               one);
+    CHECK_FALSE(out.captures.back().project.layers.layers()[1].props.visible);
+    CHECK_NOTHROW(onPattern(R"({"name": "use", "action": "setActiveLayer", "layer": "Background"})", twice));
+}
+
 TEST_CASE("steps: documentSettings sets the target, IRC colours, iCE and 9 px spacing, and a setting already held changes "
           "nothing (#608)",
           "[replay][settings]") {

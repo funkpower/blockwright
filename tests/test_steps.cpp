@@ -1386,3 +1386,26 @@ TEST_CASE("a blank start, a crop's cells and scrollTo take the canvas limits (#6
     CHECK_THAT(refusal(script(R"({"name": "b", "action": "view", "scrollTo": [400, 0]})")),
                ContainsSubstring("scrollTo x"));
 }
+
+TEST_CASE("a layer name in a steps file is trimmed and a blank one refused, as Rename Layer does (#691)",
+          "[steps][layers]") {
+    // the issue's names: surrounding spaces dropped, as Document::renameLayer drops them
+    const steps::Script s = steps::parse(script(R"({"name": "a", "action": "newCellsLayer", "rename": " x "},
+                                                   {"name": "b", "action": "layerProperties", "rename": "\t y z \n"},
+                                                   {"name": "c", "action": "setActiveLayer", "layer": "  x  "})"));
+    REQUIRE(s.steps.size() == 3);
+    CHECK(s.steps[0].rename == "x");
+    CHECK(s.steps[1].rename == "y z");
+    CHECK(s.steps[2].layer == "x");
+
+    // a name of only spaces is refused, naming the step and the key
+    CHECK(refusal(script(R"({"name": "a", "action": "newCellsLayer", "rename": "   "})")) ==
+          "step 1 (a): \"rename\" is blank: the editor refuses a layer name of only spaces");
+    CHECK(refusal(script(R"({"name": "a", "action": "selectAll"},
+                            {"name": "b", "action": "layerProperties", "rename": "\t"})")) ==
+          "step 2 (b): \"rename\" is blank: the editor refuses a layer name of only spaces");
+    CHECK(refusal(script(R"({"name": "a", "action": "newPixelLayer", "rename": ""})")) ==
+          "step 1 (a): \"rename\" is blank: the editor refuses a layer name of only spaces");
+    CHECK(refusal(script(R"({"name": "go", "action": "setActiveLayer", "layer": "  "})")) ==
+          "step 1 (go): \"layer\" is blank: a layer's name has more than spaces");
+}
