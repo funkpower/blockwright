@@ -2184,3 +2184,143 @@ TEST_CASE("a float on a live Text layer is refused for the layer's reason, not l
     CHECK(!s->floating());
     CHECK(d->canvas() == canvas);
 }
+
+TEST_CASE("face picker previews are drawn in the current text style", "[app][text][face]") {
+    FacePicker picker(bundledFaceEntries());
+    picker.resize(400, 300);
+    picker.show();
+    QCoreApplication::processEvents();
+    auto first = [&] {
+        const QVariant v = picker.list()->model()->data(picker.list()->model()->index(0, 0), Qt::DecorationRole);
+        return qvariant_cast<QIcon>(v).pixmap(QSize(112, 32)).toImage();
+    };
+    const QImage plain = first();
+    REQUIRE(!plain.isNull());
+    const int builtPlain = picker.previewsBuilt();
+    CHECK(builtPlain > 0);
+
+    PreviewStyle ps;
+    ps.style = TextStyle{};
+    ps.style->effects = {Effect{true, PlateEffect{Blue, 1}}, Effect{true, FillEffect{FillMode::Flat, Yellow, "fire"}}};
+    picker.setPreviewStyle(ps);
+    const QImage styled = first();
+    REQUIRE(!styled.isNull());
+    CHECK(styled != plain);
+    CHECK(picker.previewsBuilt() > builtPlain);
+
+    // a colour change alone changes the preview
+    PreviewStyle red = ps;
+    red.style = std::nullopt;
+    red.colour = Red;
+    picker.setPreviewStyle(red);
+    const QImage redImg = first();
+    CHECK(redImg != plain);
+    CHECK(redImg != styled);
+
+    // back to the plain style: the cached plain preview is reused
+    const int built = picker.previewsBuilt();
+    picker.setPreviewStyle(PreviewStyle{});
+    CHECK(first() == plain);
+    CHECK(picker.previewsBuilt() == built);
+}
+
+TEST_CASE("face picker previews follow the text layer's style, iCE and the active layer through Tool Options",
+          "[app][text][face]") {
+    MainWindow w;
+    Document* d = w.document();
+    makeText(w, QStringLiteral("ab"));
+    const LayerId plainLayer = d->activeLayer();
+    TextOptions* o = w.toolOptions()->textOptions();
+    REQUIRE(o);
+    FacePicker* picker = o->facePicker();
+    auto first = [&] {
+        QAbstractItemModel* m = picker->list()->model();
+        return qvariant_cast<QIcon>(m->data(m->index(0, 0), Qt::DecorationRole)).pixmap(QSize(112, 32)).toImage();
+    };
+    const QImage plain = first();
+    REQUIRE(!plain.isNull());
+    CHECK(!picker->previewStyle().style);
+
+    // a style put on the layer (as the Layer Style dialog and the library do)
+    TextStyle style;
+    style.effects = {Effect{true, PlateEffect{LightBlue, 1}}, Effect{true, FillEffect{FillMode::Rows, Yellow, "fire"}}};
+    {
+        TextSource s;
+        s.text = U"Abc";
+        const std::vector<FaceEntry> faces = bundledFaceEntries();
+        const Face* face = faces.front().resolvedFace();
+        REQUIRE(face);
+        REQUIRE(renderStyledText(s, style, *face, true).cells != renderStyledText(s, style, *face, false).cells);
+    }
+    LayerProperties p = d->active()->props;
+    p.style = style;
+    REQUIRE(d->setLayerProperties(plainLayer, p, QStringLiteral("Layer Style")));
+    REQUIRE(picker->previewStyle().style == style);
+    const QImage styled = first();
+    CHECK(styled != plain);
+
+    // an iCE toggle (View > iCE Colours) redraws them
+    REQUIRE(d->format().ice);
+    REQUIRE(d->setIce(false));
+    CHECK(!picker->previewStyle().ice);
+    const QImage blink = first();
+    CHECK(blink != styled);
+    d->undoStack()->undo();
+    CHECK(picker->previewStyle().ice);
+    CHECK(first() == styled);
+
+    // another text layer, with no style, and back
+    click(w.canvasView(), 40, 15);
+    type(w.canvasView(), QStringLiteral("Z"));
+    const LayerId other = d->activeLayer();
+    REQUIRE(other != plainLayer);
+    CHECK(!picker->previewStyle().style);
+    CHECK(first() == plain);
+    REQUIRE(d->setActiveLayer(plainLayer));
+    CHECK(picker->previewStyle().style == style);
+    CHECK(first() == styled);
+    REQUIRE(d->setActiveLayer(other));
+    CHECK(!picker->previewStyle().style);
+    CHECK(first() == plain);
+
+    // the colour box
+    REQUIRE(d->setActiveLayer(plainLayer));
+    const int built = picker->previewsBuilt();
+    o->colourBox()->setCurrentIndex(o->colourBox()->findData(int(Red)));
+    CHECK(picker->previewStyle().colour == Red);
+    d->undoStack()->undo();
+    CHECK(picker->previewStyle().colour == 7);
+    CHECK(first() == styled);
+    CHECK(picker->previewsBuilt() == built);
+}
+
+TEST_CASE("face picker search and type-ahead with a style set build no previews", "[app][text][face]") {
+    FacePicker picker(bundledFaceEntries());
+    PreviewStyle ps;
+    ps.style = TextStyle{};
+    ps.style->effects = {Effect{true, PlateEffect{Blue, 1}}};
+    ps.colour = Red;
+    picker.setPreviewStyle(ps);
+    picker.setText(U"Abc");
+    picker.searchField()->setText(QStringLiteral("vga"));
+    picker.searchField()->clear();
+    CHECK(picker.previewsBuilt() == 0);
+}
+
+TEST_CASE("a face picker preview whose style can't be drawn falls back to the plain sample", "[app][text][face]") {
+    FacePicker picker(bundledFaceEntries());
+    auto first = [&] {
+        QAbstractItemModel* m = picker.list()->model();
+        return qvariant_cast<QIcon>(m->data(m->index(0, 0), Qt::DecorationRole)).pixmap(QSize(112, 32)).toImage();
+    };
+    const QImage plain = first();
+    REQUIRE(!plain.isNull());
+    PreviewStyle ps;
+    ps.style = TextStyle{};
+    ps.style->effects = {Effect{true, FillEffect{FillMode::Rows, Yellow, "no-such-ramp"}}};
+    REQUIRE(textStyleProblem(*ps.style));
+    picker.setPreviewStyle(ps);
+    const QImage fallback = first();
+    REQUIRE(!fallback.isNull());
+    CHECK(fallback == plain);
+}

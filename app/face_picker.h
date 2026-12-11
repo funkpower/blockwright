@@ -11,6 +11,7 @@
 #include "blockwright/face.h"
 #include "blockwright/font_store.h"
 #include "blockwright/text_source.h"
+#include "blockwright/text_style.h"
 
 #include <QHash>
 #include <QCache>
@@ -19,6 +20,8 @@
 #include <QString>
 #include <QWidget>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +36,19 @@ namespace bw {
 // The bundled pixel faces, in face.h's order.
 std::vector<FaceEntry> bundledFaceEntries();
 
+// What the previews are drawn with (PLAN §15): the text layer's style, its
+// colour and big style, and the document's iCE setting. With no style and
+// the defaults a preview is the plain sample.
+struct PreviewStyle {
+    std::optional<TextStyle> style;
+    std::uint8_t colour = 7;
+    BigTextStyle bigStyle = BigTextStyle::None;
+    std::vector<std::uint8_t> bigColours;
+    bool ice = true;
+
+    bool operator==(const PreviewStyle&) const = default;
+};
+
 class FacePicker : public QWidget {
     Q_OBJECT
 public:
@@ -45,6 +61,11 @@ public:
     // The face picked; setting it emits nothing.
     const FaceRef& current() const { return current_; }
     void setCurrent(const FaceRef& ref);
+
+    // What the previews are drawn with. A change rebuilds only the previews
+    // painted afterwards; each style keeps its own cached previews.
+    const PreviewStyle& previewStyle() const { return previewStyle_; }
+    void setPreviewStyle(PreviewStyle style);
 
     // The text the marks are for.
     void setText(std::u32string text);
@@ -85,6 +106,8 @@ private:
     std::vector<FaceEntry> entries_;
     FaceRef current_;
     std::u32string text_;
+    PreviewStyle previewStyle_;
+    QString styleKey_;  // part of a preview's cache key
     QSet<QString> favourites_;
     mutable QCache<QString, QIcon> previews_{256};
     mutable QHash<int, QString> labels_;

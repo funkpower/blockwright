@@ -3,6 +3,7 @@
 #include "flow_row.h"
 #include "settings.h"
 
+#include "blockwright/library.h"
 #include "blockwright/render.h"
 #include "blockwright/text.h"
 
@@ -76,21 +77,35 @@ constexpr int kPreviewHeight = 32;
 constexpr int kPreviewWidth = 112;
 const std::u32string kSample = U"Abc";
 
-QIcon preview(const Face& face) {
+QIcon pixmapIcon(const Canvas& cells) {
+    const QImage img = renderCanvas(cells, 8);
+    return QIcon(QPixmap::fromImage(
+        img.scaled(QSize(kPreviewWidth, kPreviewHeight), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+}
+
+// The sample in `face` as the style says; a render that fails falls back to
+// the plain sample, so no entry is left blank.
+QIcon preview(const Face& face, const PreviewStyle& ps) {
     TextSource s;
     s.text = kSample;
+    s.colour = ps.colour;
+    s.bigStyle = ps.bigStyle;
+    s.bigColours = ps.bigColours;
     TextRender r;
     try {
-        r = renderText(s, face);
+        r = ps.style ? renderStyledText(s, *ps.style, face, ps.ice) : renderText(s, face);
     } catch (const TextError&) {
-        return {};
+        if (!ps.style)
+            return {};
+        try {
+            r = renderText(s, face);
+        } catch (const TextError&) {
+            return {};
+        }
     }
     if (r.cells.width() <= 0 || r.cells.height() <= 0)
         return {};
-    const QImage img = renderCanvas(r.cells, 8);
-    QPixmap pm = QPixmap::fromImage(img.scaled(QSize(kPreviewWidth, kPreviewHeight), Qt::KeepAspectRatio,
-                                               Qt::SmoothTransformation));
-    return QIcon(pm);
+    return pixmapIcon(r.cells);
 }
 
 QString charsOf(const std::u32string& chars) {
@@ -225,6 +240,31 @@ void FacePicker::setCurrent(const FaceRef& ref) {
     updateFavouriteButton();
 }
 
+void FacePicker::setPreviewStyle(PreviewStyle style) {
+    if (style == previewStyle_)
+        return;
+    previewStyle_ = std::move(style);
+    const PreviewStyle plain;
+    if (previewStyle_ == plain) {
+        styleKey_.clear();
+    } else {
+        library::TextStyleEntry e;
+        e.name = "preview";
+        e.category = "preview";
+        if (previewStyle_.style)
+            e.style = *previewStyle_.style;
+        styleKey_ = QString::fromStdString(library::textStyleEntryJson(e));
+        styleKey_ += QStringLiteral("|%1|%2|%3|%4|")
+                         .arg(previewStyle_.style.has_value())
+                         .arg(previewStyle_.colour)
+                         .arg(int(previewStyle_.bigStyle))
+                         .arg(previewStyle_.ice);
+        for (const auto c : previewStyle_.bigColours)
+            styleKey_ += QString::number(c) + QLatin1Char(',');
+    }
+    model_->refresh();
+}
+
 void FacePicker::setText(std::u32string text) {
     if (text == text_)
         return;
@@ -319,11 +359,11 @@ QVariant FacePicker::rowData(int row, int role) const {
     if (role == Qt::UserRole)
         return i;
     if (role == Qt::DecorationRole) {
-        const QString& key = keys_[i];
+        const QString key = styleKey_.isEmpty() ? keys_[i] : keys_[i] + QLatin1Char('\x1f') + styleKey_;
         if (const auto* icon = previews_.object(key))
             return *icon;
         const Face* face = e.resolvedFace();
-        auto* icon = new QIcon(face ? preview(*face) : QIcon());
+        auto* icon = new QIcon(face ? preview(*face, previewStyle_) : QIcon());
         const QIcon result = *icon;
         previews_.insert(key, icon);
         ++previewsBuilt_;

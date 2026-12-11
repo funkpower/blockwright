@@ -156,6 +156,7 @@ TextOptions::TextOptions(CanvasView* view, TextTool* tool, QWidget* parent)
             sync();
         });
     connect(doc, &Document::activeLayerChanged, this, &TextOptions::sync);
+    connect(doc, &Document::formatChanged, this, &TextOptions::sync);
     connect(tool_, &TextTool::spotChanged, this, &TextOptions::sync);
     connect(tool_, &TextTool::keptChanged, this, [this] {
         facesListed_ = false;
@@ -221,6 +222,17 @@ void TextOptions::sync() {
     const TextSource s = shown();
     picker_->setCurrent(s.face);
     picker_->setText(casedText(s));
+    {
+        const Layer* l = view_->document()->active();
+        PreviewStyle ps;
+        if (l && l->props.text && !tool_->spot())
+            ps.style = l->props.style;
+        ps.colour = s.colour;
+        ps.bigStyle = s.bigStyle;
+        ps.bigColours = s.bigColours;
+        ps.ice = view_->document()->format().ice;
+        picker_->setPreviewStyle(std::move(ps));
+    }
     case_->setCurrentIndex(case_->findData(int(s.textCase)));
     letterSpacing_->setValue(s.letterSpacing);
     lineSpacing_->setValue(s.lineSpacing);
