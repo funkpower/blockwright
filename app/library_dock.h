@@ -239,7 +239,8 @@ public:
     // collection, as a .prefab.json filed under its name (#587).
     bool addPrefabToCollection(const std::filesystem::path& prefabFile, const QString& collection, QString* error);
     // Adds each .ans of `files` (a folder: the .ans files in it and below)
-    // to the collection; how many were added. Each refused is listed in
+    // to the collection, and each .prefab.json as a smart prefab, checked as
+    // `library add` checks it (library::addPrefabFile); how many were added. Each refused is listed in
     // *failed as "<file>: <why>", and the rest are added. A collection
     // refused itself (not the user's, gone from the disk since the last
     // scan, or a user library that is the bundled one) adds nothing and

@@ -4555,3 +4555,87 @@ TEST_CASE("Backspace removes a selected user stamp as Delete does, and a bundled
     CHECK_FALSE(box.ran);
     CHECK(fs::exists(f.userPath() / "rocks" / "flint.ans"));
 }
+
+namespace {
+
+const char* const kDuskPrefab =
+    R"({"kind":"smart-prefab","name":"Dusk","category":"Skies","tags":[],"prefab":"sky","params":{"time":"dusk"}})";
+const char* const kUnknownKeyPrefab =
+    R"({"kind":"smart-prefab","name":"Evil","category":"Skies","tags":[],"prefab":"sky","params":{"time":"dusk"},"command":"sh -c id"})";
+
+} // namespace
+
+TEST_CASE("Add Files to Collection takes .prefab.json files, refusing what library add refuses (#600)",
+          "[library][collections][prefab]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Skies"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString good = putFile(src.path(), QStringLiteral("dusk.prefab.json"), kDuskPrefab);
+    const QString bad = putFile(src.path(), QStringLiteral("evil.prefab.json"), kUnknownKeyPrefab);
+
+    PickedDialog seen;
+    pickInFileDialog(f.w, good, QStringLiteral("Skies"), &seen);
+    f.dock->addFilesAction()->trigger();
+    CHECK(seen.fileDialog);
+    CHECK(seen.prompt);
+    CHECK(f.dock->findCollection(QStringLiteral("Skies"))->prefabs == 1);
+    CHECK(fs::exists(f.userPath() / "skies" / "dusk.prefab.json"));
+    CHECK(status(f.w) == QStringLiteral("Added 1 smart prefab to the collection \"Skies\""));
+
+    // the refusal is the one library::addPrefabFile gives the CLI
+    std::string cliWhy;
+    try {
+        library::addPrefabFile(f.userPath(), "Skies", bad.toStdString());
+    } catch (const library::LibraryError& e) {
+        cliWhy = e.what();
+    }
+    REQUIRE_FALSE(cliWhy.empty());
+    QStringList failed;
+    CHECK(f.dock->addFilesToCollection(QStringLiteral("Skies"), {bad}, &failed) == 0);
+    REQUIRE(failed.size() == 1);
+    INFO(failed[0].toStdString());
+    INFO(cliWhy);
+    CHECK(failed[0] == bad + QStringLiteral(": ") + QString::fromStdString(cliWhy));
+    CHECK(f.dock->findCollection(QStringLiteral("Skies"))->prefabs == 1);
+    CHECK_FALSE(fs::exists(f.userPath() / "skies" / "evil.prefab.json"));
+}
+
+TEST_CASE("Add Files takes a .prefab.json with its suffix in any case, beside .ans files (#600)",
+          "[library][collections][prefab]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Skies"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString upper = putFile(src.path(), QStringLiteral("dusk.PREFAB.JSON"), kDuskPrefab);
+    const QString art = putFile(src.path(), QStringLiteral("a.ans"), "aa");
+    QStringList failed;
+    CHECK(f.dock->addFilesToCollection(QStringLiteral("Skies"), {upper, art}, &failed) == 2);
+    CHECK(failed.isEmpty());
+    CHECK(f.dock->findCollection(QStringLiteral("Skies"))->prefabs == 1);
+    CHECK(f.dock->findCollection(QStringLiteral("Skies"))->stamps == 1);
+    CHECK(status(f.w) == QStringLiteral("Added 1 stamp and 1 smart prefab to the collection \"Skies\""));
+}
+
+TEST_CASE("Dropping .prefab.json files on a collection adds them, refusing an unknown key (#600)",
+          "[library][collections][drop][prefab]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Skies"));
+    QTemporaryDir src;
+    REQUIRE(src.isValid());
+    const QString good = putFile(src.path(), QStringLiteral("dusk.Prefab.Json"), kDuskPrefab);
+    const QString bad = putFile(src.path(), QStringLiteral("evil.prefab.json"), kUnknownKeyPrefab);
+
+    std::unique_ptr<QMimeData> mime(fileUrls({good}));
+    CHECK(dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Skies"))));
+    CHECK(f.dock->findCollection(QStringLiteral("Skies"))->prefabs == 1);
+    CHECK(status(f.w) == QStringLiteral("Added 1 smart prefab to the collection \"Skies\""));
+
+    mime.reset(fileUrls({bad}));
+    std::vector<Box> boxes;
+    answerBoxes(f.w, {QMessageBox::Ok}, &boxes, [&] {
+        dropOn(f.dock->categoryList()->viewport(), mime.get(), categoryPos(f.dock, QStringLiteral("Skies")));
+    });
+    CHECK(f.dock->findCollection(QStringLiteral("Skies"))->prefabs == 1);
+    CHECK(status(f.w).contains(QStringLiteral("1 file refused")));
+}

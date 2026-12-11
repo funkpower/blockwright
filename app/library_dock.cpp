@@ -627,7 +627,7 @@ void LibraryDock::createActions() {
                                tr("Delete the collection picked in the category list and every stamp in it"),
                                &LibraryDock::askDeleteCollection);
     addFiles_ = action(tr("Add &Files to Collection..."), "addFilesToLibraryCollection",
-                       tr("Add .ans files from disk to one of your collections as stamps"),
+                       tr("Add .ans and .prefab.json files from disk to one of your collections"),
                        &LibraryDock::askAddFiles);
     addFolder_ = action(tr("Add Fol&der to Collection..."), "addFolderToLibraryCollection",
                         tr("Add the .ans files in a folder on disk to one of your collections as stamps"),
@@ -922,6 +922,32 @@ int LibraryDock::addFilesToCollection(const QString& collection, const QStringLi
     }
     if (!findCollection(collection))
         return refuseAll(tr("\"%1\" is not one of your collections").arg(collection), paths.size());
+    // Smart prefabs (.prefab.json, any case) go in one by one through the
+    // CLI's own check (library::addPrefabFile: the kind must be a built-in
+    // one, so the generator command never comes from the file, and an
+    // unknown key is refused); the art goes through addStamps below.
+    int added = 0;
+    int prefabsAdded = 0;
+    {
+        QStringList artPaths;
+        std::vector<std::filesystem::path> art;
+        for (qsizetype i = 0; i < qsizetype(list.size()); ++i) {
+            if (!library::isPrefabName(list[std::size_t(i)])) {
+                artPaths << paths[i];
+                art.push_back(list[std::size_t(i)]);
+                continue;
+            }
+            try {
+                library::addPrefabFile(user_, collection.toStdString(), list[std::size_t(i)]);
+                ++added;
+                ++prefabsAdded;
+            } catch (const std::exception& e) {
+                failed->push_back(tr("%1: %2").arg(paths[i], errorText(e)));
+            }
+        }
+        paths = artPaths;
+        list = std::move(art);
+    }
     // One scan for the lot (library::addStamps). A batch that takes a while
     // shows its progress, keeping the window painted, and Cancel stops it
     // between files.
@@ -942,7 +968,6 @@ int LibraryDock::addFilesToCollection(const QString& collection, const QStringLi
         // the bundled library) before it tries any file
         return refuseAll(errorText(e), paths.size());
     }
-    int added = 0;
     for (std::size_t i = 0; i < outcomes.size(); ++i) {
         if (outcomes[i].added)
             ++added;
@@ -952,8 +977,12 @@ int LibraryDock::addFilesToCollection(const QString& collection, const QStringLi
     const int notTried = int(list.size() - outcomes.size());
     const bool cancelled = progress.wasCanceled() && notTried > 0;
     rescan();
-    QString text = tr("Added %1 to the collection \"%2\"").arg(plural(added, tr("%n stamp"), tr("%n stamps")),
-                                                                collection);
+    const int stampsAdded = added - prefabsAdded;
+    QString what = plural(stampsAdded, tr("%n stamp"), tr("%n stamps"));
+    if (prefabsAdded > 0)
+        what = stampsAdded > 0 ? tr("%1 and %2").arg(what, plural(prefabsAdded, tr("%n smart prefab"), tr("%n smart prefabs")))
+                               : plural(prefabsAdded, tr("%n smart prefab"), tr("%n smart prefabs"));
+    QString text = tr("Added %1 to the collection \"%2\"").arg(what, collection);
     if (!failed->isEmpty())
         text += tr("; %1 refused").arg(plural(int(failed->size()), tr("%n file"), tr("%n files")));
     if (cancelled)
@@ -1126,7 +1155,7 @@ void LibraryDock::askDeleteCollection() {
 
 void LibraryDock::askAddFiles() {
     const QStringList files = QFileDialog::getOpenFileNames(this, tr("Add Files to Collection"), QString(),
-                                                            tr("ANSI art (*.ans *.ANS);;All files (*)"));
+                                                            tr("ANSI art and smart prefabs (*.ans *.ANS *.prefab.json);;All files (*)"));
     addPicked(tr("Add Files to Collection"), files);
 }
 
