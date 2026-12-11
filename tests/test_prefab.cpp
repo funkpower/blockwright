@@ -617,6 +617,25 @@ TEST_CASE("smoke lints clean in a strong drift, tall on a big layer; fire clean 
     }
 }
 
+TEST_CASE("a fire wider than its layer is the layer's width, with no gap or wide rung", "[prefab][fire][lint]") {
+    // the layer's edge used to cut a wider flame, and narrowing its wide rungs
+    // then opened a one-cell break (#652)
+    for (const bool ice : {false, true})
+        for (const int w : {40, 80})
+            for (const int width : {w + 1, 150, 198, 400})
+                for (int seed = 0; seed < 12; ++seed) {
+                    const std::string wide = R"({"seed": )" + std::to_string(seed) + R"(, "height": 100, "width": )" + std::to_string(width) + "}";
+                    const std::string fit = R"({"seed": )" + std::to_string(seed) + R"(, "height": 100, "width": )" + std::to_string(w) + "}";
+                    INFO("layer " << w << "x25, ice " << ice << ", " << wide);
+                    const std::string ans = prefab::renderAns("fire", input(w, 25, wide, ice));
+                    CHECK(ans == prefab::renderAns("fire", input(w, 25, fit, ice)));
+                    for (const std::string& f : cliLint(parseAnsi(ans)))
+                        CHECK(f.find(" gap ") == std::string::npos);
+                    for (const std::string& f : cliLint(parseAnsi(ans)))
+                        CHECK(f.find("wide-rung") == std::string::npos);
+                }
+}
+
 TEST_CASE("figures one column apart's worth of spacing lint clean at every scale", "[prefab][figures][lint]") {
     struct Case {
         int w, h;

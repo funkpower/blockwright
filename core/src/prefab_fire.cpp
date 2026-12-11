@@ -19,12 +19,16 @@ namespace bw::prefab::detail {
 // (the city-block distance to the nearest cell outside the flame, the
 // layer's bottom not an edge), up to the ramp's top: the core, low and in
 // the middle, is the hottest.
+// A `width` past the layer's is the layer's: the flame fills the layer from
+// edge to edge, its arch and tongues drawn across that width, not a wider
+// flame cut off at the layer's sides (whose cut leaves wide rungs, and the
+// steps that narrow them open breaks, that nothing after can close).
 Canvas fire(const Input& in) {
     const Ramp ramp = rampParam(in, "ramp");
     const std::uint64_t seed = mix64(std::uint64_t(std::int64_t(intParam(in, "seed"))));
-    const int width = intParam(in, "width");
     const int rows = std::min(intParam(in, "height"), in.height);
     const int w = in.width, h = in.height;
+    const int width = std::min(intParam(in, "width"), w);
     const int left = (w - width) / 2;
 
     std::vector<int> tall(std::size_t(width), 0);
