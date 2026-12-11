@@ -9,7 +9,10 @@ The expected file is JSON: {"align": "left"|"center", "rows": [[cell...]...]},
 each cell [text, fg, bg, formatting], fg and bg "#rrggbb" or null where the
 cell doesn't show that colour (a blank's foreground, the background of a full
 block that isn't italic), formatting the letters of the toggles on, in the
-order "biu" (bold, italic, underline), "" for none."""
+order "biu" (bold, italic, underline), "" for none.
+
+Or it is {"width": n, "drawn": [row...]}: each row as NomadNet's browser draws
+it at that width, fields and buttons too, the blanks at its end left off."""
 import json
 import sys
 
@@ -67,6 +70,26 @@ def style_parts(name):
     return norm(parts[1]), norm(parts[2]), "".join(ch for ch in "biu" if ch in on)
 
 
+def check_drawn(maps, expected):
+    """Every row rendered at the expected width, as text."""
+    width = expected["width"]
+    got = []
+    for m in maps:
+        for row in m.render((width,)).text:
+            got.append(row.decode("utf-8").rstrip(" "))
+    rows = expected["drawn"]
+    fails = []
+    if len(got) != len(rows):
+        fails.append(f"{len(got)} rows drawn, {len(rows)} expected")
+    for y, (g, want) in enumerate(zip(got, rows)):
+        if g != want:
+            fails.append(f"row {y}: drawn {g!r}, expected {want!r}")
+    for f in fails[:20]:
+        print("FAIL", f)
+    print(f"{len(rows)} rows at width {width}: {len(fails)} failure(s)")
+    return 1 if fails else 0
+
+
 def main():
     page, expected_path = sys.argv[1], sys.argv[2]
     with open(page, encoding="utf-8") as f:
@@ -74,6 +97,8 @@ def main():
     with open(expected_path, encoding="utf-8") as f:
         expected = json.load(f)
     maps = MicronParser.markup_to_attrmaps(strip_modifiers(markup))
+    if "drawn" in expected:
+        return check_drawn(maps, expected)
     rows = expected["rows"]
     fails = []
     if len(maps) != len(rows):

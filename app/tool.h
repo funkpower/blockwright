@@ -118,6 +118,9 @@ public:
     // Whether a plain left drag moves the active layer, as Alt+drag does
     // (the Move/Transform tool): the view takes it before the tool.
     virtual bool movesLayer() const { return false; }
+    // Whether this press paints the active layer, so a locked layer declines
+    // it. A press that only sets something (Clone's Ctrl+click source) says no.
+    virtual bool paints(const ToolEvent&) const { return false; }
     // The edit finish() would write, as the document gets it (mirrored, on
     // the active layer); Document::previewEdit makes it the composite cells
     // paintCells draws. Empty when nothing is in progress.

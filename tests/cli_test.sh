@@ -17,6 +17,11 @@ expect() {
   ok "$name"
 }
 
+# The separator a program puts between a directory it was given and a name it
+# adds: a Windows program writes \.
+sep_re=/
+[[ -n ${BW_CLI_WINDOWS:-} ]] && sep_re='[/\\]'
+
 # stock macOS has no timeout(1)
 command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$@"; }
 
@@ -204,9 +209,12 @@ expect "info: its FileSize is its UTF-8 length" 0 '^filesize: +2492 \(matches co
 if cmp -s "$piece" "$tmp/back-cp.ans"; then ok "and converts back to the CP437 piece"; else bad "UTF-8 round trip differs from the CP437 piece"; fi
 "$cli" convert --output-encoding cp437 "$u8" "$tmp/u8-cp.ans"
 if cmp -s "$piece" "$tmp/u8-cp.ans"; then ok "--output-encoding cp437 writes the CP437 piece"; else bad "--output-encoding cp437 differs"; fi
+# (each to a file of its own: utf8 and Utf8 name one file on Windows)
+n=0
 for enc in UTF-8 utf8 Utf8; do
-  "$cli" convert --output-encoding "$enc" "$piece" "$tmp/to-u8-$enc.ans"
-  if cmp -s "$u8" "$tmp/to-u8-$enc.ans"; then ok "--output-encoding $enc is UTF-8"; else bad "--output-encoding $enc isn't UTF-8"; fi
+  n=$((n + 1))
+  "$cli" convert --output-encoding "$enc" "$piece" "$tmp/to-u8-$n.ans"
+  if cmp -s "$u8" "$tmp/to-u8-$n.ans"; then ok "--output-encoding $enc is UTF-8"; else bad "--output-encoding $enc isn't UTF-8"; fi
 done
 expect "--output-encoding with a bad value is refused" 2 "--output-encoding takes cp437 or utf-8, not 'auto'" -- "$cli" convert --output-encoding auto "$piece" "$tmp/bad-enc.ans"
 if [[ -e $tmp/bad-enc.ans ]]; then bad "a bad --output-encoding wrote a file"; else ok "a bad --output-encoding writes nothing"; fi
@@ -1377,12 +1385,15 @@ printf '{"version": 1, "start": {"file": "art\\\\piece.ans"}, "steps": [{"name":
 expect "replay: a start with a backslash is refused" 1 "^blockwright-cli: $rp/paths/bs\\.json: start: \"file\" \"art\\\\piece\\.ans\" has a \\\\ in it; write / between directories, relative to the steps file\$" -- "$cli" replay "$rp/paths/bs.json" -o "$rp/paths/bs"
 if [[ ! -e $rp/paths/bs ]]; then ok "replay: a refused backslash start writes nothing"; else bad "replay wrote files for a backslash start"; fi
 printf '{"version": 1, "start": {"file": "nowhere/piece.ans"}, "steps": [{"name": "dot", "action": "glyph", "points": [[1, 1]]}]}' > "$rp/paths/missing.json"
-expect "replay: a missing start names the start and the path" 1 "^blockwright-cli: $rp/paths/missing\.json: start: $rp/paths/nowhere/piece\.ans: no such file\$" -- "$cli" replay "$rp/paths/missing.json" -o "$rp/paths/missing"
+expect "replay: a missing start names the start and the path" 1 "^blockwright-cli: $rp/paths/missing\.json: start: $rp/paths$sep_re""nowhere/piece\.ans: no such file\$" -- "$cli" replay "$rp/paths/missing.json" -o "$rp/paths/missing"
 if [[ ! -e $rp/paths/missing ]]; then ok "replay: a missing start writes nothing"; else bad "replay wrote files for a missing start"; fi
 # a FIFO start is refused, not opened: opening it would wait for a writer
-mkfifo "$rp/paths/fifo.ans"
-printf '{"version": 1, "start": {"file": "fifo.ans"}, "steps": [{"name": "dot", "action": "glyph", "points": [[1, 1]]}]}' > "$rp/paths/fifo.json"
-expect "replay: a FIFO start is not a regular file" 1 "^blockwright-cli: $rp/paths/fifo\\.json: start: $rp/paths/fifo\\.ans: not a regular file\$" -- "$cli" replay "$rp/paths/fifo.json" -o "$rp/paths/fifo"
+# (a Windows program sees no Linux FIFO)
+if [[ -z ${BW_CLI_WINDOWS:-} ]]; then
+  mkfifo "$rp/paths/fifo.ans"
+  printf '{"version": 1, "start": {"file": "fifo.ans"}, "steps": [{"name": "dot", "action": "glyph", "points": [[1, 1]]}]}' > "$rp/paths/fifo.json"
+  expect "replay: a FIFO start is not a regular file" 1 "^blockwright-cli: $rp/paths/fifo\\.json: start: $rp/paths/fifo\\.ans: not a regular file\$" -- "$cli" replay "$rp/paths/fifo.json" -o "$rp/paths/fifo"
+fi
 expect "replay --help says paths are relative and absolute ones refused (#422)" 0 '^that directory\. An absolute path \(/\.\.\., C:\.\.\.\) and one with a \\ in it are$' -- "$cli" replay --help
 expect "replay --help documents editText (#422)" 0 '^  editText       "text" \(as the text step.s\): the active live text$' -- "$cli" replay --help
 expect "replay --help documents applyTextStyle (#422)" 0 '^  applyTextStyle "style": a bundled Library text style.s name \("chrome",$' -- "$cli" replay --help
@@ -1419,15 +1430,18 @@ if [[ $(cat "$rp/old/09-z.ans") == kept && $(cat "$rp/old/01-a.ans") != stale ]]
 # a capture already there is written as save writes it (convert shows
 # it): through a symlink, keeping its permissions, and refused when it
 # isn't writable, with nothing written
-mkdir -p "$rp/kept"
-echo real > "$rp/kept/real.ans"
-ln -s real.ans "$rp/kept/01-a.ans"
-echo old > "$rp/kept/02-b.ans"
-chmod 600 "$rp/kept/02-b.ans"
-expect "replay onto a symlink and a 0600 file" 0 '^$' -- "$cli" replay "$rp/two.json" -o "$rp/kept"
-if [[ -L $rp/kept/01-a.ans ]] && cmp -s "$rp/kept/real.ans" "$rp/old/01-a.ans"; then ok "replay writes through a symlink"; else bad "replay replaced a symlink instead of writing through it"; fi
-if [[ $(ls -l "$rp/kept/02-b.ans" | cut -c1-10) == -rw------- ]] && cmp -s "$rp/kept/02-b.ans" "$rp/old/02-b.ans"; then ok "replay keeps a file's permissions"; else bad "replay changed a 0600 file to $(ls -l "$rp/kept/02-b.ans" | cut -c1-10)"; fi
-if [[ $(ls -A "$rp/kept" | tr '\n' ' ') == "01-a.ans 02-b.ans real.ans " ]]; then ok "replay through a symlink: no temporaries left"; else bad "replay through a symlink left: $(ls -A "$rp/kept" | tr '\n' ' ')"; fi
+# (a Windows program sees no Linux link and has no POSIX modes)
+if [[ -z ${BW_CLI_WINDOWS:-} ]]; then
+  mkdir -p "$rp/kept"
+  echo real > "$rp/kept/real.ans"
+  ln -s real.ans "$rp/kept/01-a.ans"
+  echo old > "$rp/kept/02-b.ans"
+  chmod 600 "$rp/kept/02-b.ans"
+  expect "replay onto a symlink and a 0600 file" 0 '^$' -- "$cli" replay "$rp/two.json" -o "$rp/kept"
+  if [[ -L $rp/kept/01-a.ans ]] && cmp -s "$rp/kept/real.ans" "$rp/old/01-a.ans"; then ok "replay writes through a symlink"; else bad "replay replaced a symlink instead of writing through it"; fi
+  if [[ $(ls -l "$rp/kept/02-b.ans" | cut -c1-10) == -rw------- ]] && cmp -s "$rp/kept/02-b.ans" "$rp/old/02-b.ans"; then ok "replay keeps a file's permissions"; else bad "replay changed a 0600 file to $(ls -l "$rp/kept/02-b.ans" | cut -c1-10)"; fi
+  if [[ $(ls -A "$rp/kept" | tr '\n' ' ') == "01-a.ans 02-b.ans real.ans " ]]; then ok "replay through a symlink: no temporaries left"; else bad "replay through a symlink left: $(ls -A "$rp/kept" | tr '\n' ' ')"; fi
+fi
 if [[ $(id -u) -ne 0 ]]; then
   mkdir -p "$rp/ro"
   echo ro > "$rp/ro/02-b.ans"
@@ -1445,20 +1459,23 @@ fi
   for i in $(seq 0 29); do printf '%s{"name": "s%d", "action": "glyph", "points": [[%d, %d]]}' "$([[ $i -gt 0 ]] && echo ,)" "$i" $((i % 8)) $((i / 8)); done
   printf ']}'
 } > "$rp/many.json"
-mkdir -p "$rp/many"
-expect "replay: more outputs than open files, refused" 1 '^blockwright-cli: not written: 30 outputs need 94 open files at once \(one each and 64 to spare\), more than the open-file limit of 32$' -- bash -c 'ulimit -n 32 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many"
-if [[ -z $(ls -A "$rp/many") ]]; then ok "replay: out of open files, nothing written"; else bad "replay out of open files left: $(ls -A "$rp/many" | tr '\n' ' ')"; fi
-# the refusal comes before <dir> is made, as a failed step's does
-expect "replay: out of open files, into a new directory" 1 'more than the open-file limit of 32$' -- bash -c 'ulimit -n 32 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-new/deeper"
-if [[ ! -e $rp/many-new ]]; then ok "replay: out of open files, no directory made"; else bad "replay out of open files made $rp/many-new"; fi
-# the rule is the outputs and 64 spare: 94 holds 30, 93 doesn't
-expect "replay: one open file short, refused" 1 '30 outputs need 94 open files at once \(one each and 64 to spare\), more than the open-file limit of 93$' -- bash -c 'ulimit -n 93 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-93"
-if [[ ! -e $rp/many-93 ]]; then ok "replay: one open file short, nothing made"; else bad "replay one open file short made $rp/many-93"; fi
-expect "replay: exactly enough open files" 0 '^$' -- bash -c 'ulimit -n 94 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-94"
-if [[ $(ls -A "$rp/many-94" | wc -l) -eq 30 ]]; then ok "replay: exactly enough open files, 30 written"; else bad "replay with 94 open files wrote: $(ls -A "$rp/many-94" | tr '\n' ' ')"; fi
-mkdir -p "$rp/many-soft"
-expect "replay: as many outputs as the soft limit allows, raised" 0 '^$' -- bash -c 'ulimit -S -n 32 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-soft"
-if [[ $(ls -A "$rp/many-soft" | wc -l) -eq 30 ]]; then ok "replay: the soft limit raised for its outputs"; else bad "replay under a low soft limit wrote: $(ls -A "$rp/many-soft" | tr '\n' ' ')"; fi
+# (a Windows program has no open-file limit to set)
+if [[ -z ${BW_CLI_WINDOWS:-} ]]; then
+  mkdir -p "$rp/many"
+  expect "replay: more outputs than open files, refused" 1 '^blockwright-cli: not written: 30 outputs need 94 open files at once \(one each and 64 to spare\), more than the open-file limit of 32$' -- bash -c 'ulimit -n 32 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many"
+  if [[ -z $(ls -A "$rp/many") ]]; then ok "replay: out of open files, nothing written"; else bad "replay out of open files left: $(ls -A "$rp/many" | tr '\n' ' ')"; fi
+  # the refusal comes before <dir> is made, as a failed step's does
+  expect "replay: out of open files, into a new directory" 1 'more than the open-file limit of 32$' -- bash -c 'ulimit -n 32 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-new/deeper"
+  if [[ ! -e $rp/many-new ]]; then ok "replay: out of open files, no directory made"; else bad "replay out of open files made $rp/many-new"; fi
+  # the rule is the outputs and 64 spare: 94 holds 30, 93 doesn't
+  expect "replay: one open file short, refused" 1 '30 outputs need 94 open files at once \(one each and 64 to spare\), more than the open-file limit of 93$' -- bash -c 'ulimit -n 93 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-93"
+  if [[ ! -e $rp/many-93 ]]; then ok "replay: one open file short, nothing made"; else bad "replay one open file short made $rp/many-93"; fi
+  expect "replay: exactly enough open files" 0 '^$' -- bash -c 'ulimit -n 94 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-94"
+  if [[ $(ls -A "$rp/many-94" | wc -l) -eq 30 ]]; then ok "replay: exactly enough open files, 30 written"; else bad "replay with 94 open files wrote: $(ls -A "$rp/many-94" | tr '\n' ' ')"; fi
+  mkdir -p "$rp/many-soft"
+  expect "replay: as many outputs as the soft limit allows, raised" 0 '^$' -- bash -c 'ulimit -S -n 32 && exec "$0" "$@"' "$cli" replay "$rp/many.json" -o "$rp/many-soft"
+  if [[ $(ls -A "$rp/many-soft" | wc -l) -eq 30 ]]; then ok "replay: the soft limit raised for its outputs"; else bad "replay under a low soft limit wrote: $(ls -A "$rp/many-soft" | tr '\n' ' ')"; fi
+fi
 
 # A project before 5.0 with attribute bits no build wrote (#370): every
 # command that reads one clears them, as the app does, and says so in one

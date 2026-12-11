@@ -34,6 +34,7 @@
 //   blockwright-cli run-generators [--layer ID]... [--timeout S] <project>
 //   blockwright-cli import-scene [--timeout S] [--bake] [--author NAME] [--date CCYYMMDD]
 //                                <scene.py> <out.bwp|dir>
+//   blockwright-cli prefab --list | prefab <kind> --spec | prefab <kind> < input.json > out.ans
 //   blockwright-cli replay [--project] [--render [--scale N] [--font-width 8|9]] [--allow-lossy]
 //                          [--output-encoding cp437|utf-8] [--user-library <dir>] <steps.json> -o <dir>
 //
@@ -70,6 +71,7 @@
 #include "blockwright/cp437.h"
 #include "blockwright/credits.h"
 #include "blockwright/generator.h"
+#include "blockwright/prefab.h"
 #include "blockwright/scene_import.h"
 #include "blockwright/irc.h"
 #include "blockwright/irc_render.h"
@@ -120,6 +122,11 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace {
 
@@ -609,6 +616,50 @@ int addGenerator(const std::string& path, const std::string& dir, std::optional<
     const bw::Layer& l = *p.layers.find(id);
     std::cout << "layer " << id << " (" << l.props.name << "): " << l.width() << "x" << l.height() << "\n";
     return kOk;
+}
+
+// prefab --list prints the kinds; prefab <kind> --spec its generator.json;
+// prefab <kind> reads a generator's input on stdin and writes the kind's
+// cells to stdout as an .ans (PLAN §12, Smart prefabs).
+int prefab(const QStringList& args, bool list, bool spec) {
+    if (list) {
+        if (args.size() != 1 || spec)
+            throw Usage{"prefab --list takes nothing else"};
+        for (const std::string& k : bw::prefab::kinds())
+            std::cout << k << "\n";
+        return kOk;
+    }
+    if (args.size() != 2)
+        throw Usage{"prefab takes a kind (prefab --list names them)"};
+    const std::string kind = args[1].toStdString();
+    try {
+        if (spec) {
+            std::cout << bw::prefab::spec(kind);
+            return kOk;
+        }
+        if (!bw::prefab::known(kind))
+            bw::prefab::spec(kind);  // throws, naming the kinds
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        constexpr std::size_t kMaxInput = 16u << 20;
+        std::string input;
+        char buf[65536];
+        while (std::cin.read(buf, sizeof buf) || std::cin.gcount() > 0) {
+            input.append(buf, std::size_t(std::cin.gcount()));
+            if (input.size() > kMaxInput)
+                throw Failure{"prefab " + kind + ": input too large"};
+        }
+        const std::string ans = bw::prefab::renderAns(kind, input);
+        std::cout.write(ans.data(), std::streamsize(ans.size()));
+        std::cout.flush();
+        if (!std::cout)
+            throw Failure{"prefab " + kind + ": could not write the output"};
+        return kOk;
+    } catch (const bw::prefab::PrefabError& e) {
+        throw Failure{"prefab " + kind + ": " + e.what()};
+    }
 }
 
 // Runs the project's generator layers (those in `ids`, or every visible
@@ -1688,6 +1739,15 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("blockwright-cli"));
     QCoreApplication::setApplicationVersion(QStringLiteral(BLOCKWRIGHT_VERSION " (" BLOCKWRIGHT_GIT_COMMIT ")"));
+    {
+        // A smart prefab's layer (prefab <kind>) runs this program, never a
+        // blockwright-cli found on PATH.
+        const std::filesystem::path self(QFile::encodeName(QCoreApplication::applicationFilePath()).toStdString());
+        std::error_code ec;
+        const std::filesystem::path real = std::filesystem::canonical(self, ec);
+        if (!self.empty())
+            bw::generator::setBundledCli(ec ? self : real);
+    }
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral(
@@ -1834,6 +1894,10 @@ int main(int argc, char** argv) {
         "                       the layers as cells without the scene's path,\n"
         "                       --author and --date set SAUCE's, and\n"
         "                       SOURCE_DATE_EPOCH stands in for today\n"
+        "  prefab <kind>        draw a smart prefab: read a generator layer's input\n"
+        "                       on stdin and write the cells as an .ans on stdout.\n"
+        "                       prefab --list names the kinds, prefab <kind> --spec\n"
+        "                       prints its generator.json for add-generator\n"
         "  replay <steps.json> -o <dir>\n"
         "                       apply a steps file's edits through the editor's\n"
         "                       tools and write the canvas after each step as\n"
@@ -1999,6 +2063,11 @@ int main(int argc, char** argv) {
                                     QStringLiteral("library: the library to work on (default: the user library)"),
                                     QStringLiteral("dir"));
     parser.addOption(dirOpt);
+    const QCommandLineOption listOpt(QStringLiteral("list"), QStringLiteral("prefab: name the kinds"));
+    parser.addOption(listOpt);
+    const QCommandLineOption specOpt(QStringLiteral("spec"),
+                                     QStringLiteral("prefab: print the kind's generator.json"));
+    parser.addOption(specOpt);
     const QCommandLineOption yesOpt(QStringLiteral("yes"),
                                     QStringLiteral("library delete, library remove: do it, without asking"));
     parser.addOption(yesOpt);
@@ -2083,7 +2152,7 @@ int main(int argc, char** argv) {
         QStringLiteral("replay: the user library placeStamp steps find stamps in and saveToLibrary steps save to"),
         QStringLiteral("dir"));
     parser.addOption(userLibraryOpt);
-    parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("info, convert, render, remap, export, shade, lint, library, pack, unpack, snapshot, add-generator, run-generators, import-scene or replay"));
+    parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("info, convert, render, remap, export, shade, lint, library, pack, unpack, snapshot, add-generator, run-generators, import-scene, prefab or replay"));
     parser.addPositionalArgument(QStringLiteral("args"), QStringLiteral("command arguments"), QStringLiteral("[args...]"));
     if (!parser.parse(QCoreApplication::arguments())) {
         std::cerr << "blockwright-cli: " << parser.errorText().toStdString() << "\n";
@@ -2134,6 +2203,7 @@ int main(int argc, char** argv) {
                   << "       | run-generators [--layer ID]... [--timeout S] <project>\n"
                   << "       | import-scene [--timeout S] [--bake] [--author NAME] [--date CCYYMMDD]\n"
                   << "         <scene.py> <out.bwp|dir>\n"
+                  << "       | prefab --list | prefab <kind> [--spec]\n"
                   << "       | replay [--project] [--render [--scale N] [--font-width 8|9]] [--allow-lossy]\n"
                   << "         [--user-library <dir>] <steps.json> -o <dir>   (replay --help gives the steps format)\n"
                   << "       | --version\n"
@@ -2168,6 +2238,7 @@ int main(int argc, char** argv) {
         {&coloursOpt, {"export", "render", "lint", "pack", "unpack"}},
         {&outputOpt, {"replay"}},          {&projectOpt, {"replay"}}, {&renderOpt, {"replay"}},
         {&userLibraryOpt, {"replay"}},
+        {&listOpt, {"prefab"}},            {&specOpt, {"prefab"}},
     };
     if (cmd == QLatin1String("info") || cmd == QLatin1String("convert") || cmd == QLatin1String("render") ||
         cmd == QLatin1String("remap") ||
@@ -2175,7 +2246,7 @@ int main(int argc, char** argv) {
         cmd == QLatin1String("library") ||
         cmd == QLatin1String("pack") || cmd == QLatin1String("unpack") || cmd == QLatin1String("snapshot") ||
         cmd == QLatin1String("add-generator") || cmd == QLatin1String("run-generators") ||
-        cmd == QLatin1String("import-scene") || cmd == QLatin1String("replay"))
+        cmd == QLatin1String("import-scene") || cmd == QLatin1String("replay") || cmd == QLatin1String("prefab"))
         for (const auto& [o, cmds] : owners) {
             if (!parser.isSet(*o) ||
                 std::any_of(cmds.begin(), cmds.end(), [&](const char* c) { return cmd == QLatin1String(c); }))
@@ -2488,6 +2559,8 @@ int main(int argc, char** argv) {
         bw::generator::RunOptions runOpts;
         if (parser.isSet(timeoutOpt))
             runOpts.timeout = std::chrono::seconds(intValue(parser.value(timeoutOpt), "timeout", 1, 3600));
+        if (cmd == QLatin1String("prefab"))
+            return prefab(args, parser.isSet(listOpt), parser.isSet(specOpt));
         if (cmd == QLatin1String("add-generator")) {
             if (args.size() != 3)
                 return usage("add-generator takes a project and a generator directory");

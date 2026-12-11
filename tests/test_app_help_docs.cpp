@@ -25,6 +25,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
@@ -412,8 +413,10 @@ TEST_CASE("The help window shows the bundle's pages", "[help-docs]") {
         // An image or another file in the bundle, too; nothing outside it.
         h->followLink(QUrl(QStringLiteral("../samples/01-what-ansi-art-is/final.png")));
         REQUIRE(browser.urls.size() == 2);
+        // (the absolute path: on Windows a path from / gains its drive)
         CHECK(browser.urls[1] ==
-              QUrl::fromLocalFile(fixture() + QStringLiteral("/samples/01-what-ansi-art-is/final.png")));
+              QUrl::fromLocalFile(
+                  QFileInfo(fixture() + QStringLiteral("/samples/01-what-ansi-art-is/final.png")).absoluteFilePath()));
         h->followLink(QUrl(QStringLiteral("../../help-bundle.html")));
         CHECK(browser.urls.size() == 2);
         CHECK(h->currentPage() == QStringLiteral("tutorials/01-what-ansi-art-is.html"));

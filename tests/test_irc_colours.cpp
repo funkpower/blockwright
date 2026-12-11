@@ -97,6 +97,22 @@ std::string json(const QJsonObject& o) { return QJsonDocument(o).toJson().toStdS
 
 } // namespace
 
+TEST_CASE("the irc-fold lint counts an underlined blank cell's foreground", "[irc-colours][lint]") {
+    auto count = [](std::uint8_t attrs) {
+        Canvas c(1, 1);
+        c.at(0, 0).ch = U' ';
+        c.at(0, 0).fg = mircRgb(77);
+        c.at(0, 0).bg = Color::indexed(0);
+        c.at(0, 0).attrs = attrs;
+        lint::LintOptions o;
+        o.target = Target::Irc;
+        o.colours = IrcColours::Mirc16;
+        return folds(lint::lintCanvas(c, o).findings).size();
+    };
+    CHECK(count(attr::Underline) == 1);
+    CHECK(count(0) == 0);
+}
+
 TEST_CASE("IRC colours are 16 or 99, and do something only under IRC", "[irc-colours]") {
     CHECK(parseIrcColours("16") == IrcColours::Mirc16);
     CHECK(parseIrcColours("99") == IrcColours::Mirc99);

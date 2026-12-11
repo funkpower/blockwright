@@ -74,6 +74,7 @@ add_executable(blockwright-tests
   test_form_brush.cpp
   test_golden.cpp
   test_generator.cpp
+  test_prefab.cpp
   test_glyph.cpp
   test_glyph_writers.cpp
   test_gradient.cpp
@@ -204,6 +205,10 @@ add_test(NAME cli_generators
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_generators_test.sh
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-generators-tmp)
 set_tests_properties(cli_generators PROPERTIES ENVIRONMENT "${BW_CLI_ENV}" SKIP_RETURN_CODE 77)
+add_test(NAME cli_prefab
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_prefab_test.sh
+          ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-prefab-tmp)
+set_tests_properties(cli_prefab PROPERTIES ENVIRONMENT "${BW_CLI_ENV}" SKIP_RETURN_CODE 77)
 add_test(NAME cli_library
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_library_test.sh
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-library-tmp)
@@ -528,6 +533,10 @@ if(UNIX AND NOT APPLE)
   add_test(NAME appimage_apprun
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/apprun_test.sh ${PROJECT_SOURCE_DIR}/packaging/linux/AppRun
             ${CMAKE_CURRENT_BINARY_DIR}/apprun-tmp)
+  # scripts/check-launch's arguments and exit codes, with a fake container engine
+  add_test(NAME check_launch
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/check_launch_test.sh ${PROJECT_SOURCE_DIR}
+            ${CMAKE_CURRENT_BINARY_DIR}/check-launch-tmp)
   if(BW_APPIMAGE)
     add_test(NAME appimage
       COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/appimage_test.sh ${BW_APPIMAGE}

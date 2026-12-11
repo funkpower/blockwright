@@ -927,7 +927,8 @@ TEST_CASE("a start file is found from the steps file's directory, never from an 
 
     // an absolute path is refused even when the file is there: the parser
     // refuses it, and start() refuses one in a Script made in code
-    const std::string abs = fs::absolute(kReplay / "layered.bwp").string();
+    // (with / between directories: a Windows path's \ is refused for itself)
+    const std::string abs = fs::absolute(kReplay / "layered.bwp").generic_string();
     REQUIRE(fs::exists(abs));
     const std::string says =
         "start: \"file\" \"" + abs + "\" is absolute; a steps file names its files relative to its own directory";
@@ -1037,7 +1038,7 @@ TEST_CASE("the load pass reads every file a step names before the replay runs (#
               "step 2 (trace): " + (dir / "refs/sketch.png").string() + ": no such file");
     }
     SECTION("an absolute path, or one pathProblem refuses, names the step and the key") {
-        const std::string abs = (dir / "fonts/a.tdf").string();
+        const std::string abs = (dir / "fonts/a.tdf").generic_string();
         CHECK(refusal(script({{"tdf", abs, 64}})) ==
               "step 1 (title): \"tdf\" \"" + abs + "\" is absolute; a steps file names its files relative to its own "
               "directory");
@@ -3037,6 +3038,27 @@ library::TextStyleEntry bundledStyle(const std::string& name) {
 }
 
 } // namespace
+
+TEST_CASE("remapColours maps a cells layer's style under document and layer scope, not a selection (#564)",
+          "[replay][palette]") {
+    const auto colours = [](const Layer& l) {
+        std::vector<int> out;
+        for (const Effect& e : l.props.style->effects)
+            std::visit([&](const auto& fx) { if constexpr (requires { fx.colour; }) out.push_back(fx.colour); },
+                       e.settings);
+        return out;
+    };
+    const std::string styled = R"({"name": "a", "action": "selectAll"},
+        {"name": "s", "action": "applyTextStyle", "style": "shadow"},
+        {"name": "sel", "action": "select", "rect": [0, 0, 3, 3]})";
+    for (const char* scope : {"document", "layer", "selection"}) {
+        INFO(scope);
+        const auto out = blank(styled + R"(, {"name": "r", "action": "remapColours", "map": "8=12,3=11", "scope": ")" +
+                               scope + "\"}");
+        CHECK(colours(out.captures.back().project.layers.layers().back()) ==
+              (std::string(scope) == "selection" ? std::vector<int>{8, 8, 3} : std::vector<int>{12, 12, 11}));
+    }
+}
 
 TEST_CASE("an editText step replaces the active text layer's whole text in its own settings (#422)",
           "[replay][text][edit-text]") {

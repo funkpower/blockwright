@@ -20,6 +20,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QKeySequence>
 #include <QMenu>
@@ -187,8 +188,8 @@ TEST_CASE("Help > Samples lists the bundled samples by title, a broken one disab
         SamplesAt env(scratchSamples(tmp, {QStringLiteral("02-b"), QStringLiteral("01-a")}, true));
         const QList<QAction*> actions = sampleActions(w);
         REQUIRE(actions.size() == 3);
-        CHECK(actions[0]->property("path").toString().endsWith(QStringLiteral("/01-a")));
-        CHECK(actions[1]->property("path").toString().endsWith(QStringLiteral("/02-b")));
+        CHECK(QFileInfo(actions[0]->property("path").toString()).fileName() == QStringLiteral("01-a"));
+        CHECK(QFileInfo(actions[1]->property("path").toString()).fileName() == QStringLiteral("02-b"));
         CHECK(actions[2]->text() == QStringLiteral("03-broken"));
         CHECK_FALSE(actions[2]->isEnabled());
         CHECK(actions[2]->toolTip().startsWith(QStringLiteral("Can't be read: ")));

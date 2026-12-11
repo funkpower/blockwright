@@ -51,6 +51,7 @@ class DragTool : public Tool {
 public:
     using Tool::Tool;
 
+    bool paints(const ToolEvent&) const override { return true; }
     bool dragging() const override { return dragging_; }
     void settingsChanged() override;
     // The edit the drag lands if released now, mirrored and clipped: what
@@ -556,6 +557,8 @@ class CloneTool : public BrushTool {
 public:
     explicit CloneTool(QObject* parent = nullptr);
 
+    bool paints(const ToolEvent& e) const override { return !isSourcePress(e); }
+
     // Where the strokes copy from, and the distance the last stroke set.
     const CloneSource& source() const { return clone_; }
     // Sets the source cell (a cell off the canvas is ignored): the next
@@ -587,6 +590,9 @@ protected:
     void reset() override;
 
 private:
+    // Ctrl+click: sets the source and paints nothing.
+    bool isSourcePress(const ToolEvent& e) const;
+
     CloneSource clone_;
     // The drag's: clone_ with the stroke's distance, kept if it lands.
     std::optional<CloneSource> next_;

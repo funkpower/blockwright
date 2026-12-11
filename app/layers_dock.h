@@ -2,7 +2,8 @@
 // The Layers dock (PLAN §5, §11): the document's layers, top first, one row
 // each with its visibility and name, its alpha lock and its kind. The
 // current row is the active layer; picking a row makes it active. A name is
-// edited in place; the boxes toggle visibility and alpha lock. Under the
+// edited in place; the boxes toggle visibility, lock and alpha lock; the
+// Mode cell shows the layer's mode, and the row's menu (rowMenu) sets it. Under the
 // list, New Cells Layer, New Pixels Layer, Delete, Raise and Lower, the same
 // actions as the Layer menu. Every change but the active layer is an undo
 // command on the document (Document::addLayer and the rest). Under those, the
@@ -16,6 +17,7 @@
 #include <QWidget>
 
 class QAction;
+class QMenu;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -27,7 +29,7 @@ class GeneratorForm;
 class LayersDock : public QWidget {
     Q_OBJECT
 public:
-    enum Column { NameColumn, AlphaLockColumn, KindColumn, StyleColumn };
+    enum Column { NameColumn, LockColumn, AlphaLockColumn, ModeColumn, KindColumn, StyleColumn };
 
     explicit LayersDock(Document* doc, QWidget* parent = nullptr);
 
@@ -39,6 +41,16 @@ public:
     QAction* raiseAction() const { return raise_; }
     QAction* lowerAction() const { return lower_; }
     GeneratorForm* generatorForm() const { return form_; }
+
+    // Drops the layer shown at row `from` (top first) so it lies before row
+    // `before` (0..rows; rows is below the last): one move, the layer active.
+    void moveRow(int from, int before);
+
+    // The menu for a layer's row (Lock, and a Mode for each of Normal, Chars
+    // only and Colours only; the modes are greyed out on a Pixels layer): what
+    // a right-click on the row, or a double-click on its Mode cell, pops up.
+    // It closes and deletes itself; null when there is no such layer.
+    QMenu* rowMenu(LayerId id);
 
     // The layer a row shows; 0 for none.
     static LayerId layerOf(const QTreeWidgetItem* item);

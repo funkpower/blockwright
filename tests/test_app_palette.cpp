@@ -473,6 +473,7 @@ TEST_CASE("an XBIN's own font draws on the canvas until a save drops it", "[app]
 }
 
 TEST_CASE("the colour and ramp lists draw in the document's palette", "[app][palette]") {
+    ShownPalette::instance().set(kPalette);  // the lists are built in the shown palette
     MainWindow w;
     const auto first = [](const QIcon& icon) { return icon.pixmap(QSize(64, 16)).toImage().pixel(1, 1) | 0xff000000u; };
     auto* ramp = w.findChild<QComboBox*>(QStringLiteral("brushRamp"));
@@ -492,4 +493,41 @@ TEST_CASE("the colour and ramp lists draw in the document's palette", "[app][pal
     w.document()->undoStack()->undo();
     CHECK(shownPalette() == kPalette);
     CHECK(first(text->itemIcon(4)) == rgb(kPalette[4]));
+}
+
+TEST_CASE("remap document scope maps style colours, one undo step", "[app][palette][remap]") {
+    MainWindow w;
+    Document* d = w.document();
+    const LayerId id = styledPiece(d, TextStyle{{Effect{true, PlateEffect{Blue, 1}}}});
+    const auto plate = [&] {
+        return std::get<PlateEffect>(d->layers().find(id)->props.style->effects[0].settings).colour;
+    };
+    int styles = 0;
+    // no cell holds Blue: only the plate moves, and the count is of cells
+    REQUIRE(d->remapColours(swapColourMap(Blue, 14), Document::RemapScope::Document, {}, nullptr, nullptr, &styles) == 0);
+    CHECK(styles == 1);
+    CHECK(plate() == 14);
+    CHECK(d->undoStack()->undoText() == QStringLiteral("Remap Colours"));
+    d->undoStack()->undo();
+    CHECK(plate() == Blue);
+    d->undoStack()->redo();
+    CHECK(plate() == 14);
+}
+
+TEST_CASE("remap layer scope maps the style, a selection leaves it", "[app][palette][remap]") {
+    MainWindow w;
+    Document* d = w.document();
+    const LayerId id = styledPiece(d, TextStyle{{Effect{true, PlateEffect{Blue, 1}}}});
+    const auto plate = [&] {
+        return std::get<PlateEffect>(d->layers().find(id)->props.style->effects[0].settings).colour;
+    };
+    d->setActiveLayer(id);
+    d->remapColours(swapColourMap(Blue, 14), Document::RemapScope::Selection, CellRect{0, 0, 6, 3});
+    CHECK(plate() == Blue);
+    int styles = 0;
+    CHECK(d->remapColours(swapColourMap(Blue, 14), Document::RemapScope::Layer, {}, nullptr, nullptr, &styles) == 0);
+    REQUIRE(styles == 1);
+    CHECK(plate() == 14);
+    d->undoStack()->undo();
+    CHECK(plate() == Blue);
 }

@@ -118,16 +118,30 @@ done
 # with `wineserver -p` stays up with none, and they would hold the next
 # program's output until it was killed (#273). So the services are started
 # whenever this prefix has no services.exe; where /proc can't tell, always.
+# Wine starts the desktop process (explorer.exe) from the first program that
+# needs a desktop, with that program's output, and it lasts as long as the
+# session: so the session start brings the desktop up too, with rundll32 (#553).
 mkdir -p "$WINEPREFIX"
-services_up() {
-  for p in $(pgrep -x services.exe); do
+up() {
+  for p in $(pgrep -x "$1"); do
     tr '\0' '\n' <"/proc/$p/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX" && return 0
   done
   return 1
 } 2>/dev/null
+# A program that crashes starts winedbg, whose crash dialog waits on the
+# display, so the program never ends and the crash is never seen as one (#553).
+# The prefix names no debugger: a crashed program ends at once, with its
+# exception's code as its exit status, as one does on Windows with no debugger.
+nodebugger() {
+  [ -e "$WINEPREFIX/.wine-run-nodebugger" ] && return 0
+  "@BW_WINE@" reg add 'HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug' /v Debugger /t REG_SZ /d '' /f \
+    </dev/null >/dev/null 2>&1 9>&- && : >"$WINEPREFIX/.wine-run-nodebugger"
+}
 start() {
   "@BW_WINESERVER@" -p60 </dev/null >/dev/null 2>&1 9>&-
-  [ $? = 2 ] && services_up || "@BW_WINE@" wineboot </dev/null >/dev/null 2>&1 9>&-
+  [ $? = 2 ] && up services.exe || "@BW_WINE@" wineboot </dev/null >/dev/null 2>&1 9>&-
+  nodebugger
+  up explorer.exe || "@BW_WINE@" rundll32 user32.dll,GetDesktopWindow </dev/null >/dev/null 2>&1 9>&-
 }
 if command -v flock >/dev/null 2>&1; then
   (flock 9 && start) 9>"$WINEPREFIX/.wine-run.lock"

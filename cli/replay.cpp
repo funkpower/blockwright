@@ -46,7 +46,9 @@
 #include <ostream>
 #include <set>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -1078,6 +1080,7 @@ void paletteStep(State& s, const Step& st, Outcome& out) {
     if (st.action == "remapColours") {
         if (st.remapScope == Step::RemapScope::Document) {
             edits = remapLayers(s.stack(), st.colourMap);
+            styles = remapStyles(s.stack(), st.colourMap);
         } else {
             editable(s, st);
             if (st.remapScope == Step::RemapScope::Selection)
@@ -1091,6 +1094,10 @@ void paletteStep(State& s, const Step& st, Outcome& out) {
             CellEdit e = remapEdit(l.cells, st.colourMap, area, l.props.kind == LayerKind::Pixels);
             if (!e.changes.empty())
                 edits.emplace_back(l.props.id, std::move(e));
+            if (st.remapScope == Step::RemapScope::Layer)
+                for (auto& m : remapStyles(s.stack(), st.colourMap))
+                    if (m.first == l.props.id)
+                        styles.push_back(std::move(m));
         }
     }
     const bool palette = st.action != "remapColours" && to != s.p.palette;
@@ -1486,6 +1493,27 @@ project::Project start(const steps::Script& script, const fs::path& dir, const f
 
 namespace {
 
+#ifdef _WIN32
+// What Windows says about the error `code`, in UTF-8.
+std::string windowsMessage(DWORD code) {
+    wchar_t* text = nullptr;
+    DWORD n = ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+                                   FORMAT_MESSAGE_IGNORE_INSERTS,
+                               nullptr, code, 0, reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+    while (n > 0 && (text[n - 1] == L'\r' || text[n - 1] == L'\n' || text[n - 1] == L' ' || text[n - 1] == L'.'))
+        --n;
+    std::string out;
+    if (n > 0) {
+        const int size = ::WideCharToMultiByte(CP_UTF8, 0, text, int(n), nullptr, 0, nullptr, nullptr);
+        out.resize(size_t(size));
+        ::WideCharToMultiByte(CP_UTF8, 0, text, int(n), out.data(), size, nullptr, nullptr);
+    }
+    if (text)
+        ::LocalFree(text);
+    return out.empty() ? "error " + std::to_string(code) : out;
+}
+#endif
+
 // --user-library refused before any step runs (#431): a path that isn't a
 // directory (a regular file is no empty library), and, when a step saves
 // to it (`written`), a directory, or the nearest one above it a save would
@@ -1510,7 +1538,18 @@ void checkUserLibrary(const fs::path& dir, bool written) {
         throw Failure{where + "can't be written: " + std::strerror(err)};
     }
 #else
-    (void)written;
+    // Windows keeps who may write a folder in its access list, which only a
+    // write shows: a file is made there, and goes when it is closed (#553).
+    if (written) {
+        const fs::path probe = at / (".blockwright-write-check-" + std::to_string(::GetCurrentProcessId()));
+        const HANDLE h = ::CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+                                       FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+                                       nullptr);
+        if (h != INVALID_HANDLE_VALUE)
+            ::CloseHandle(h);
+        else if (const DWORD err = ::GetLastError(); err != ERROR_FILE_EXISTS)
+            throw Failure{where + "can't be written: " + windowsMessage(err)};
+    }
 #endif
 }
 

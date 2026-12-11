@@ -143,7 +143,8 @@ QString installedDir() {
     const std::filesystem::path binDir = library::realBinDir(fspath(QCoreApplication::applicationFilePath()),
                                                              fspath(QCoreApplication::applicationDirPath()));
     const std::filesystem::path dir = (binDir / BW_HELP_FROM_BINDIR).lexically_normal();
-    return QFile::decodeName(QByteArray::fromStdString(dir.string()));
+    // with / between directories, as Qt names paths everywhere (#553)
+    return QDir::fromNativeSeparators(QFile::decodeName(QByteArray::fromStdString(dir.string())));
 }
 
 Bundle read(const QString& dir, QString* error) {

@@ -15,15 +15,19 @@
 #include "start_screen.h"
 
 #include "blockwright/credits.h"
+#include "blockwright/generator.h"
+#include "blockwright/library.h"
 #include "blockwright/logo_text.h"
 #include "blockwright/version.h"
 
 #include <QApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QStyle>
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <vector>
@@ -188,6 +192,13 @@ int main(int argc, char** argv) {
 
     // A generator still running when the app quits is stopped, not waited for.
     bw::killGeneratorsOnQuit(&app);
+    // A smart prefab's generator layer runs the CLI shipped beside this
+    // program, never one found on PATH (PLAN §12, Smart prefabs).
+    {
+        const auto native = [](const QString& p) { return std::filesystem::path(QFile::encodeName(p).toStdString()); };
+        bw::generator::setBundledCli(bw::generator::shippedCli(bw::library::realBinDir(
+            native(QCoreApplication::applicationFilePath()), native(QCoreApplication::applicationDirPath()))));
+    }
 
     if (screenshot) {
         QApplication::setStyle(QStringLiteral("Fusion"));

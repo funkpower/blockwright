@@ -110,6 +110,13 @@ server and services are still running for the 60 seconds after the last
 program. A server already up for the prefix gets the services started too
 when it has none, as one started by hand with `wineserver -p` has, or they
 would hold the next program's output until that server was killed (#273).
+The session start brings up wine's desktop process too (with `rundll32`),
+which wine would otherwise start from the first program that needs a desktop,
+holding that program's output for the rest of the session. And it clears the
+prefix's debugger (the `AeDebug` key's `Debugger`), once a prefix: a program
+that crashes ends at once with its exception's code, as on Windows with no
+debugger, instead of waiting in `winedbg`'s crash dialog until its test times
+out (#553).
 
 ctest runs each Catch2 test case as its own program. `blockwright-tests.exe`
 run whole in one process takes about as long as on Linux, over ten minutes
@@ -118,7 +125,8 @@ A test spec of `"*"` takes in the hidden measurement tests (`[.measure]`,
 `[.timing]`, `[.survey]`, `[.sheets]` and others) too, a few more minutes;
 `[.sheets]` skips unless `BW_PRESET_SHEETS` names a directory to write to.
 
-The tests skip what a Windows program can't do (POSIX permissions, sh
+The tests skip what a Windows program can't do (POSIX permissions, FIFOs,
+Linux symbolic links made outside wine, open-file limits, sh
 generators and Python scenes when the prefix has no Python). The symbolic-link
 tests run, since wine makes links without Developer Mode; their scratch
 folder is on `Z:` there, as wine reads a link named by a path that starts

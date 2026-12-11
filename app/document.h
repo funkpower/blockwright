@@ -306,11 +306,13 @@ public:
     // Maps the indexed colours of the cells `scope` names (bw::remapEdit;
     // `selection` in canvas cells for Selection) as one undo command,
     // "Remap Colours". The active layer must be editable() for Selection and
-    // Layer. Returns how many cells changed; 0, and nothing pushed, when
-    // none did or the layer can't be edited (`error` says which), and in
+    // Layer. Returns how many cells changed, and in `styleCount` (if given)
+    // how many layers' text styles were mapped with them; both 0, and nothing
+    // pushed, when nothing changed or the layer can't be edited (`error` says
+    // which). A style-only remap returns 0 with `styleCount` above 0. In
     // `skipped` (if given) how many layers Document skipped.
     int remapColours(const ColourMap& map, RemapScope scope, const CellRect& selection = {}, QString* error = nullptr,
-                     int* skipped = nullptr);
+                     int* skipped = nullptr, int* styleCount = nullptr);
     // Colours > Snap to Micron Colours (#491 slice 3, PLAN §17): each RGB
     // colour of the active layer's cells in `selection` (canvas cells), or
     // of the whole layer when it is empty, becomes the nearest twelve-bit
@@ -465,6 +467,8 @@ public:
     bool renameLayer(LayerId id, const QString& name);
     bool setLayerVisible(LayerId id, bool visible);
     bool setLayerAlphaLocked(LayerId id, bool on);
+    bool setLayerLocked(LayerId id, bool on);
+    bool setLayerMode(LayerId id, LayerMode mode);
 
     // ---- generator layers (PLAN §7) ----------------------------------------
 
