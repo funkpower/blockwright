@@ -473,6 +473,7 @@ TEST_CASE("an XBIN's own font draws on the canvas until a save drops it", "[app]
 }
 
 TEST_CASE("the colour and ramp lists draw in the document's palette", "[app][palette]") {
+    ShownPalette::instance().set(kPalette);  // the lists are built in the shown palette
     MainWindow w;
     const auto first = [](const QIcon& icon) { return icon.pixmap(QSize(64, 16)).toImage().pixel(1, 1) | 0xff000000u; };
     auto* ramp = w.findChild<QComboBox*>(QStringLiteral("brushRamp"));

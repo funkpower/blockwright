@@ -15,6 +15,7 @@
 #include "message_box.h"
 #include "palette_widget.h"
 #include "scratch_settings.h"
+#include "shown_palette.h"
 
 #include <catch2/catch_session.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1809,6 +1810,9 @@ struct PopupsStayInactive : QWindowSystemEventHandler {
 // Each test case starts from the settings a fresh run has, as it does when
 // ctest runs it in a process of its own, so a window an earlier case closed
 // (saving its layout) or a setting it changed can't reach the next one (#249).
+// The same goes for the shown palette, a process-wide singleton: a case that
+// ends on another palette would otherwise change what the next window's
+// colour lists draw in, by test order (#580).
 class FreshSettings : public Catch::EventListenerBase {
 public:
     using Catch::EventListenerBase::EventListenerBase;
@@ -1817,6 +1821,7 @@ public:
             std::fprintf(stderr, "the app's settings are not in the scratch directory; not clearing them\n");
             std::exit(1);
         }
+        bw::ShownPalette::instance().set(bw::kPalette);
     }
 };
 CATCH_REGISTER_LISTENER(FreshSettings)
