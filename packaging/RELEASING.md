@@ -328,8 +328,9 @@ and runs the suite under wine; every step must pass.
 
    The release is the forge's latest unless `--version <version>` names one.
    A target whose repository has no package for the release reports
-   `not published` and isn't a failure. That is decided only by an HTTP 404 (or
-   an AUR answer of no results) on the host, or by a container that printed
+   `not published` and isn't a failure. That is decided only by an HTTP 404, an
+   AUR answer of no results, or a PPA `Packages.gz` that was read and lists no
+   `blockwright`, on the host, or by a container that printed
    `NOT-PUBLISHED:` and exited 3; a network error, any other HTTP status, a
    failed download, or a run that ends without its `RESULT:` line is a `FAIL`.
    Ctrl-C stops the run with status 130, removes the container, and reports

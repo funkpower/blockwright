@@ -328,8 +328,9 @@ INNER
 cp "$piece" "$stage/in.ans"
 
 # Cheap checks on the host, before an image is pulled: is it published?
-# Only an HTTP 404 (or an AUR answer of no results) means "not published"; a
-# network error or any other status is an error, and fails the target.
+# Only an HTTP 404, an AUR answer of no results, or a PPA Packages.gz that was
+# read and has no blockwright means "not published"; a network error or any
+# other status is an error, and fails the target.
 # fetch <url> [head]: the HTTP status in $code (000 if curl failed), the body in $stage/body
 fetch() {
   code=$(curl -sSL ${2:+-I} -o "$stage/body" -w '%{http_code}' "$1" 2>"$stage/curl.err") || code=000
@@ -422,8 +423,9 @@ for t in $targets; do
     { report "$t" FAIL "docker create  (log: $log)"; failed=1; docker rm -f "$container" >/dev/null 2>&1; container=; continue; }
   docker start -a "$container" >>"$log" 2>&1
   rc=$?
-  # On Ctrl-C the docker CLI detaches and returns 0 with the container still
-  # running, and bash runs no trap then: a running container is an interrupt.
+  # If SIGINT was ignored when we started (run in the background), no trap runs
+  # and the docker CLI detaches with the container still running: treat a
+  # running container as an interrupt.
   if [ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" = true ]; then
     echo "check-install: interrupted during $t" >&2
     exit 130

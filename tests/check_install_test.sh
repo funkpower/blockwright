@@ -121,7 +121,7 @@ grep -q -- '--cpus 4 --memory 8g' "$FAKE_LOG" || fail "the container isn't limit
 # not published, on the host (the AUR, the release's PKGBUILD): no container
 : >"$FAKE_LOG"
 expect 3 sh "$script" --log-dir "$logs" arch arch-pkgbuild
-grep -q '^arch  *not published  *the AUR has no blockwright$' <<<"$out" || fail "fedora44 line: $out"
+grep -q '^arch  *not published  *the AUR has no blockwright$' <<<"$out" || fail "arch's line: $out"
 grep -q '^arch-pkgbuild  *not published  *v9.9.9 has no PKGBUILD$' <<<"$out" || fail "arch-pkgbuild's line: $out"
 ! grep -q 'docker create' "$FAKE_LOG" || fail "a container was made for an unpublished target"
 
