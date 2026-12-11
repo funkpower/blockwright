@@ -1348,6 +1348,15 @@ expect "replay: SOURCE_DATE_EPOCH west of UTC" 0 '^$' -- env SOURCE_DATE_EPOCH=1
 expect "replay: SOURCE_DATE_EPOCH dates a capture in UTC" 0 '^date: +20231114$' -- "$cli" info "$rp/epoch-east/01-a.ans"
 if diff -r "$rp/epoch-east" "$rp/epoch-west" > /dev/null; then ok "replay: SOURCE_DATE_EPOCH writes the same files in any time zone"; else bad "replay: SOURCE_DATE_EPOCH's captures differ with the time zone"; fi
 expect "replay: SOURCE_DATE_EPOCH makes no record in a project" 0 '^sauce: +none$' -- "$cli" info "$rp/epoch-east/01-a.bwp"
+# a record documentSettings makes is dated as one a capture makes, in the .ans
+# and the .bwp alike, in a later step's before capture too (#608); 1794009600
+# is 2026-11-07 in UTC
+printf '{"version": 1, "start": {"blank": [20, 10]}, "steps": [{"name": "n", "action": "documentSettings", "letterSpacing9": true}, {"name": "m", "action": "documentSettings", "letterSpacing9": false, "capture": "before-after"}]}' > "$rp/spacing9.json"
+expect "replay --project: letterSpacing9 on a blank start" 0 '^$' -- env SOURCE_DATE_EPOCH=1794009600 TZ=Etc/GMT+12 \
+  "$cli" replay --project "$rp/spacing9.json" -o "$rp/spacing9"
+for f in 01-n.ans 01-n.bwp 02-m-before.ans 02-m-before.bwp 02-m-after.ans 02-m-after.bwp; do
+  expect "replay --project: the record letterSpacing9 makes is dated SOURCE_DATE_EPOCH's day in $f" 0 '^date: +20261107$' -- "$cli" info "$rp/spacing9/$f"
+done
 expect "replay: SOURCE_DATE_EPOCH 0" 0 '^$' -- env SOURCE_DATE_EPOCH=0 "$cli" replay "$rp/dated.json" -o "$rp/epoch0"
 expect "replay: SOURCE_DATE_EPOCH 0 is 1970-01-01" 0 '^date: +19700101$' -- "$cli" info "$rp/epoch0/02-b.ans"
 # a start's own record keeps its date, whatever SOURCE_DATE_EPOCH says

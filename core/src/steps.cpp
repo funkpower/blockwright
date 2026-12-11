@@ -91,7 +91,12 @@ const std::vector<ActionKeys>& actionKeys() {
         {"raiseLayer", {}},
         {"lowerLayer", {}},
         {"setActiveLayer", {"layer"}},
-        {"layerProperties", {"rename", "visible", "locked", "alphaLocked"}},
+        {"layerProperties", {"rename", "visible", "locked", "alphaLocked", "mode"}},
+        // Layer > Bake Layer (#608)
+        {"bakeLayer", {}},
+        // View > iCE Colours, View > 9 px Letter Spacing, Format > Target
+        // and IRC in 16 Colours (#608)
+        {"documentSettings", {"ice", "letterSpacing9", "target", "ircColours"}},
         // File > Open Reference Image... (#422 D5)
         {"openReferenceImage", {"file"}},
         // the canvas: Format > Canvas Size... (#420)
@@ -641,7 +646,8 @@ Screenshot readScreenshot(const std::string& where, const QJsonValue& v) {
 bool takesNoOptions(std::string_view action) {
     return action == "view" || action == "canvasSize" || action == "cropToSelection" || action == "trim" ||
            action == "palette" || action == "fitToPalette" || action == "remapColours" ||
-           action == "snapMicronColours" || action == "snapIrc16Colours";
+           action == "snapMicronColours" || action == "snapIrc16Colours" || action == "bakeLayer" ||
+           action == "documentSettings";
 }
 
 Step readStep(const QJsonValue& v, int number) {
@@ -840,8 +846,32 @@ Step readStep(const QJsonValue& v, int number) {
         st.locked = boolOf(where, "locked", o["locked"]);
     if (o.contains("alphaLocked"))
         st.alphaLocked = boolOf(where, "alphaLocked", o["alphaLocked"]);
-    if (st.action == "layerProperties" && !st.rename && !st.visible && !st.locked && !st.alphaLocked)
-        fail(where, "layerProperties needs at least one of \"rename\", \"visible\", \"locked\" or \"alphaLocked\"");
+    if (o.contains("mode"))
+        st.mode = choiceOf<LayerMode>(where, "mode", o["mode"],
+                                      {{"normal", LayerMode::Normal},
+                                       {"charsOnly", LayerMode::CharsOnly},
+                                       {"coloursOnly", LayerMode::ColoursOnly}});
+    if (st.action == "layerProperties" && !st.rename && !st.visible && !st.locked && !st.alphaLocked && !st.mode)
+        fail(where, "layerProperties needs at least one of \"rename\", \"visible\", \"locked\", \"alphaLocked\" or \"mode\"");
+    if (st.action == "documentSettings") {
+        if (o.contains("ice"))
+            st.ice = boolOf(where, "ice", o["ice"]);
+        if (o.contains("letterSpacing9"))
+            st.letterSpacing9 = boolOf(where, "letterSpacing9", o["letterSpacing9"]);
+        if (o.contains("target"))
+            st.target = choiceOf<Target>(where, "target", o["target"],
+                                         {{"ansi", Target::Ansi}, {"irc", Target::Irc}, {"micron", Target::Micron}});
+        if (o.contains("ircColours")) {
+            const int n = intOf(where, "ircColours", o["ircColours"], 16, 99);
+            if (n != 16 && n != 99)
+                fail(where, "\"ircColours\" must be 16 or 99, not " + std::to_string(n));
+            st.ircColours = n == 16 ? IrcColours::Mirc16 : IrcColours::Mirc99;
+        }
+        if (!st.ice && !st.letterSpacing9 && !st.target && !st.ircColours)
+            fail(where, "documentSettings needs at least one of \"ice\", \"letterSpacing9\", \"target\" or \"ircColours\"");
+        if (st.ircColours && st.target && *st.target != Target::Irc)
+            fail(where, "\"ircColours\" is for the IRC target, not \"" + std::string(o["target"].toString().toStdString()) + "\"");
+    }
     if (st.action == "canvasSize") {
         if (!o.contains("size"))
             fail(where, "canvasSize needs \"size\": [width, height], the new canvas in cells");

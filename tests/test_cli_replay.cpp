@@ -8,6 +8,7 @@
 #include "read_file.h"
 #include "replay.h"
 
+#include "blockwright/composite.h"
 #include "blockwright/brushes/clone.h"
 #include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/crease.h"
@@ -4000,4 +4001,151 @@ TEST_CASE("the Windows write probe retries a taken name and counts only a probe 
         CHECK_THROWS_AS(bwcli::replay::writeProbe(at, 42, [](const fs::path&) -> bool { throw std::runtime_error("denied"); }),
                         std::runtime_error);
     }
+}
+
+TEST_CASE("steps: documentSettings sets the target, IRC colours, iCE and 9 px spacing, and a setting already held changes "
+          "nothing (#608)",
+          "[replay][settings]") {
+    auto last = [](const bwcli::replay::Outcome& o) { return o.captures.back().project; };
+    const project::Project irc =
+        last(blank(R"({"name": "t", "action": "documentSettings", "target": "irc", "ircColours": 16})"));
+    CHECK(irc.target == Target::Irc);
+    CHECK(irc.ircColours == IrcColours::Mirc16);
+
+    // IRC colours already on an IRC target, in a step of their own
+    CHECK(last(blank(R"({"name": "t", "action": "documentSettings", "target": "irc"},
+                      {"name": "c", "action": "documentSettings", "ircColours": 16})"))
+              .ircColours == IrcColours::Mirc16);
+    CHECK(onBlank(R"({"name": "c", "action": "documentSettings", "ircColours": 16})") ==
+          "step 1 (c): IRC in 16 Colours needs the IRC target (Format > Target > IRC)");
+
+    const auto noted = blank(R"({"name": "t", "action": "documentSettings", "target": "ansi", "ice": true,
+                                 "letterSpacing9": false})");
+    REQUIRE(noted.notes.size() == 1);
+    CHECK_THAT(noted.notes[0], ContainsSubstring("step 1 (t): changes nothing"));
+    CHECK_FALSE(last(noted).sauce);  // a 8 px request on a record-less document adds no record
+
+    const project::Project off = last(blank(R"({"name": "i", "action": "documentSettings", "ice": false})"));
+    CHECK_FALSE(off.ice);
+    const AnsiDocument offDoc = bwcli::replay::document(off, "20261107");
+    REQUIRE(offDoc.sauce);
+    CHECK_FALSE(offDoc.sauce->ice());
+
+    const project::Project nine =
+        last(blank(R"({"name": "n", "action": "documentSettings", "letterSpacing9": true})"));
+    const AnsiDocument nineDoc = bwcli::replay::document(nine, "20261107");
+    REQUIRE(nineDoc.sauce);
+    CHECK(nineDoc.sauce->letterSpacing() == 2);
+    CHECK(nineDoc.sauce->ice());
+    CHECK(last(blank(R"({"name": "n", "action": "documentSettings", "letterSpacing9": true},
+                      {"name": "m", "action": "documentSettings", "letterSpacing9": false})"))
+              .sauce->letterSpacing() == 1);
+}
+
+TEST_CASE("steps: snapMicronColours runs after documentSettings sets the Micron target (#608)", "[replay][settings]") {
+    CHECK(onBlank(R"({"name": "snap", "action": "snapMicronColours"})") ==
+          "step 1 (snap): Snap to Micron Colours needs the Micron target (Format > Target > Micron)");
+    CHECK(onBlank(R"({"name": "t", "action": "documentSettings", "target": "micron"},
+                     {"name": "snap", "action": "snapMicronColours"})") == "(replayed)");
+}
+
+TEST_CASE("documentSettings ice:false redraws a styled text layer as one drawn with iCE off (#608)", "[replay][settings]") {
+    int differing = 0;
+    for (const auto& e : fs::directory_iterator(kLibrary / "text-styles")) {
+        std::string name = e.path().filename().string();
+        name = name.substr(0, name.find(".style.json"));
+        const std::string style = R"({"name": "s", "action": "applyTextStyle", "style": ")" + name + R"("})";
+        const auto toggled = replayed(onText(style + R"(, {"name": "i", "action": "documentSettings", "ice": false})"));
+        const auto drawnOff = replayed(onText(style, false));
+        const auto drawnOn = replayed(onText(style, true));
+        const Layer& a = layerNamed(toggled.captures.back().project, "Text 1");
+        const Layer& b = layerNamed(drawnOff.captures.back().project, "Text 1");
+        const Layer& c = layerNamed(drawnOn.captures.back().project, "Text 1");
+        INFO(name);
+        if (b.cells != c.cells)
+            ++differing;
+        CHECK(a.cells == b.cells);
+    }
+    CHECK(differing > 0);
+}
+
+TEST_CASE("a record letterSpacing9 adds to a record-less start is dated today, as one replay adds", "[replay][settings]") {
+    const auto o = blank(R"({"name": "n", "action": "documentSettings", "letterSpacing9": true})");
+    CHECK(o.captures.back().undatedRecord);
+    const AnsiDocument doc = bwcli::replay::document(o.captures.back(), "20261107");
+    REQUIRE(doc.sauce);
+    CHECK(doc.sauce->date == "20261107");
+    // the project a --project capture writes carries the same day
+    const project::Project p = bwcli::replay::dated(o.captures.back(), "20261107");
+    REQUIRE(p.sauce);
+    CHECK(p.sauce->date == "20261107");
+}
+
+TEST_CASE("replay: a start's own record keeps its date, whatever it says (#608)", "[replay][settings]") {
+    const steps::Script script = steps::parse(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [
+        {"name": "n", "action": "documentSettings", "letterSpacing9": true}]})");
+    for (const char* date : {"19960704", "~replay~"}) {
+        INFO(date);
+        project::Project start;
+        start.layers = LayerStack::fromCanvas(Canvas(20, 10));
+        start.sauce = Sauce::fresh(20, 10);
+        start.sauce->date = date;
+        const auto out = bwcli::replay::run(script, start);
+        CHECK_FALSE(out.captures.back().undatedRecord);
+        CHECK(bwcli::replay::document(out.captures.back(), "20261107").sauce->date == date);
+        const project::Project p = bwcli::replay::dated(out.captures.back(), "20261107");
+        REQUIRE(p.sauce);
+        CHECK(p.sauce->date == date);
+        CHECK(p.sauce->letterSpacing() == 2);
+    }
+}
+
+TEST_CASE("steps: bakeLayer makes a text layer a cells layer showing the same cells, and refuses a plain one (#608)",
+          "[replay][settings]") {
+    const char* text = R"({"name": "t", "action": "text", "at": [1, 1], "text": "Hi", "textOptions": {"face": "vga"}})";
+    const auto before = blank(text);
+    const project::Project& p0 = before.captures.back().project;
+    REQUIRE(p0.layers.layers().back().props.kind == LayerKind::Text);
+    const auto after = blank(std::string(text) + R"(, {"name": "b", "action": "bakeLayer"})");
+    const project::Project& p1 = after.captures.back().project;
+    CHECK(p1.layers.layers().back().props.kind == LayerKind::Cells);
+    CHECK_FALSE(p1.layers.layers().back().props.text);
+    CHECK(p1.layers.layers().back().cells == p0.layers.layers().back().cells);
+    CHECK(flat(p1) == flat(p0));
+
+    const std::string why = onBlank(R"({"name": "b", "action": "bakeLayer"})");
+    CHECK_THAT(why, ContainsSubstring("step 1 (b): the active layer"));
+    CHECK_THAT(why, ContainsSubstring("cells layer with nothing to bake"));
+}
+
+TEST_CASE("steps: layerProperties mode changes the composite as the Layers dock's mode does (#608)", "[replay][settings]") {
+    const char* base = R"({"name": "low", "action": "glyph", "points": [[2, 2]], "fg": 1, "bg": 4, "glyph": "#"},
+                           {"name": "up", "action": "newCellsLayer", "rename": "top"},
+                           {"name": "ink", "action": "glyph", "points": [[2, 2]], "fg": 14, "bg": 2, "glyph": "A"})";
+    const project::Project normal = blank(base).captures.back().project;
+    for (const auto [name, mode] : {std::pair{"charsOnly", LayerMode::CharsOnly},
+                                    std::pair{"coloursOnly", LayerMode::ColoursOnly}}) {
+        const project::Project p = blank(std::string(base) +
+                                         R"(, {"name": "mode", "action": "layerProperties", "mode": ")" + name + R"("})")
+                                       .captures.back()
+                                       .project;
+        CHECK(p.layers.layers().back().props.mode == mode);
+        LayerStack ref = normal.layers;
+        ref[ref.size() - 1].props.mode = mode;
+        CHECK(flat(p) == composite(ref, CompositeOptions{p.ice, Cell{}}));
+        CHECK_FALSE(flat(p) == flat(normal));
+    }
+}
+
+TEST_CASE("steps: layerProperties mode is refused on a pixels layer, as the Layers dock disables it (#608)",
+          "[replay][settings]") {
+    const std::string why = onBlank(R"({"name": "p", "action": "newPixelLayer", "rename": "px"},
+                                       {"name": "mode", "action": "layerProperties", "mode": "charsOnly"})");
+    CHECK_THAT(why, ContainsSubstring("step 2 (mode): the active layer \"px\" is a pixels layer"));
+    // the other properties still apply to one
+    const project::Project p = blank(R"({"name": "p", "action": "newPixelLayer", "rename": "px"},
+                                        {"name": "v", "action": "layerProperties", "visible": false})")
+                                   .captures.back()
+                                   .project;
+    CHECK_FALSE(layerNamed(p, "px").props.visible);
 }

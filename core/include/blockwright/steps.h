@@ -89,6 +89,22 @@
 // (remapLayers). The active layer of the first two must be one the editor
 // edits. None takes Tool Options.
 //
+// The document's settings are a step (#608), "action": "documentSettings",
+// with at least one of
+//
+//   "ice": bool            View > iCE Colours
+//   "letterSpacing9": bool View > 9 px Letter Spacing (the SAUCE flag)
+//   "target": "ansi" | "irc" | "micron"        Format > Target
+//   "ircColours": 16 | 99  Format > Target > IRC in 16 Colours
+//
+// "ircColours" is refused unless the target is IRC, set in the same step or
+// already, as the menu item is disabled under the others. Turning iCE off
+// restyles the layers as the menu does (iceEdit). A setting the document has
+// already changes nothing. Layer > Bake Layer is "bakeLayer", with no keys,
+// refused on a layer Document::canBake refuses. layerProperties also takes
+// "mode": "normal" | "charsOnly" | "coloursOnly", the Layers dock's mode,
+// refused on a pixels layer as the dock's Mode items are disabled there.
+//
 // Colours > Snap to Micron Colours (#491 slice 3, PLAN §17) is a step of
 // its own, with no keys and no Tool Options:
 //
@@ -238,6 +254,7 @@
 #include "blockwright/palette_swap.h"
 #include "blockwright/ramp.h"
 #include "blockwright/selection.h"
+#include "blockwright/target.h"
 #include "blockwright/text_source.h"
 
 #include <cstddef>
@@ -425,6 +442,12 @@ struct Step {
     // layerProperties: what it changes on the active layer
     std::optional<std::string> rename;
     std::optional<bool> visible, locked, alphaLocked;
+    std::optional<LayerMode> mode;  // layerProperties "mode"
+    // documentSettings: View > iCE Colours, View > 9 px Letter Spacing,
+    // Format > Target and Format > Target > IRC in 16 Colours
+    std::optional<bool> ice, letterSpacing9;
+    std::optional<Target> target;
+    std::optional<IrcColours> ircColours;
     std::optional<Screenshot> screenshot;
     View view;  // view
     // canvasSize: the new size in cells and where the old canvas sits in it

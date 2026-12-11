@@ -1301,6 +1301,67 @@ TEST_CASE("a trim step takes no keys and no Tool Options (#610)", "[steps][trim]
     }
 }
 
+TEST_CASE("steps: documentSettings takes ice, letterSpacing9, target and ircColours, and refuses the rest (#608)",
+          "[steps][settings]") {
+    const steps::Script s = steps::parse(script(
+        R"({"name": "set", "action": "documentSettings", "ice": false, "letterSpacing9": true, "target": "irc", "ircColours": 16})"));
+    REQUIRE(s.steps.size() == 1);
+    const steps::Step& st = s.steps[0];
+    CHECK(st.ice == false);
+    CHECK(st.letterSpacing9 == true);
+    CHECK(st.target == Target::Irc);
+    CHECK(st.ircColours == IrcColours::Mirc16);
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "documentSettings") != steps::actions().end());
+
+    CHECK(steps::parse(script(R"({"name": "m", "action": "documentSettings", "target": "micron"})")).steps[0].target ==
+          Target::Micron);
+    CHECK(steps::parse(script(R"({"name": "a", "action": "documentSettings", "target": "ansi"})")).steps[0].target ==
+          Target::Ansi);
+    CHECK(steps::parse(script(R"({"name": "c", "action": "documentSettings", "ircColours": 99})")).steps[0].ircColours ==
+          IrcColours::Mirc99);
+
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings"})")),
+               ContainsSubstring("step 1 (e): documentSettings needs at least one of"));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings", "ice": "no"})")),
+               ContainsSubstring("step 1 (e)"));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings", "letterSpacing9": 9})")),
+               ContainsSubstring("step 1 (e)"));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings", "target": "html"})")),
+               ContainsSubstring("\"target\" takes ansi, irc, micron, not \"html\""));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings", "ircColours": 17, "target": "irc"})")),
+               ContainsSubstring("step 1 (e): \"ircColours\" must be 16 or 99, not 17"));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings", "ircColours": 16, "target": "ansi"})")),
+               ContainsSubstring("step 1 (e): \"ircColours\" is for the IRC target"));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "documentSettings", "fg": 3, "ice": true})")),
+               ContainsSubstring("step 1 (e): documentSettings takes no \"fg\""));
+    CHECK_THAT(refusal(script(R"({"name": "e", "action": "selectAll", "ice": true})")),
+               ContainsSubstring("selectAll takes no \"ice\""));
+}
+
+TEST_CASE("steps: bakeLayer takes no keys, and layerProperties takes a mode (#608)", "[steps][settings]") {
+    CHECK(steps::parse(script(R"({"name": "b", "action": "bakeLayer"})")).steps[0].action == "bakeLayer");
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "bakeLayer") != steps::actions().end());
+    CHECK_THAT(refusal(script(R"({"name": "b", "action": "bakeLayer", "visible": true})")),
+               ContainsSubstring("step 1 (b): bakeLayer takes no \"visible\""));
+    CHECK_THAT(refusal(script(R"({"name": "b", "action": "bakeLayer", "fg": 3})")),
+               ContainsSubstring("step 1 (b): bakeLayer takes no \"fg\""));
+
+    const auto mode = [](const char* m) {
+        return steps::parse(script(std::string(R"({"name": "m", "action": "layerProperties", "mode": ")") + m + R"("})"))
+            .steps[0]
+            .mode;
+    };
+    CHECK(mode("normal") == LayerMode::Normal);
+    CHECK(mode("charsOnly") == LayerMode::CharsOnly);
+    CHECK(mode("coloursOnly") == LayerMode::ColoursOnly);
+    CHECK_THAT(refusal(script(R"({"name": "m", "action": "layerProperties", "mode": "dodge"})")),
+               ContainsSubstring("\"mode\" takes normal, charsOnly, coloursOnly, not \"dodge\""));
+    CHECK_THAT(refusal(script(R"({"name": "m", "action": "newCellsLayer", "mode": "normal"})")),
+               ContainsSubstring("newCellsLayer takes no \"mode\""));
+    CHECK_THAT(refusal(script(R"({"name": "m", "action": "layerProperties"})")),
+               ContainsSubstring("needs at least one of"));
+}
+
 TEST_CASE("a blank start, a crop's cells and scrollTo take the canvas limits (#642)", "[steps]") {
     const auto start = [](const std::string& size) {
         return R"({"version": 1, "start": {"blank": )" + size + R"(}, "steps": [{"name": "a", "action": "selectAll"}]})";

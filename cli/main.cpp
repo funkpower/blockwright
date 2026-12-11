@@ -1263,7 +1263,16 @@ mouse button (default left).
                  and made active; "rename" names it, else Layer N),
                  deleteLayer, raiseLayer, lowerLayer, setActiveLayer
                  "layer" (a name), layerProperties "rename", "visible",
-                 "locked", "alphaLocked"
+                 "locked", "alphaLocked", "mode": normal|charsOnly|
+                 coloursOnly (refused on a pixels layer, as the Layers
+                 dock disables its Mode items there); bakeLayer, no keys:
+                 Layer > Bake Layer
+  document       documentSettings with at least one of "ice": bool (View >
+                 iCE Colours), "letterSpacing9": bool (View > 9 px Letter
+                 Spacing; a SAUCE record it makes is dated as a capture's
+                 is), "target": ansi|irc|micron (Format > Target),
+                 "ircColours": 16|99 (IRC in 16 Colours; the target must
+                 be IRC, in the same step or already)
   canvas         canvasSize "size": [w, h] (1-400 by 1-5000 cells),
                  "anchor": top-left|top|top-right|left|centre|right|
                  bottom-left|bottom|bottom-right (top-left): Format >
@@ -1461,7 +1470,7 @@ int replay(const std::string& stepsPath, const ReplayArgs& a) {
     std::vector<std::pair<std::string, std::string>> files;  // path, bytes
     for (const bwcli::replay::Capture& c : outcome.captures) {
         const std::string base = (dir / c.stem).string();
-        const bw::AnsiDocument doc = bwcli::replay::document(c.project, a.today);
+        const bw::AnsiDocument doc = bwcli::replay::document(c, a.today);
         const bw::AnsiOutput res = bw::writeArt(doc, bw::ArtFormat::Ansi, gOutputEncoding);
         warnLoss(base + ".ans", res);
         if (res.lossy() && !a.allowLossy)
@@ -1469,7 +1478,7 @@ int replay(const std::string& stepsPath, const ReplayArgs& a) {
         files.push_back({base + ".ans", res.bytes});
         if (a.project) {
             try {
-                files.push_back({base + ".bwp", bw::project::zipBytes(c.project)});
+                files.push_back({base + ".bwp", bw::project::zipBytes(bwcli::replay::dated(c, a.today))});
             } catch (const bw::project::ProjectError& e) {
                 throw Failure{base + ".bwp: " + e.what()};
             }

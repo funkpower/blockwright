@@ -29,6 +29,10 @@ namespace bwcli::replay {
 struct Capture {
     std::string stem;
     bw::project::Project project;
+    // The project's SAUCE record is one a documentSettings step made (#608),
+    // not one the start carried: dated() gives it the day a record made at
+    // capture gets.
+    bool undatedRecord = false;
 };
 
 // A stamp a saveToLibrary step saved (#431): the step ("step 3 (save)"),
@@ -131,6 +135,17 @@ void writeSaved(const SavedStamp& saved, const std::filesystem::path& dir);
 // replay gives SOURCE_DATE_EPOCH's day. A record the project carries keeps
 // its own date.
 bw::AnsiDocument document(const bw::project::Project& project, const std::optional<std::string>& today = {});
+
+// The capture's project, with a record a documentSettings step made
+// (Capture::undatedRecord, #608) dated `today` (CCYYMMDD) when given, else
+// the local date, as document() dates a record it makes. A record the start
+// carried keeps its own date, whatever it says. blockwright-cli replay
+// writes every capture's .bwp through it.
+bw::project::Project dated(const Capture& capture, const std::optional<std::string>& today = {});
+
+// document() of the capture's dated() project: blockwright-cli replay
+// writes every capture's .ans through it.
+bw::AnsiDocument document(const Capture& capture, const std::optional<std::string>& today = {});
 
 // The longest named ramp's top rung: where the gradient's "to" starts, so
 // a new gradient runs the whole of any ramp.

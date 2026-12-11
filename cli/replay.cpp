@@ -161,6 +161,8 @@ struct State : ToolSettings {
     const std::vector<library::Stamp>* bundled = nullptr;
     std::vector<library::Stamp> user;
     std::vector<SavedStamp> saved;
+    // p.sauce is a record a documentSettings step made (Capture::undatedRecord)
+    bool undatedRecord = false;
 
     LayerStack& stack() { return p.layers; }
     int width() const { return p.layers.width(); }
@@ -1217,6 +1219,64 @@ void snapMicronStep(State& s, const Step& st, Outcome& out) {
     e.apply(l.cells);
 }
 
+// Layer > Bake Layer (#608), as Document::bakeLayer does it: one edit, on
+// the layers the menu item is enabled for.
+void bakeLayerStep(State& s, const Step& st) {
+    const Layer& l = s.layer();
+    const bool can = l.props.kind == LayerKind::Text           ? bool(l.props.text)
+                     : l.props.kind == LayerKind::Generator    ? true
+                     : (l.props.kind == LayerKind::Cells || l.props.kind == LayerKind::Pixels) && l.props.style;
+    if (!can)
+        fail(st, "the active layer \"" + l.props.name + "\" is a " + kindName(l.props.kind) +
+                     " layer with nothing to bake; Bake Layer takes a live text layer, a generator layer or a layer "
+                     "with a style");
+    applyEdit(s.stack(), bakeEdit(l, s.p.ice), false, FontSources{&s.p.fonts, nullptr, &s.fonts});
+}
+
+// View > iCE Colours, View > 9 px Letter Spacing, Format > Target and IRC in
+// 16 Colours (#608), as Document::setIce, setLetterSpacing, setTarget and
+// setIrcColours do them.
+void documentSettingsStep(State& s, const Step& st, Outcome& out) {
+    const Target target = st.target.value_or(s.p.target);
+    if (st.ircColours && target != Target::Irc)
+        fail(st, "IRC in 16 Colours needs the IRC target (Format > Target > IRC)");
+    bool changed = false;
+    if (st.target && *st.target != s.p.target) {
+        s.p.target = *st.target;
+        changed = true;
+    }
+    if (st.ircColours && *st.ircColours != s.p.ircColours) {
+        s.p.ircColours = *st.ircColours;
+        changed = true;
+    }
+    if (st.ice && *st.ice != s.p.ice) {
+        s.p.ice = *st.ice;
+        if (s.p.sauce)
+            s.p.sauce->setIce(*st.ice);
+        const FontSources fonts{&s.p.fonts, nullptr, &s.fonts};
+        for (const Layer& l : s.stack().layers()) {
+            try {
+                if (auto e = iceEdit(l, *st.ice, fonts))
+                    applyEdit(s.stack(), *e, false, fonts);
+            } catch (const TextError&) {
+                // a source that can't be drawn now keeps the cells it has
+            }
+        }
+        changed = true;
+    }
+    if (st.letterSpacing9 && *st.letterSpacing9 != (s.p.sauce && s.p.sauce->letterSpacing() == 2)) {
+        if (!s.p.sauce) {
+            s.p.sauce = Sauce::fresh(s.width(), s.height());
+            s.undatedRecord = true;  // dated by dated(), as a record made at capture is
+            s.p.sauce->setIce(s.p.ice);
+        }
+        s.p.sauce->setLetterSpacing(*st.letterSpacing9 ? 2 : 1);
+        changed = true;
+    }
+    if (!changed)
+        out.notes.push_back(steps::stepLabel(st) + ": changes nothing");
+}
+
 // Colours > Snap to IRC 16 Colours (#611), as Document::snapToIrc16Colours
 // does it. IRC only, as the menu item is.
 void snapIrc16Step(State& s, const Step& st, Outcome& out) {
@@ -1465,6 +1525,13 @@ void step(State& s, const Step& st, Outcome& out) {
             l.props.locked = *st.locked;
         if (st.alphaLocked)
             l.props.alphaLocked = *st.alphaLocked;
+        if (st.mode) {
+            // the Layers dock disables Mode on a pixels layer (Document::setLayerMode)
+            if (l.props.kind == LayerKind::Pixels)
+                fail(st, "the active layer \"" + l.props.name +
+                             "\" is a pixels layer; a layer mode is for cells layers, not pixels layers");
+            l.props.mode = *st.mode;
+        }
     } else if (a == "clone") {
         clone(s, st, out);
     } else if (a == "canvasSize") {
@@ -1479,6 +1546,10 @@ void step(State& s, const Step& st, Outcome& out) {
         snapMicronStep(s, st, out);
     } else if (a == "snapIrc16Colours") {
         snapIrc16Step(s, st, out);
+    } else if (a == "bakeLayer") {
+        bakeLayerStep(s, st);
+    } else if (a == "documentSettings") {
+        documentSettingsStep(s, st, out);
     } else if (a == "text") {
         text(s, st, out);
     } else if (a == "editText") {
@@ -1883,6 +1954,17 @@ void writeSaved(const SavedStamp& saved, const fs::path& dir) {
     }
 }
 
+project::Project dated(const Capture& capture, const std::optional<std::string>& today) {
+    project::Project project = capture.project;
+    if (capture.undatedRecord && project.sauce)
+        project.sauce->date = today ? *today : Sauce::fresh(1, 1).date;
+    return project;
+}
+
+AnsiDocument document(const Capture& capture, const std::optional<std::string>& today) {
+    return document(dated(capture, today), today);
+}
+
 AnsiDocument document(const project::Project& project, const std::optional<std::string>& today) {
     AnsiDocument doc = project::toAnsi(project);
     if (!project.sauce && today && doc.sauce)
@@ -1927,7 +2009,7 @@ Outcome run(const steps::Script& script, project::Project project, const Observe
     for (const Step& st : script.steps) {
         const std::string stem = stepNumber(st.number, count) + "-" + st.name;
         if (st.capture == steps::Capture::BeforeAfter)
-            out.captures.push_back({stem + "-before", s.p});
+            out.captures.push_back({stem + "-before", s.p, s.undatedRecord});
         // Tool Options' light is the document's, as in the editor
         if (st.options.light)
             s.p.light = *st.options.light;
@@ -1949,7 +2031,8 @@ Outcome run(const steps::Script& script, project::Project project, const Observe
         }
         if (observe)
             observe({st, false, s.p, s.active, s.selection, s, s.view, s.saved});
-        out.captures.push_back({st.capture == steps::Capture::BeforeAfter ? stem + "-after" : stem, s.p});
+        out.captures.push_back(
+            {st.capture == steps::Capture::BeforeAfter ? stem + "-after" : stem, s.p, s.undatedRecord});
     }
     out.saved = std::move(s.saved);
     return out;
