@@ -1157,7 +1157,8 @@ eyedropper) pixels, two rows to a cell row. "button": "right" is the right
 mouse button (default left).
 
   tool strokes   shade rampShade form soft despeckle smudge glyph colorize
-                 outline rimLight texture spray: "points": [[x, y], ...]
+                 outline rimLight bevel crease texture spray:
+                 "points": [[x, y], ...]
                  (cells; [x, y, pressure] for a pressure of 0-1,
                  which scales what "pressure" says; 1 when left out)
   half-block     halfBlock: "points" (pixels); line, rectangle, ellipse:
@@ -1170,6 +1171,10 @@ mouse button (default left).
                  earlier clone step; a step with a source and no points
                  only sets it. Either button copies the same
   gradient       "from", "to" (cells)
+  frame          the Frame tool: "from", "to" (cells), the corners of the
+                 drag; the style (below) drawn to fit, grown to its minimum
+                 size away from "from" when the drag is smaller; the right
+                 button erases the cells it would cover
   text           the Text tool: "at" (a cell), "text" (as typed, not
                  NFC-composed, 1-4096 characters; "\n" is Enter, any
                  other control character, U+0000-U+001F, U+007F or
@@ -1314,6 +1319,13 @@ eyedropper take, and "textOptions", which only text takes):
              "seed", "direction": N|NE|E|SE|S|SW|W|NW|stroke (S),
              "length": [shortest, longest] (strands; [5, 12], 3-40)}
   "spray" {"kind": stars|haze|smoke, "density", "seed"}
+  "bevel" {"width": 1|2} (bevel)
+  "crease" {"strength": 1|2, "inkTrough": bool} (crease)
+  "frame" {"style": ID, "penColours": bool} (frame): ID is a bundled
+             style's (single, double, heavy, bevel, dashed, hazard, ...;
+             an unknown one is refused with the whole list), or
+             {"file": "x.frame.json"}, a style file (up to 1 MiB) relative
+             to the steps file; "penColours" recolours it to the pen
   "aligned" bool (on): the clone stamp's Aligned, which only a clone step
              takes. On, the first stroke after a "source" sets the
              distance every later stroke copies at; off, every stroke

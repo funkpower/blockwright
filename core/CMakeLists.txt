@@ -14,6 +14,7 @@ add_library(blockwright_core STATIC
   src/brushes/crease.cpp
   src/brushes/glow.cpp
   src/brushes/drawing.cpp
+  src/brushes/frame.cpp
   src/brushes/form.cpp
   src/brushes/gradient.cpp
   src/brushes/guard.cpp

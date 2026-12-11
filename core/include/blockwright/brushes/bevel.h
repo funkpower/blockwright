@@ -43,6 +43,12 @@ namespace bw {
 
 constexpr int kMinBevelWidth = 1, kMaxBevelWidth = 2;
 
+// The bevel brush's Tool Options, as a steps file sets them.
+struct BevelOptions {
+    int width = kMinBevelWidth;
+    friend bool operator==(const BevelOptions&, const BevelOptions&) = default;
+};
+
 // The step the bevel gives (x, y) of `canvas` from a light from `light`,
 // `width` rings deep (1 or 2; others are clamped): 1 lit, -1 dark, 0 left as
 // it is (off the shape, a fringe, inside, or an edge whose outside lies

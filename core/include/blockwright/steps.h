@@ -221,6 +221,8 @@
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/form.h"
 #include "blockwright/brushes/gradient.h"
+#include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
@@ -307,6 +309,19 @@ struct Options {
     std::optional<TextureOptions> texture;
     std::optional<SprayOptions> spray;
     std::optional<GlowOptions> glow;      // the glow brush's reach and source rungs; default 2 and 2
+    std::optional<BevelOptions> bevel;    // the bevel brush's width in rings; default 1
+    std::optional<CreaseOptions> crease;  // the crease brush's strength and ink trough; default 1 and off
+    // The Frame tool's style and Pen colours (#607). `style` is a bundled
+    // style's id (bundledFrameStyles); `file` is a .frame.json read with
+    // the Library's limit instead (Step::files names it). Pen colours
+    // defaults off; the style defaults to the first bundled one, single.
+    struct Frame {
+        std::optional<std::string> style;
+        std::optional<std::string> file;
+        std::optional<bool> penColours;
+        bool operator==(const Frame&) const = default;
+    };
+    std::optional<Frame> frame;
     std::optional<PasteMode> pasteMode;   // paste and moveSelection; default normal
     // The clone stamp's Aligned (CloneSource::aligned); default on. Only a
     // clone step sets it, as only that tool shows it.

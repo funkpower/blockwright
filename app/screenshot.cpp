@@ -2,6 +2,7 @@
 
 #include "canvas_view.h"
 #include "draw_tools.h"
+#include "frame_tool.h"
 #include "library_dock.h"
 #include "lint_dock.h"
 #include "main_window.h"
@@ -213,6 +214,27 @@ void showSettings(MainWindow& w, const bwcli::replay::ToolSettings& s) {
         t->setReach(s.glow.reach);
         t->setSourceRungs(s.glow.source);
         t->setKeepLint(s.keepLint);
+    }
+    if (auto* t = toolNamed<BevelTool>(w, "bevel")) {
+        t->setWidth(s.bevel.width);
+        t->setKeepLint(s.keepLint);
+    }
+    if (auto* t = toolNamed<CreaseTool>(w, "crease")) {
+        t->setStrength(s.crease.strength);
+        t->setInkTrough(s.crease.inkTrough);
+        t->setKeepLint(s.keepLint);
+    }
+    if (auto* t = toolNamed<FrameTool>(w, "frame")) {
+        QString id = QString::fromStdString(s.frameStyle);
+        if (s.frameFile) {
+            // a style read from a file is a library style; its id can't be a bundled one's
+            FrameStyle style = *s.frameFile;
+            style.id = "file:" + style.id;
+            id = QString::fromStdString(style.id);
+            t->setLibraryStyles({std::move(style)});
+        }
+        t->setStyle(id);
+        t->setPenColours(s.framePenColours);
     }
     if (auto* t = toolNamed<SprayTool>(w, "spray")) {
         t->setKind(s.spray.kind);

@@ -3,6 +3,7 @@
 #include "document.h"
 #include "settings.h"
 #include "blockwright/brushes/drawing.h"
+#include "blockwright/brushes/frame.h"
 #include "blockwright/layer.h"
 
 #include <algorithm>
@@ -13,61 +14,6 @@ namespace {
 
 const QString kFrameStyleKey = QStringLiteral("frame/style");
 const QString kFramePenColoursKey = QStringLiteral("frame/penColours");
-
-// Writes the frame cell it is handed before each dab, as each symmetry image
-// writes it (dabGlyph), as the glyph brush does. A cell that keeps the
-// background takes the one already where it lands: the layer's own, or over
-// a transparent cell the one the layers below show there (shownBelow, as the
-// fill does), never one from a layer above. On a pixel layer that is the
-// pixel the glyph leaves (a ▀'s bottom, a ▄'s top), set or not.
-class FrameBrush : public Brush {
-public:
-    std::string_view name() const override { return "frame"; }
-    std::optional<Cell> paintCell(const Stroke& stroke, int x, int y, double) const override {
-        Cell c = cell;
-        std::optional<char32_t> cp = c.ch.codePoint();
-        if (cp) {
-            cp = dabGlyph(*cp, stroke.currentDab());
-            c.ch = *cp;
-        }
-        const std::optional<Cell> was = stroke.originalAt(x, y);
-        if (!keepBg || !was)
-            return c;
-        if (stroke.options().pixelLayer) {
-            // unheldGlyphs lets only these through
-            LayerPixels p = layerPixels(*was);
-            const std::uint8_t f = c.fg.paletteIndex();
-            if (cp == U'█')
-                p = {f, f};
-            else if (cp == U'▀')
-                p.top = f;
-            else if (cp == U'▄')
-                p.bottom = f;
-            return pixelLayerCell(p);
-        }
-        if (!was->transparent)
-            c.bg = was->bg;
-        else if (doc)
-            c.bg = doc->shownBelow(x, y).bg;
-        return c;
-    }
-    Cell cell;
-    bool keepBg = false;
-    const Document* doc = nullptr;
-};
-
-// One axis of frameRect: the span from `from` to `to`, at least `minimum`
-// long, grown on the side `to` lies.
-std::pair<int, int> span(int from, int to, int minimum) {
-    int lo = std::min(from, to), hi = std::max(from, to);
-    if (hi - lo + 1 < minimum) {
-        if (to < from)
-            lo = hi - minimum + 1;
-        else
-            hi = lo + minimum - 1;
-    }
-    return {lo, hi};
-}
 
 } // namespace
 
@@ -135,9 +81,8 @@ void FrameTool::setPenColours(bool on) {
 QString FrameTool::status() const { return refusesLayer() ? pixelRefusal() : QString(); }
 
 QRect FrameTool::frameRect(const FrameStyle& style, QPoint from, QPoint to) {
-    const auto [x0, x1] = span(from.x(), to.x(), style.minimumWidth());
-    const auto [y0, y1] = span(from.y(), to.y(), style.minimumHeight());
-    return QRect(QPoint(x0, y0), QPoint(x1, y1));
+    const CellRect r = bw::frameRect(style, from.x(), from.y(), to.x(), to.y());
+    return QRect(r.x, r.y, r.width, r.height);
 }
 
 bool FrameTool::begin(const ToolEvent& e) {
@@ -155,56 +100,22 @@ bool FrameTool::extend(const ToolEvent& e) {
 }
 
 CellEdit FrameTool::edit() const {
-    const FrameStyle& s = style();
-    const QRect r = frameRect(s, from_, to_);
-    std::vector<bool> keep;
-    std::optional<Canvas> frame = drawFrame(s, r.width(), r.height(), &keep);
-    if (!frame)
-        return {};
-    if (penColours_)
-        frame = recolourFrame(std::move(*frame), pen_.fg, pen_.bg);
-    const Cell blank = view()->document()->blankCell();
-    const bool erase = button_ == Qt::RightButton;
-    FrameBrush brush;
-    brush.doc = view()->document();
-    Stroke stroke(canvas(), brush, BrushSettings{}, options());
-    for (int y = 0; y < frame->height(); ++y)
-        for (int x = 0; x < frame->width(); ++x) {
-            const Cell& c = frame->at(x, y);
-            if (c.transparent)
-                continue;
-            brush.cell = erase ? blank : c;
-            brush.keepBg = !erase && keep[std::size_t(y) * std::size_t(frame->width()) + std::size_t(x)];
-            stroke.addDab(Dab{r.x() + x, r.y() + y}, false);
-        }
-    return stroke.edit();
+    const Document* doc = view()->document();
+    return frameEdit(canvas(), options(), style(), penColours_, pen_, from_.x(), from_.y(), to_.x(), to_.y(),
+                     button_ == Qt::RightButton, doc->blankCell(),
+                     [doc](int x, int y) { return doc->shownBelow(x, y); });
 }
 
 QString FrameTool::unheldGlyphs(Qt::MouseButton button) const {
     if (button == Qt::RightButton || !view())
         return {};  // it erases, to a blank every layer holds
-    // every glyph the style can draw: its corners, its edges and, when it
-    // has one, its fill
-    const FrameStyle& s = style();
-    const Canvas& src = s.source;
-    const Canvas& c = canvas();
-    for (int y = 0; y < src.height(); ++y)
-        for (int x = 0; x < src.width(); ++x) {
-            const Cell& cell = src.at(x, y);
-            const std::optional<char32_t> cp = cell.ch.codePoint();
-            const bool middle =
-                x >= s.left && x < src.width() - s.right && y >= s.top && y < src.height() - s.bottom;
-            if (cell.transparent || !cp || (middle && !s.fill))
-                continue;
-            const char32_t g = *cp;
-            const std::vector<char32_t> unheld = pixelsUnheldGlyphs(g, view()->symmetry(), c.width(), c.height());
-            if (unheld.empty())
-                continue;
-            if (unheld.front() == g)
-                return QString::fromUcs4(&g, 1);
-            return tr("%1 turned on its side, which radial symmetry writes").arg(QString::fromUcs4(&g, 1));
-        }
-    return {};
+    const auto unheld = frameUnheldGlyph(style(), view()->symmetry(), canvas().width(), canvas().height());
+    if (!unheld)
+        return {};
+    const QString g = QString::fromUcs4(&unheld->first, 1);
+    if (unheld->second.front() == unheld->first)
+        return g;
+    return tr("%1 turned on its side, which radial symmetry writes").arg(g);
 }
 
 } // namespace bw

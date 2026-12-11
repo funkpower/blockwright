@@ -9,6 +9,8 @@
 #include "replay.h"
 
 #include "blockwright/brushes/clone.h"
+#include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/drawing.h"
@@ -20,6 +22,7 @@
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
 #include "blockwright/canvas_size.h"
+#include "blockwright/frame.h"
 #include "blockwright/glyph.h"
 #include "blockwright/halfblock.h"
 #include "blockwright/layer.h"
@@ -413,6 +416,199 @@ TEST_CASE("a glow step takes its reach, source rungs and the lint guard, and pai
                       "step 1 (g): \"glow source\" must be a whole number 1 to 8");
     CHECK_THROWS_WITH(blank(R"({"name": "g", "action": "glow", "glow": {"spread": 2}})"),
                       "step 1 (g): \"glow\" has no \"spread\"");
+}
+
+TEST_CASE("a bevel step takes its width and the lint guard, and paints what the core brush paints (#607)",
+          "[replay][bevel]") {
+    const std::string slab = R"({"name": "slab", "action": "rectangle", "filled": true, "fg": 7, "from": [4, 2],
+                                "to": [13, 7]},)";
+    const std::vector<Dab> dabs{{4, 2, 1.0}, {13, 2, 1.0}, {13, 7, 1.0}, {4, 7, 1.0}};
+    for (const int width : {1, 2}) {
+        for (const bool keep : {false, true}) {
+            INFO("width " << width << " keepLint " << keep);
+            const auto out = blank(slab + R"({"name": "bev", "action": "bevel", "ramp": "steel", "size": 3,
+                                   "light": "NW", "keepLint": )" + (keep ? "true" : "false") +
+                                   R"(, "bevel": {"width": )" + std::to_string(width) + R"(},
+                                   "capture": "before-after", "points": [[4, 2], [13, 2], [13, 7], [4, 7]]})");
+            REQUIRE(out.captures.size() == 3);
+            BrushSettings settings;
+            settings.size = 3;
+            settings.lightDirection = Compass::NW;
+            Canvas want = cellsOf(out.captures[1]);
+            const CellEdit edit =
+                paintStroke(want, BevelBrush(*findRamp("steel"), Compass::NW, width, keep), settings, dabs, {});
+            CHECK_FALSE(edit.empty());
+            edit.apply(want);
+            CHECK(cellsOf(out.captures[2]) == want);
+        }
+    }
+    // the width holds for the steps after it, and two rings change more than one
+    const std::string pts = R"("points": [[4, 2], [13, 2], [13, 7], [4, 7]], "capture": "before-after"})";
+    const auto one = blank(slab + R"({"name": "bev", "action": "bevel", "ramp": "steel", "size": 3, )" + pts);
+    const auto two = blank(slab + R"({"name": "set", "action": "bevel", "ramp": "steel", "size": 3,
+                              "bevel": {"width": 2}}, {"name": "bev", "action": "bevel", )" + pts);
+    const auto changed = [](const bwcli::replay::Outcome& out) {
+        const Canvas& before = cellsOf(out.captures[out.captures.size() - 2]);
+        const Canvas& after = cellsOf(out.captures.back());
+        int n = 0;
+        for (int y = 0; y < before.height(); ++y)
+            for (int x = 0; x < before.width(); ++x)
+                n += !(before.at(x, y) == after.at(x, y));
+        return n;
+    };
+    CHECK(changed(one) > 0);
+    CHECK(changed(one) < changed(two));
+    CHECK_THROWS_WITH(blank(R"({"name": "b", "action": "bevel", "bevel": {"width": 3}})"),
+                      "step 1 (b): \"bevel width\" must be a whole number 1 to 2");
+}
+
+TEST_CASE("a crease step takes its strength and ink trough, and paints what the core brush paints (#607)",
+          "[replay][crease]") {
+    const std::string slab = R"({"name": "slab", "action": "rectangle", "filled": true, "fg": 7, "from": [2, 2],
+                                "to": [16, 8]},)";
+    const std::vector<Dab> dabs{{4, 3, 1.0}, {5, 3, 1.0}, {6, 3, 1.0}, {7, 3, 1.0}, {7, 4, 1.0}, {7, 5, 1.0}};
+    for (const int strength : {1, 2}) {
+        for (const bool ink : {false, true}) {
+            for (const bool keep : {false, true}) {
+                INFO("strength " << strength << " ink " << ink << " keepLint " << keep);
+                const auto out = blank(slab + R"({"name": "cr", "action": "crease", "ramp": "steel", "size": 1,
+                                       "light": "NW", "keepLint": )" + (keep ? "true" : "false") +
+                                       R"(, "crease": {"strength": )" + std::to_string(strength) +
+                                       R"(, "inkTrough": )" + (ink ? "true" : "false") + R"(},
+                                       "capture": "before-after",
+                                       "points": [[4, 3], [5, 3], [6, 3], [7, 3], [7, 4], [7, 5]]})");
+                REQUIRE(out.captures.size() == 3);
+                BrushSettings settings;
+                settings.size = 1;
+                settings.lightDirection = Compass::NW;
+                Canvas want = cellsOf(out.captures[1]);
+                const CellEdit edit = paintStroke(
+                    want, CreaseBrush(*findRamp("steel"), Compass::NW, strength, ink, keep), settings, dabs, {});
+                CHECK_FALSE(edit.empty());
+                edit.apply(want);
+                CHECK(cellsOf(out.captures[2]) == want);
+            }
+        }
+    }
+    CHECK_THROWS_WITH(blank(R"({"name": "c", "action": "crease", "crease": {"strength": 0}})"),
+                      "step 1 (c): \"crease strength\" must be a whole number 1 to 2");
+}
+
+namespace {
+
+// `style` drawn over `base` with its top-left corner at (x, y), as drawFrame
+// gives it: the cells it draws, the rest left as they were.
+Canvas framed(Canvas base, const FrameStyle& style, int x, int y, int w, int h, bool erase = false,
+              std::optional<std::pair<Color, Color>> pen = std::nullopt) {
+    std::vector<bool> keep;
+    std::optional<Canvas> f = drawFrame(style, w, h, &keep);
+    REQUIRE(f);
+    if (pen)
+        f = recolourFrame(std::move(*f), pen->first, pen->second);
+    for (int j = 0; j < f->height(); ++j)
+        for (int i = 0; i < f->width(); ++i)
+            if (!f->at(i, j).transparent) {
+                Cell c = erase ? Cell{} : f->at(i, j);
+                // a cell that keeps the background takes the one under it
+                if (!erase && keep[std::size_t(j) * std::size_t(w) + std::size_t(i)])
+                    c.bg = base.at(x + i, y + j).bg;
+                base.at(x + i, y + j) = c;
+            }
+    return base;
+}
+
+} // namespace
+
+TEST_CASE("a frame step under radial symmetry on a Pixels layer names the turn, as the editor does (#607)", "[replay][frame]") {
+    const auto frameOnPixels = [](const std::string& extra) {
+        return failure(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [{"name": "p", "action": "newPixelLayer"},
+            {"name": "f", "action": "frame", )" + extra + R"("from": [1, 1], "to": [6, 4]}]})");
+    };
+    const std::string turned = frameOnPixels(
+        R"("symmetry": {"mode": "radial", "folds": 4}, "frame": {"style": "half-block"}, )");
+    CHECK_THAT(turned, ContainsSubstring("radial symmetry turns ▄ on its side"));
+    CHECK_THAT(turned, !ContainsSubstring("the frame style draws"));
+    // without symmetry the style's own glyph is what the layer cannot hold
+    CHECK_THAT(frameOnPixels(R"("frame": {"style": "single"}, )"), ContainsSubstring("the frame style draws ┌"));
+}
+
+TEST_CASE("a frame step draws the style as drawFrame gives it, the right button erases it (#607)", "[replay][frame]") {
+    const std::string drag = R"("from": [2, 2], "to": [9, 6])";
+    for (const char* id : {"single", "double", "heavy", "dashed"}) {
+        INFO(id);
+        const FrameStyle& style = *findFrameStyle(id);
+        const auto out = blank(std::string(R"({"name": "f", "action": "frame", "frame": {"style": ")") + id + R"("}, )" +
+                               drag + "}");
+        REQUIRE(out.captures.size() == 1);
+        CHECK(cellsOf(out.captures[0]) == framed(Canvas(20, 10), style, 2, 2, 8, 5));
+    }
+    // right button: the cells the frame covers go back to blanks
+    const FrameStyle& dbl = *findFrameStyle("double");
+    const auto erased = blank(std::string(R"({"name": "f", "action": "frame", "frame": {"style": "double"}, )") + drag +
+                              R"(}, {"name": "e", "action": "frame", "button": "right", "capture": "before-after",
+                                     "from": [2, 2], "to": [9, 6]})");
+    REQUIRE(erased.captures.size() == 3);
+    CHECK(cellsOf(erased.captures[1]) == framed(Canvas(20, 10), dbl, 2, 2, 8, 5));
+    CHECK(cellsOf(erased.captures[2]) == Canvas(20, 10));
+    // pen colours recolour it, and the option holds for the next step
+    const auto pen = blank(R"({"name": "f", "action": "frame", "fg": 12, "bg": 1,
+                              "frame": {"style": "double", "penColours": true}, "from": [2, 2], "to": [9, 6]},
+                              {"name": "g", "action": "frame", "from": [11, 1], "to": [17, 5]})");
+    Canvas want = framed(Canvas(20, 10), dbl, 2, 2, 8, 5, false, std::pair{Color::indexed(12), Color::indexed(1)});
+    want = framed(want, dbl, 11, 1, 7, 5, false, std::pair{Color::indexed(12), Color::indexed(1)});
+    CHECK(cellsOf(pen.captures.back()) == want);
+    // a drag smaller than the style's minimum grows away from the press, as
+    // FrameTool::frameRect grows it, in either direction
+    const FrameStyle& dashed = *findFrameStyle("dashed");
+    const int mw = dashed.minimumWidth(), mh = dashed.minimumHeight();
+    REQUIRE(mw > 1);
+    const auto small = blank(R"({"name": "f", "action": "frame", "frame": {"style": "dashed"},
+                                "from": [3, 3], "to": [3, 3]})");
+    CHECK(cellsOf(small.captures[0]) == framed(Canvas(20, 10), dashed, 3, 3, mw, mh));
+    const auto back = blank(R"({"name": "f", "action": "frame", "frame": {"style": "dashed"},
+                               "from": [15, 8], "to": [14, 7]})");
+    CHECK(cellsOf(back.captures[0]) == framed(Canvas(20, 10), dashed, 15 - mw + 1, 8 - mh + 1, mw, mh));
+    // an unknown style lists the ids
+    CHECK_THROWS_WITH(blank(R"({"name": "f", "action": "frame", "frame": {"style": "wavy"}})"),
+                      ContainsSubstring("is not a bundled frame style; they are single, double"));
+}
+
+TEST_CASE("a frame step reads a style file relative to the steps file, within the Library's limit (#607)",
+          "[replay][frame]") {
+    QTemporaryDir tmp;
+    REQUIRE(tmp.isValid());
+    const fs::path dir = QFile::encodeName(tmp.path()).toStdString();
+    FrameStyle mine = *findFrameStyle("single");
+    mine.id = "mine";
+    mine.name = "Mine";
+    for (int i = 0; i < mine.source.width(); ++i)
+        mine.source.at(i, 0).ch = Glyph(U'#');
+    {
+        std::ofstream f(dir / "x.frame.json", std::ios::binary);
+        f << frameStyleJson(mine);
+    }
+    const auto out = replayed(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [
+        {"name": "f", "action": "frame", "frame": {"style": {"file": "x.frame.json"}}, "from": [1, 1], "to": [6, 4]}]})",
+                              dir);
+    REQUIRE(out.captures.size() == 1);
+    const std::optional<FrameStyle> read = frameStyleFromJson(frameStyleJson(mine));
+    REQUIRE(read);
+    CHECK(cellsOf(out.captures[0]) == framed(Canvas(20, 10), *read, 1, 1, 6, 4));
+    // too large, or not a style: refused naming the step
+    {
+        std::ofstream f(dir / "big.frame.json", std::ios::binary);
+        f << std::string(kMaxFrameStyleBytes + 1, ' ');
+    }
+    CHECK_THAT(failure(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [
+        {"name": "f", "action": "frame", "frame": {"style": {"file": "big.frame.json"}}}]})", dir),
+               ContainsSubstring("step 1 (f)") && ContainsSubstring("larger than"));
+    {
+        std::ofstream f(dir / "bad.frame.json", std::ios::binary);
+        f << "{}";
+    }
+    CHECK_THAT(failure(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [
+        {"name": "f", "action": "frame", "frame": {"style": {"file": "bad.frame.json"}}}]})", dir),
+               ContainsSubstring("step 1 (f): bad.frame.json: not a frame style"));
 }
 
 TEST_CASE("a glow step never darkens a cell of another ramp, iCE on or off", "[replay][glow]") {

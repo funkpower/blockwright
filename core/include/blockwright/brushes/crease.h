@@ -45,6 +45,13 @@ namespace bw {
 
 constexpr int kMinCreaseStrength = 1, kMaxCreaseStrength = 2;
 
+// The crease brush's Tool Options, as a steps file sets them.
+struct CreaseOptions {
+    int strength = kMinCreaseStrength;
+    bool inkTrough = false;
+    friend bool operator==(const CreaseOptions&, const CreaseOptions&) = default;
+};
+
 struct CreaseCells {
     std::vector<std::pair<int, int>> ridge;   // (x, y), in path order, each once
     std::vector<std::pair<int, int>> trough;  // (x, y), in path order, each once

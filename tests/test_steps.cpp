@@ -2,6 +2,9 @@
 // that what it refuses names the step, or the start, it is in.
 
 #include "blockwright/big_text.h"
+#include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
+#include "blockwright/frame.h"
 #include "blockwright/face.h"
 #include "blockwright/library.h"
 #include "blockwright/project.h"
@@ -1215,6 +1218,63 @@ TEST_CASE("a palette step's bad value is refused, naming the step (#497)", "[ste
         CHECK_THAT(got, ContainsSubstring("step 1 (p): "));
         CHECK_THAT(got, ContainsSubstring(want));
     }
+}
+
+TEST_CASE("bevel and crease are stroke actions and frame a drag, with their Tool Options (#607)", "[steps][bevel]") {
+    const steps::Script s = steps::parse(script(R"({"name": "b", "action": "bevel", "points": [[3, 3], [8, 3]],
+            "button": "left", "bevel": {"width": 2}, "light": "SE", "ramp": "steel", "keepLint": true},
+        {"name": "c", "action": "crease", "points": [[1, 1], [4, 1, 0.5]], "crease": {"strength": 2, "inkTrough": true}},
+        {"name": "c2", "action": "crease", "crease": {}},
+        {"name": "f", "action": "frame", "from": [2, 2], "to": [9, 6], "button": "right",
+         "frame": {"style": "double", "penColours": true}},
+        {"name": "g", "action": "frame", "frame": {"style": {"file": "x.frame.json"}}})"));
+    REQUIRE(s.steps.size() == 5);
+    CHECK(s.steps[0].action == "bevel");
+    CHECK(s.steps[0].points.size() == 2);
+    CHECK(s.steps[0].options.bevel == BevelOptions{2});
+    CHECK(s.steps[0].options.keepLint == true);
+    CHECK(s.steps[1].options.crease == CreaseOptions{2, true});
+    CHECK(s.steps[1].points[1].pressure == 0.5);
+    CHECK(s.steps[2].options.crease == CreaseOptions{});
+    CHECK(s.steps[3].points.size() == 2);
+    CHECK(s.steps[3].button == steps::Button::Right);
+    REQUIRE(s.steps[3].options.frame);
+    CHECK(s.steps[3].options.frame->style == "double");
+    CHECK(s.steps[3].options.frame->penColours == true);
+    REQUIRE(s.steps[4].options.frame);
+    CHECK(s.steps[4].options.frame->file == "x.frame.json");
+    REQUIRE(s.steps[4].files.size() == 1);
+    CHECK(s.steps[4].files[0].path == "x.frame.json");
+    CHECK(s.steps[4].files[0].maxBytes == kMaxFrameStyleBytes);
+    CHECK(s.steps[4].points.empty());
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "frame") != steps::actions().end());
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "bevel") != steps::actions().end());
+    CHECK(std::find(steps::actions().begin(), steps::actions().end(), "crease") != steps::actions().end());
+}
+
+TEST_CASE("a bad bevel, crease or frame value is refused, naming the step (#607)", "[steps][bevel]") {
+    const auto step = [](const std::string& body) { return refusal(script(R"({"name": "x", )" + body + "}")); };
+    CHECK(step(R"("action": "bevel", "bevel": {"width": 3})") ==
+          "step 1 (x): \"bevel width\" must be a whole number 1 to 2");
+    CHECK(step(R"("action": "bevel", "bevel": {"width": 0})") ==
+          "step 1 (x): \"bevel width\" must be a whole number 1 to 2");
+    CHECK(step(R"("action": "crease", "crease": {"strength": 0})") ==
+          "step 1 (x): \"crease strength\" must be a whole number 1 to 2");
+    CHECK(step(R"("action": "crease", "crease": {"strength": 3})") ==
+          "step 1 (x): \"crease strength\" must be a whole number 1 to 2");
+    CHECK_THAT(step(R"("action": "crease", "crease": {"inkTrough": 1})"), ContainsSubstring("crease inkTrough"));
+    CHECK(step(R"("action": "bevel", "bevel": {"depth": 1})") == "step 1 (x): \"bevel\" has no \"depth\"");
+    const std::string unknown = step(R"("action": "frame", "frame": {"style": "wavy"})");
+    CHECK_THAT(unknown, ContainsSubstring("step 1 (x): \"frame style\" \"wavy\" is not a bundled frame style"));
+    for (const FrameStyle& st : bundledFrameStyles())
+        CHECK_THAT(unknown, ContainsSubstring(st.id));
+    CHECK_THAT(step(R"("action": "frame", "frame": {"style": 3})"), ContainsSubstring("a number"));
+    CHECK_THAT(step(R"("action": "frame", "frame": {"style": {"file": "/etc/x.frame.json"}})"),
+               ContainsSubstring("absolute"));
+    CHECK_THAT(step(R"("action": "frame", "frame": {"style": {}})"), ContainsSubstring("needs \"file\""));
+    CHECK_THAT(step(R"("action": "frame", "frame": {"penColours": "yes"})"), ContainsSubstring("frame penColours"));
+    CHECK_THAT(step(R"("action": "frame", "from": [1, 1])"), ContainsSubstring("needs both"));
+    CHECK(step(R"("action": "bevel", "from": [1, 1], "to": [2, 2])") == "step 1 (x): bevel takes no \"from\"");
 }
 
 TEST_CASE("a cropToSelection step takes no keys and no Tool Options (#609)", "[steps][crop]") {

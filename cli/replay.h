@@ -5,6 +5,7 @@
 // Writing the captures is the command's (main.cpp); everything here is in
 // memory, so a step that fails leaves nothing written.
 
+#include "blockwright/frame.h"
 #include "blockwright/brushes/clone.h"
 #include "blockwright/edit.h"
 #include "blockwright/font_store.h"
@@ -156,6 +157,13 @@ struct ToolSettings {
     bw::TextureOptions texture;
     bw::SprayOptions spray;
     bw::GlowOptions glow;
+    bw::BevelOptions bevel;
+    bw::CreaseOptions crease;
+    // the Frame tool's style: a bundled one's id, or the style the last
+    // {"file": ...} read (which holds until a step names another)
+    std::string frameStyle = "single";
+    std::optional<bw::FrameStyle> frameFile;
+    bool framePenColours = false;
     bw::PasteMode pasteMode = bw::PasteMode::Normal;
     // The clone stamp's (#418): Tool Options' Aligned (on), and the source
     // the clone steps so far set with the distance their strokes set, which

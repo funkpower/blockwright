@@ -2,7 +2,9 @@
 
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/clone.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/drawing.h"
@@ -11,7 +13,9 @@
 #include "blockwright/brushes/shading.h"
 #include "blockwright/brushes/smudge.h"
 #include "blockwright/brushes/soft.h"
+#include "blockwright/brushes/frame.h"
 #include "blockwright/brushes/glow.h"
+#include "blockwright/frame.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
 #include "blockwright/canvas_size.h"
@@ -116,6 +120,18 @@ void take(ToolSettings& s, const steps::Options& o) {
         s.spray = *o.spray;
     if (o.glow)
         s.glow = *o.glow;
+    if (o.bevel)
+        s.bevel = *o.bevel;
+    if (o.crease)
+        s.crease = *o.crease;
+    if (o.frame) {
+        if (o.frame->style) {
+            s.frameStyle = *o.frame->style;
+            s.frameFile.reset();
+        }
+        if (o.frame->penColours)
+            s.framePenColours = *o.frame->penColours;
+    }
     if (o.pasteMode)
         s.pasteMode = *o.pasteMode;
     if (o.aligned)
@@ -240,7 +256,7 @@ void pixelsHold(State& s, const Step& st) {
     if (a == "spray")
         what = s.spray.kind == SprayKind::Stars ? "stars" : "shades";
     else if (a == "shade" || a == "rampShade" || a == "form" || a == "soft" || a == "smudge" || a == "gradient" ||
-             a == "rimLight" || a == "texture" || a == "glow")
+             a == "rimLight" || a == "texture" || a == "glow" || a == "bevel" || a == "crease")
         what = "shades";
     else if (a == "glyph" && st.button == Button::Left) {
         const std::vector<char32_t> unheld = pixelsUnheldGlyphs(s.glyph, s.symmetry, s.width(), s.height());
@@ -332,6 +348,11 @@ std::unique_ptr<Brush> brushFor(State& s, const Step& step) {
         return std::make_unique<TextureBrush>(s.ramp, s.texture, s.brush.lightDirection);
     if (a == "glow")
         return std::make_unique<GlowBrush>(s.ramp, s.glow.reach, s.glow.source, s.keepLint);
+    if (a == "bevel")
+        return std::make_unique<BevelBrush>(s.ramp, s.brush.lightDirection, s.bevel.width, s.keepLint);
+    if (a == "crease")
+        return std::make_unique<CreaseBrush>(s.ramp, s.brush.lightDirection, s.crease.strength, s.crease.inkTrough,
+                                             s.keepLint);
     if (a == "spray")
         return std::make_unique<SprayBrush>(s.ramp, s.spray, s.pen.fg, dir);
     return nullptr;
@@ -1196,12 +1217,67 @@ void snapMicronStep(State& s, const Step& st, Outcome& out) {
     e.apply(l.cells);
 }
 
+// The style a frame step's {"file": ...} names, read by the load pass: kept
+// for the steps after it, as the Frame tool keeps the library style picked.
+void takeFrameFile(State& s, const Step& st) {
+    if (!st.options.frame || !st.options.frame->file)
+        return;
+    const std::string& path = *st.options.frame->file;
+    const auto read = s.files ? s.files->find(path) : std::map<std::string, std::string>::const_iterator{};
+    if (!s.files || read == s.files->end())
+        fail(st, path + ": not read; the load pass reads a step's files before the replay runs");
+    std::string why;
+    std::optional<FrameStyle> style = frameStyleFromJson(read->second, &why);
+    if (!style)
+        fail(st, path + ": not a frame style: " + why);
+    s.frameFile = std::move(style);
+}
+
+// The Frame tool's drag (FrameTool::edit): the style drawn to fit the
+// rectangle from the press to the release, or with the right button the
+// cells it would cover erased.
+void frame(State& s, const Step& st, Outcome& out) {
+    onCanvas(s, st, false);
+    editable(s, st);
+    const FrameStyle* style = s.frameFile ? &*s.frameFile : findFrameStyle(s.frameStyle);
+    const bool erase = st.button == Button::Right;
+    // FrameTool::unheldGlyphs: every glyph the style can draw, on a pixels layer
+    if (s.layer().props.kind == LayerKind::Pixels && !erase)
+        if (const auto unheld = frameUnheldGlyph(*style, s.symmetry, s.width(), s.height())) {
+            const auto text = [](char32_t ch) {
+                if (codePointWidth(ch) < 1)
+                    return codePoints(std::u32string_view(&ch, 1));
+                std::string out;
+                appendUtf8(out, ch);
+                return out;
+            };
+            const std::string only = "the active layer \"" + s.layer().props.name +
+                                     "\" is a pixels layer, which holds only █ ▀ ▄ and blanks";
+            if (unheld->second.front() == unheld->first)
+                fail(st, only + ", and the frame style draws " + text(unheld->first));
+            std::string turned;
+            for (std::size_t i = 0; i < unheld->second.size(); ++i)
+                turned += (i == 0 ? "" : i + 1 == unheld->second.size() ? " and " : ", ") + text(unheld->second[i]);
+            fail(st, only + ", and radial symmetry turns " + text(unheld->first) + " on its side, into " + turned);
+        }
+    const std::size_t index = s.index();
+    const CompositeOptions opts{s.p.ice, Cell{}};
+    const auto below = [&](int x, int y) { return compositeCellBelow(s.stack(), index, x, y, opts); };
+    const Point f = st.points[0], t = st.points[1];
+    land(s, st,
+         frameEdit(canvasOf(s), optionsOf(s), *style, s.framePenColours, s.pen, f.x, f.y, t.x, t.y, erase,
+                   blankCell(s), below),
+         true, out);
+}
+
 void step(State& s, const Step& st, Outcome& out) {
     centreOnCanvas(s, st);
     take(s, st.options);
+    takeFrameFile(s, st);
     const std::string& a = st.action;
     // a tool step with no points only sets Tool Options, as picking the tool
-    if (st.points.empty() && (brushFor(s, st) || steps::pixelAction(a) || a == "gradient" || a == "keyboard"))
+    if (st.points.empty() &&
+        (brushFor(s, st) || steps::pixelAction(a) || a == "gradient" || a == "frame" || a == "keyboard"))
         return;
 
     if (auto brush = brushFor(s, st)) {
@@ -1274,6 +1350,8 @@ void step(State& s, const Step& st, Outcome& out) {
     } else if (a == "eyedropper") {
         onCanvas(s, st, true);
         eyedropper(s, st, out);
+    } else if (a == "frame") {
+        frame(s, st, out);
     } else if (a == "gradient") {
         onCanvas(s, st, false);
         editable(s, st);

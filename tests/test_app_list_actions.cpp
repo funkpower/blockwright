@@ -12,11 +12,13 @@
 #include "shortcuts_dialog.h"
 
 #include "blockwright/glyph_sets.h"
+#include "blockwright/steps.h"
 #include "blockwright/target.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <QAction>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLibraryInfo>
@@ -25,6 +27,8 @@
 #include <QSet>
 #include <QTreeWidget>
 #include <QVersionNumber>
+#include <algorithm>
+#include <set>
 #include <qpa/qplatformtheme.h>
 #include <private/qguiapplication_p.h>
 
@@ -233,6 +237,30 @@ TEST_CASE("every keyed action in the dump has text and a tooltip, and each tool 
         CHECK(help::toolIds().contains(tool));
     }
     CHECK(tools == help::toolIds().size());
+}
+
+TEST_CASE("every tool in the Tools menu is a replay action, or is left out on purpose (#607)", "[list-actions][steps]") {
+    // Tools a steps file has no action of its own for, each with why. A tool
+    // added later without a replay step fails this test until it has one or
+    // is listed here. (Keyboard is the keyboard step, Select the selection
+    // steps and Move/Transform the move step, so none is left out today.)
+    const std::set<QString> leftOut = {};
+    MainWindow w;
+    const QJsonArray list = dumped(w);
+    const auto& actions = steps::actions();
+    int tools = 0;
+    for (const QJsonValue& v : list) {
+        const QJsonObject o = v.toObject();
+        if (!o.contains(QStringLiteral("tool")))
+            continue;
+        ++tools;
+        const QString tool = o.value(QStringLiteral("tool")).toString();
+        INFO(tool.toStdString());
+        if (leftOut.count(tool))
+            continue;
+        CHECK(std::find(actions.begin(), actions.end(), tool.toStdString()) != actions.end());
+    }
+    CHECK(tools > 0);
 }
 
 TEST_CASE("the action dump has a generic Linux desktop's standard keys and not the offscreen theme's", "[list-actions]") {

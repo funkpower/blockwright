@@ -3,6 +3,7 @@
 #include "blockwright/ansi.h"
 #include "blockwright/big_text.h"
 #include "blockwright/cp437.h"
+#include "blockwright/frame.h"
 #include "blockwright/face.h"
 #include "blockwright/library.h"
 #include "blockwright/project.h"
@@ -43,6 +44,8 @@ const std::vector<ActionKeys>& actionKeys() {
         {"outline", {"points", "button"}},
         {"rimLight", {"points", "button"}},
         {"glow", {"points", "button"}},
+        {"bevel", {"points", "button"}},
+        {"crease", {"points", "button"}},
         {"texture", {"points", "button"}},
         {"spray", {"points", "button"}},
         // the clone stamp: its source (Ctrl+click) and Tool Options' Aligned,
@@ -58,6 +61,7 @@ const std::vector<ActionKeys>& actionKeys() {
         {"eyedropper", {"at", "button", "sampleMerged"}},
         // cells again
         {"gradient", {"from", "to", "button"}},
+        {"frame", {"from", "to", "button"}},
         {"keyboard", {"at", "text"}},
         // the Text tool: its click, what is typed and its Tool Options,
         // which are its alone (#421)
@@ -115,7 +119,7 @@ const std::vector<ActionKeys>& actionKeys() {
 const std::set<std::string_view> kOptionKeys = {
     "fg",       "bg",      "size",   "tip",    "strength", "pressure", "light",  "ramp",
     "symmetry", "form",    "hardness", "outline", "keepLint", "glyph", "filled", "pencil",
-    "gradient", "texture", "spray",   "glow",     "pasteMode",
+    "gradient", "texture", "spray",   "glow",     "bevel",    "crease",   "frame",    "pasteMode",
 };
 
 const std::set<std::string_view> kStepKeys = {"name", "action", "capture", "screenshot"};
@@ -496,6 +500,54 @@ void readOptions(const std::string& where, const QJsonObject& o, Options& opt) {
             go.source = intOf(where, "glow source", g["source"], kMinGlowSource, kMaxGlowSource);
         opt.glow = go;
     }
+    if (o.contains("bevel")) {
+        const QJsonObject b = objectOf(where, "bevel", o["bevel"], {"width"});
+        BevelOptions bo;
+        if (b.contains("width"))
+            bo.width = intOf(where, "bevel width", b["width"], kMinBevelWidth, kMaxBevelWidth);
+        opt.bevel = bo;
+    }
+    if (o.contains("crease")) {
+        const QJsonObject c = objectOf(where, "crease", o["crease"], {"strength", "inkTrough"});
+        CreaseOptions co;
+        if (c.contains("strength"))
+            co.strength = intOf(where, "crease strength", c["strength"], kMinCreaseStrength, kMaxCreaseStrength);
+        if (c.contains("inkTrough"))
+            co.inkTrough = boolOf(where, "crease inkTrough", c["inkTrough"]);
+        opt.crease = co;
+    }
+    if (o.contains("frame")) {
+        const QJsonObject f = objectOf(where, "frame", o["frame"], {"style", "penColours"});
+        Options::Frame fo;
+        if (f.contains("style")) {
+            const QJsonValue& v = f["style"];
+            if (v.isObject()) {
+                const QJsonObject file = objectOf(where, "frame style", v, {"file"});
+                if (!file.contains("file"))
+                    fail(where, "\"frame style\" needs \"file\", a .frame.json's path");
+                const std::string path = stringOf(where, "frame style file", file["file"]);
+                if (const auto why = pathProblem(path))
+                    fail(where, "\"frame style file\" " + *why);
+                fo.file = path;
+            } else if (v.isString()) {
+                const std::string id = utf8(v.toString());
+                if (!findFrameStyle(id)) {
+                    std::string ids;
+                    for (const FrameStyle& s : bundledFrameStyles())
+                        ids += (ids.empty() ? "" : ", ") + s.id;
+                    fail(where, "\"frame style\" \"" + id + "\" is not a bundled frame style; they are " + ids +
+                                    ", or {\"file\": ...}");
+                }
+                fo.style = id;
+            } else {
+                fail(where, std::string("\"frame style\" must be a bundled style's id or {\"file\": ...}, not ") +
+                                kindOf(v));
+            }
+        }
+        if (f.contains("penColours"))
+            fo.penColours = boolOf(where, "frame penColours", f["penColours"]);
+        opt.frame = fo;
+    }
     if (o.contains("aligned"))
         opt.aligned = boolOf(where, "aligned", o["aligned"]);
     if (o.contains("textOptions"))
@@ -627,6 +679,8 @@ Step readStep(const QJsonValue& v, int number) {
                                        {{"after", Capture::After}, {"before-after", Capture::BeforeAfter}});
     if (!takesNoOptions(st.action))
         readOptions(where, o, st.options);
+    if (st.options.frame && st.options.frame->file)
+        st.files.push_back({"frame style file", *st.options.frame->file, kMaxFrameStyleBytes});
     if (st.options.text && st.options.text->tdf)
         st.files.push_back({"textOptions face tdf", st.options.text->tdf->path, std::size_t(kMaxTdfBytes)});
     if (o.contains("screenshot"))
