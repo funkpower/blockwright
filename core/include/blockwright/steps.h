@@ -254,8 +254,6 @@
 namespace bw::steps {
 
 constexpr int kVersion = 1;
-// A blank start's size, at most: as large as a canvas the editor makes.
-constexpr int kMaxBlankSide = 4096;
 
 class StepsError : public std::runtime_error {
 public:

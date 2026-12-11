@@ -1300,3 +1300,28 @@ TEST_CASE("a trim step takes no keys and no Tool Options (#610)", "[steps][trim]
                           ContainsSubstring("trim takes no"));
     }
 }
+
+TEST_CASE("a blank start, a crop's cells and scrollTo take the canvas limits (#642)", "[steps]") {
+    const auto start = [](const std::string& size) {
+        return R"({"version": 1, "start": {"blank": )" + size + R"(}, "steps": [{"name": "a", "action": "selectAll"}]})";
+    };
+    CHECK_THAT(refusal(start("[401, 25]")), ContainsSubstring("blank width"));
+    CHECK_THAT(refusal(start("[4096, 25]")), ContainsSubstring("blank width"));
+    CHECK_THAT(refusal(start("[80, 5001]")), ContainsSubstring("blank height"));
+    CHECK(refusal(start("[400, 5000]")) == "(accepted)");
+    CHECK(refusal(start("[80, 5000]")) == "(accepted)");
+
+    CHECK(refusal(script(R"({"name": "b", "action": "view", "zoom": 1, "screenshot": {"crop": {"cells": [0, 4500, 80, 25]}}})")) ==
+          "(accepted)");
+    CHECK(refusal(script(R"({"name": "b", "action": "view", "zoom": 1, "screenshot": {"crop": {"cells": [399, 4999, 1, 1]}}})")) ==
+          "(accepted)");
+    CHECK_THAT(refusal(script(R"({"name": "b", "action": "view", "zoom": 1, "screenshot": {"crop": {"cells": [400, 0, 1, 1]}}})")),
+               ContainsSubstring("crop cells x"));
+    CHECK_THAT(refusal(script(R"({"name": "b", "action": "view", "zoom": 1, "screenshot": {"crop": {"cells": [0, 5000, 1, 1]}}})")),
+               ContainsSubstring("crop cells y"));
+    CHECK(refusal(script(R"({"name": "b", "action": "view", "scrollTo": [0, 4500]})")) == "(accepted)");
+    CHECK_THAT(refusal(script(R"({"name": "b", "action": "view", "scrollTo": [0, 5000]})")),
+               ContainsSubstring("scrollTo y"));
+    CHECK_THAT(refusal(script(R"({"name": "b", "action": "view", "scrollTo": [400, 0]})")),
+               ContainsSubstring("scrollTo x"));
+}

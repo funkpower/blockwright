@@ -222,8 +222,8 @@ Point pointOf(const std::string& where, const std::string& key, const QJsonValue
         fail(where, "\"" + key + "\" must be [x, y]" + (pressure ? " or [x, y, pressure]" : "") + ", not " +
                         (v.isArray() ? "an array of " + std::to_string(a.size()) : std::string(kindOf(v))));
     Point p;
-    p.x = intOf(where, key + " x", a[0], -kMaxBlankSide * 2, kMaxBlankSide * 2);
-    p.y = intOf(where, key + " y", a[1], -kMaxBlankSide * 2, kMaxBlankSide * 2);
+    p.x = intOf(where, key + " x", a[0], -kMaxRows * 2, kMaxRows * 2);
+    p.y = intOf(where, key + " y", a[1], -kMaxRows * 2, kMaxRows * 2);
     if (a.size() == 3)
         p.pressure = numberOf(where, key + " pressure", a[2], 0.0, 1.0);
     return p;
@@ -594,8 +594,8 @@ Start readStart(const QJsonValue& v) {
         const QJsonArray a = o["blank"].toArray();
         if (!o["blank"].isArray() || a.size() != 2)
             fail(where, "\"blank\" must be [width, height]");
-        s.width = intOf(where, "blank width", a[0], 1, kMaxBlankSide);
-        s.height = intOf(where, "blank height", a[1], 1, kMaxBlankSide);
+        s.width = intOf(where, "blank width", a[0], 1, kMaxColumns);
+        s.height = intOf(where, "blank height", a[1], 1, kMaxRows);
     }
     return s;
 }
@@ -630,10 +630,10 @@ Screenshot readScreenshot(const std::string& where, const QJsonValue& v) {
         const QJsonArray a = r.toArray();
         const std::string k = "screenshot crop " + key;
         shot.crop = cells ? Screenshot::Crop::Cells : Screenshot::Crop::Pixels;
-        shot.x = intOf(where, k + " x", a[0], 0, cells ? kMaxBlankSide - 1 : kMaxWindowSide - 1);
-        shot.y = intOf(where, k + " y", a[1], 0, cells ? kMaxBlankSide - 1 : kMaxWindowSide - 1);
-        shot.width = intOf(where, k + " width", a[2], 1, cells ? kMaxBlankSide : kMaxWindowSide);
-        shot.height = intOf(where, k + " height", a[3], 1, cells ? kMaxBlankSide : kMaxWindowSide);
+        shot.x = intOf(where, k + " x", a[0], 0, (cells ? kMaxColumns : kMaxWindowSide) - 1);
+        shot.y = intOf(where, k + " y", a[1], 0, (cells ? kMaxRows : kMaxWindowSide) - 1);
+        shot.width = intOf(where, k + " width", a[2], 1, cells ? kMaxColumns : kMaxWindowSide);
+        shot.height = intOf(where, k + " height", a[3], 1, cells ? kMaxRows : kMaxWindowSide);
     }
     return shot;
 }
@@ -821,7 +821,7 @@ Step readStep(const QJsonValue& v, int number) {
             fail(where, "select needs \"rect\": [x0, y0, x1, y1], corners included");
         int c[4];
         for (int i = 0; i < 4; ++i)
-            c[i] = intOf(where, "rect", a[i], -kMaxBlankSide, 2 * kMaxBlankSide);
+            c[i] = intOf(where, "rect", a[i], -kMaxRows, 2 * kMaxRows);
         st.rect = CellRect::fromCorners(c[0], c[1], c[2], c[3]);
     }
     if (st.action == "setActiveLayer") {
@@ -915,8 +915,8 @@ Step readStep(const QJsonValue& v, int number) {
             const QJsonValue& c = o["scrollTo"];
             if (!c.isArray() || c.toArray().size() != 2)
                 fail(where, "\"scrollTo\" must be [x, y], a cell");
-            v.scrollTo = Point{intOf(where, "scrollTo x", c.toArray()[0], 0, kMaxBlankSide - 1),
-                               intOf(where, "scrollTo y", c.toArray()[1], 0, kMaxBlankSide - 1)};
+            v.scrollTo = Point{intOf(where, "scrollTo x", c.toArray()[0], 0, kMaxColumns - 1),
+                               intOf(where, "scrollTo y", c.toArray()[1], 0, kMaxRows - 1)};
         }
         if (o.contains("ircFit"))
             v.ircFit = boolOf(where, "ircFit", o["ircFit"]);

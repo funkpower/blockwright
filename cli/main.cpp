@@ -1158,7 +1158,7 @@ A steps file is JSON:
    "start": {"file": "piece.ans"}            .ans, .xb, .bin, .mu or a project, relative
                                              to the steps file
           | {"sample": "01-layers-showcase", "variant": "Night"}
-          | {"blank": [80, 25]},
+          | {"blank": [80, 25]},                    a blank is 1-400 wide, 1-5000 high
    "ice": true,                              a blank start's iCE colours (default on)
    "steps": [{"name": "base-ramp", "action": "gradient", ...}, ...]}
 
