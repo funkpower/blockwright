@@ -106,8 +106,11 @@ private:
     QWidget* recentBox_ = nullptr;
 };
 
-// What main() does at launch: opens `file` as a file named on the command
-// line, or, with none, shows the start screen unless it is turned off. The
+// What main() does at launch: offers the recovery copies left by a window
+// that is gone (MainWindow::offerRecovery), and when one is restored shows
+// the window with it, `file` left unopened. Otherwise opens `file` as a file
+// named on the command line, or, with none, shows the start screen unless
+// it is turned off. The
 // window shows first unless the screen does; then the screen comes up alone
 // and the window shows when it closes. The screen shown, or null.
 StartScreen* startUp(MainWindow* window, const QString& file);

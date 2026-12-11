@@ -26,6 +26,7 @@
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSpinBox>
+#include <QStatusBar>
 #include <QStyle>
 #include <QVBoxLayout>
 
@@ -465,6 +466,16 @@ void StartScreen::done(int result) {
 }
 
 StartScreen* startUp(MainWindow* window, const QString& file) {
+    // Work a window that is gone left unsaved comes first: a restored copy
+    // is the document, and the file named or the start screen would put it
+    // out of the window.
+    if (window->offerRecovery()) {
+        window->show();
+        if (!file.isEmpty())
+            window->statusBar()->showMessage(
+                StartScreen::tr("Restored unsaved changes; %1 was not opened").arg(QDir::toNativeSeparators(file)));
+        return nullptr;
+    }
     if (!file.isEmpty() || !startScreenAtStartup()) {
         window->show();
         if (!file.isEmpty())

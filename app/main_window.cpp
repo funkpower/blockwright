@@ -39,6 +39,7 @@
 #include <QVBoxLayout>
 #include <QScreen>
 #include <QStatusBar>
+#include <QTimer>
 #include <QWhatsThis>
 
 #include <algorithm>
@@ -647,6 +648,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     createDocks();
     createGenerators();
     createReferenceActions();
+    createRecovery();
     applyShortcutSettings(this);
     // The glyph-set line's tooltip names the sets' keys.
     for (const char* name : {"previousGlyphSet", "nextGlyphSet", "defaultGlyphSet"})
@@ -1219,6 +1221,8 @@ bool MainWindow::saveInteractive(const QString& path, FileForm form, std::option
         statusBar()->showMessage(tr("Not saved: the floating selection can't land: %1").arg(why), 5000);
         return false;
     }
+    if (restoredOriginalChanged(path))
+        return false;
     const AnsiOutput out = saveLoss(path, form, encoding);
     if (out.lossy()) {
         const auto answer = bw::warning(
@@ -1305,6 +1309,9 @@ bool MainWindow::maybeSave() {
 void MainWindow::closeEvent(QCloseEvent* e) {
     if (maybeSave()) {
         saveLayout();
+        // Saved or discarded: nothing is left to recover.
+        recovery_.remove();
+        recoveryTimer_->stop();
         e->accept();
     } else {
         e->ignore();

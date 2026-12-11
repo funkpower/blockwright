@@ -58,6 +58,7 @@ add_library(blockwright_app STATIC
   main_window_irc.cpp
   main_window_library.cpp
   main_window_project.cpp
+  main_window_recovery.cpp
   main_window_samples.cpp
   manual_dialog.cpp
   manual_dialog.h
@@ -76,6 +77,8 @@ add_library(blockwright_app STATIC
   preferences.h
   recent_files.cpp
   recent_files.h
+  recovery.cpp
+  recovery.h
   reference_scale.cpp
   reference_scale.h
   row_tree.h

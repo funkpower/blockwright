@@ -170,6 +170,8 @@ private:
 
     ScratchSettings settings_;
     QTemporaryDir library_;
+    QTemporaryDir recoveryDir_;  // the window's recovery copies, never the user's
+    QString recoveryBefore_;
     std::filesystem::path userLibrary_;
     QByteArray libraryBefore_;
     bool hadLibrary_ = false;

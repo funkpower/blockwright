@@ -1834,6 +1834,8 @@ int main(int argc, char** argv) {
     qputenv("BLOCKWRIGHT_BUNDLED_LIBRARY", QFile::encodeName(libraries.filePath(QStringLiteral("bundled"))));
     qputenv("BLOCKWRIGHT_USER_LIBRARY", QFile::encodeName(libraries.filePath(QStringLiteral("user"))));
     bwtest::useScratchSettings(libraries);
+    // and writes its recovery copies there too
+    bw::recovery::setDirectory(libraries.filePath(QStringLiteral("recovery")));
 #ifdef Q_OS_MACOS
     // A Mac's screens are 72 dpi to Qt, and its styles scale their metrics
     // from that base, but the offscreen platform's screen says 96, which

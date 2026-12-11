@@ -15,6 +15,7 @@
 
 #include "document.h"
 #include "help_docs.h"
+#include "recovery.h"
 
 #include "blockwright/micron.h"
 #include "blockwright/samples.h"
@@ -39,6 +40,7 @@ class QFileDialog;
 class QLabel;
 class QMenu;
 class QScrollArea;
+class QTimer;
 
 namespace bw {
 
@@ -402,6 +404,22 @@ public:
     // '?') unless `allowLossy`.
     int snapshot(QString* error, bool allowLossy = false);
 
+    // Crash recovery (recovery.h, main_window_recovery.cpp). At launch:
+    // offers each copy no running window owns, newest first, in a box with
+    // Restore, Discard and Not Now; Restore stops there, the copies left
+    // stay for the next launch. True when one was restored.
+    bool offerRecovery();
+    // Opens `orphan` as the document, unsaved, its save target the file it
+    // was a copy of (none for an untitled one), writes the window's own copy
+    // of it and only then discards the orphan. A save over that original
+    // asks first when it has changed since the copy first named it. False and `error` when it
+    // can't be read or displayed; the document and the orphan are then as
+    // they were.
+    bool restoreRecovery(recovery::Orphan& orphan, QString* error);
+    // The window's recovery copy (recovery::Copy::file), empty while it has
+    // none.
+    QString recoveryFile() const { return recovery_.file(); }
+
 public slots:
     // The menu actions, with dialogs.
     void newFile();
@@ -565,6 +583,21 @@ private:
     bool saveAsFile();
     // openFile for a project, and saveFile's write in `form`.
     bool openProject(const QString& path, QString* error);
+    // Makes `p`, read from `path`, the document in `form`, once the
+    // renderer has taken its composite: false and `error` when the canvas is
+    // too large to display, the document then as it was.
+    bool takeProject(project::Project p, const QString& path, FileForm form, QString* error);
+    // The recovery timer and what restarts it (main_window_recovery.cpp).
+    void createRecovery();
+    // A change the copy doesn't hold yet: starts the timer unless running.
+    void recoveryChanged();
+    // True when a save to `path` should stop: it is the restored original,
+    // changed since the copy first named it, and the user cancelled.
+    bool restoredOriginalChanged(const QString& path);
+    // The timer's end: writes the copy while the document is modified and
+    // changed since the last one; a failure is a status-bar note and the
+    // timer starts again.
+    void writeRecovery();
     bool writeFile(const QString& path, FileForm form, QString* error, bool allowLossy,
                    std::optional<TextEncoding> encoding = {});
     // What a save to `path` in `form` would lose, for the warning: encode()
@@ -721,6 +754,14 @@ private:
     // The .txt the untitled document was read from as IRC text, for Reopen
     // with Encoding; empty for any other document (cleared on reset).
     QString ircSource_;
+    recovery::Copy recovery_;
+    QTimer* recoveryTimer_ = nullptr;
+    bool recoveryStale_ = false;  // changed since the copy was written
+    // After a restore: the original the copy was of and how it was when the
+    // copy first named it. A save over it while it differs asks first;
+    // cleared by a save to it and by any other document.
+    QString restoredPath_;
+    std::optional<recovery::Stamp> restoredStamp_;
     QList<QAction*> glyphSetActions_;
     QAction* iceAction_ = nullptr;
     QAction* cropAction_ = nullptr;

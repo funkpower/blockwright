@@ -638,6 +638,15 @@ Scratch::Scratch(const fs::path& userLibrary) : userLibrary_(userLibrary) {
     // ~/tdfiglet/fonts would be scanned on a worker no picture waits for,
     // and listed once it finished (#459).
     setFontsFolderSetting(QString());
+    // A run's edits get recovery copies like any window's: they go in a
+    // folder of the run's own, never among the user's to be offered at the
+    // next start.
+    if (!recoveryDir_.isValid()) {
+        error_ = "no scratch recovery folder could be made";
+        return;
+    }
+    recoveryBefore_ = recovery::directory();
+    recovery::setDirectory(recoveryDir_.path());
     // The Library dock shows the bundled Library and an empty user one,
     // never the user's own stamps.
     if (!library_.isValid()) {
@@ -748,6 +757,8 @@ fs::path Scratch::userLibrary() const {
 }
 
 Scratch::~Scratch() {
+    if (!recoveryBefore_.isEmpty())
+        recovery::setDirectory(recoveryBefore_);
     if (!settings_.valid() || !library_.isValid())
         return;
     if (hadLibrary_)

@@ -47,6 +47,19 @@ bool MainWindow::openProject(const QString& path, QString* error) {
     project::ReadNotes notes;
     if (!Document::readProject(path, &p, error, &notes))
         return false;
+    const QFileInfo fi(path);
+    const FileForm form = fi.isDir() ? FileForm::ProjectDirectory : FileForm::ProjectZip;
+    // Cleaned, so a directory given as "piece/" is titled "piece".
+    if (!takeProject(std::move(p), QDir::cleanPath(fi.absoluteFilePath()), form, error))
+        return false;
+    if (const int n = notes.strayAttributes)
+        statusBar()->showMessage(tr("Opened %1: cleared attribute bits no earlier build wrote from %2")
+                                     .arg(QDir::toNativeSeparators(path),
+                                          n == 1 ? tr("1 cell") : tr("%1 cells").arg(n)));
+    return true;
+}
+
+bool MainWindow::takeProject(project::Project p, const QString& path, FileForm form, QString* error) {
     // As openFile: the renderer takes the composite first, so a canvas too
     // large to display leaves the open document as it was.
     AnsiDocument candidate;
@@ -59,14 +72,7 @@ bool MainWindow::openProject(const QString& path, QString* error) {
         *error = tr("the canvas is too large to display");
         return false;
     }
-    const QFileInfo fi(path);
-    const FileForm form = fi.isDir() ? FileForm::ProjectDirectory : FileForm::ProjectZip;
-    // Cleaned, so a directory given as "piece/" is titled "piece".
-    doc_.replace(std::move(p), QDir::cleanPath(fi.absoluteFilePath()), form);
-    if (const int n = notes.strayAttributes)
-        statusBar()->showMessage(tr("Opened %1: cleared attribute bits no earlier build wrote from %2")
-                                     .arg(QDir::toNativeSeparators(path),
-                                          n == 1 ? tr("1 cell") : tr("%1 cells").arg(n)));
+    doc_.replace(std::move(p), path, form);
     return true;
 }
 
