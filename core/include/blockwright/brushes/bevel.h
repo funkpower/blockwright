@@ -49,20 +49,28 @@ constexpr int kMinBevelWidth = 1, kMaxBevelWidth = 2;
 // across the light).
 int bevelStep(const Canvas& canvas, const Ramp& ramp, int x, int y, Compass light, int width = 1, bool ice = true);
 
-// Bevel brush (above). With keepLint (Tool Options' "Keep the lint clean",
-// on by default) each stamp is judged by the stroke's lint guard
-// (StrokeLint, guard.h) as the rim light's is: a cell whose step would add a
-// finding to the stroke's start stays as it is, and is tried again only by
-// a later stamp that would step a cell beside it. A stamp's lit cells are
-// judged before its dark ones, so where the two together would add a
-// finding the lit edge stays: the lint reads lit edge, face and dark edge
-// across a face as a gradient, and a face more than three cells across
-// (both ways) as a rung too wide, so on a flat face that large the dark
-// edge gives way (PLAN §10, "Known limits of the bevel"). Under a mirror (X, Y or
-// both) a cell steps only with its whole orbit, every image the mirror
-// makes of it unpainted, selected and stepped the same way by the same
-// (unmirrored) light; so a symmetric canvas stays symmetric. Under radial
-// symmetry each image is stamped on its own, as for the rim light.
+// Bevel brush (above). With keepLint (Tool Options' "Keep the lint clean";
+// the tool and `cli shade --bevel` run with it off, as the rim light's do,
+// and only this constructor's default has it on) each stamp is judged by
+// the stroke's lint guard (StrokeLint, guard.h) as the rim light's is: a
+// cell whose step would add a finding to the stroke's start stays as it
+// is, and is tried again only by a later stamp that would step a cell
+// beside it. A stamp's lit cells are judged before its dark ones, so where
+// the two together would add a finding the lit edge stays: the lint reads
+// lit edge, face and dark edge across a face as a gradient, and a face more
+// than three cells across (both ways) as a rung too wide, so on a flat face
+// that large the dark edge gives way (PLAN §10, "Known limits of the
+// bevel").
+//
+// Symmetry follows the rim light's rule. Without keepLint each image of a
+// dab is stamped on its own, by the same (unmirrored) light, so each copy
+// gets its own bevel whether or not the shape has a twin under it. With
+// keepLint, under a mirror (X, Y or both) a cell steps only with its whole
+// orbit, every image the mirror makes of it unpainted, selected and stepped
+// the same way by the same light; so a symmetric canvas stays symmetric,
+// a shape with no mirror twin is left as it is, and a centred shape's
+// sides, lit on one side and dark on the other, stay. Under radial symmetry
+// each image is stamped on its own either way.
 class BevelBrush : public Brush {
 public:
     BevelBrush(Ramp ramp, Compass light, int width = 1, bool keepLint = true);
