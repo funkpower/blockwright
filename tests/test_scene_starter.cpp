@@ -268,7 +268,9 @@ TEST_CASE("the horizon row is held to the rows, and every edge builds", "[scene-
             INFO(rows << " rows, horizon " << horizon << ", " << ss::timeName(t));
             const project::Project p = ss::build(o);
             CHECK(p.layers.height() == rows);
-            CHECK(p.layers.size() == 9);
+            // with one row below the horizon Water is left out so Ground stays visible
+            const bool water = horizon < rows - 1;
+            CHECK(p.layers.size() == (water ? 9u : 8u));
             for (const Layer& l : all(p)) {
                 INFO(l.props.name);
                 CHECK(l.props.y >= 0);
@@ -288,8 +290,13 @@ TEST_CASE("the horizon row is held to the rows, and every edge builds", "[scene-
                 CHECK(found == (std::string(n) != (t == ss::Time::Night ? "Sun" : "Moon")));
             }
             CHECK(named(p, "Ground").props.y == horizon);
-            CHECK(named(p, "Water").props.y >= horizon);
-            CHECK(named(p, "Water").props.y + named(p, "Water").height() == rows);
+            if (water) {
+                CHECK(named(p, "Water").props.y >= horizon);
+                CHECK(named(p, "Water").props.y + named(p, "Water").height() == rows);
+            } else {
+                const auto n = names(p);
+                CHECK(std::find(n.begin(), n.end(), "Water") == n.end());
+            }
         }
     }
 }
