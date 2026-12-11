@@ -116,6 +116,23 @@ else
     bad "blockwright-cli.1 doesn't describe:$missing"
 fi
 
+# the library subcommands from cli/main.cpp's "library needs a subcommand: list, ... or edit"
+subs=$(sed -n 's/.*library needs a subcommand: \([^"]*\)".*/\1/p' "$src/cli/main.cpp")
+subs=${subs//,/}
+subs=${subs// or / }
+subcount=$(wc -w <<<"$subs" | tr -d ' ')
+if [[ $subcount -lt 8 ]]; then
+  bad "no library subcommand list in cli/main.cpp: '$subs'"
+else
+  missing=
+  for sub in $subs; do
+    grep -Eq "^\.BI \"library $sub\"" "$src/packaging/linux/blockwright-cli.1" || missing+=" $sub"
+    grep -Fq "\`library $sub" "$src/README.md" || missing+=" README:$sub"
+  done
+  [[ -z $missing ]] && ok "blockwright-cli.1 and the README cover all $subcount library subcommands" ||
+    bad "library subcommands missing from the man page or README:$missing"
+fi
+
 # official_releases/qt/ keeps only the current minors, so a link there dies
 # once the bundled Qt's minor is superseded
 third=$src/packaging/linux/THIRD-PARTY.txt

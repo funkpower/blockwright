@@ -151,6 +151,52 @@ List the stamps and text styles in a library.
 .BI "library check" " dir"
 Check every stamp, sidecar and text style in a library.
 .TP
+.BI "library new" " collection"
+Make a collection: a folder in the user library, or in
+.BR \-\-dir ,
+named for the collection.
+.TP
+.BI "library delete" " collection " \-\-yes
+Move a collection's folder, its stamps and its smart prefabs to the trash, or
+with
+.B \-\-permanent
+delete them. Where the trash refuses, nothing goes and it exits 1. Without
+.B \-\-yes
+it says what would go and exits 1.
+.TP
+.BI "library rename" " collection new-name"
+Rename a collection, its folder and its stamps' and smart prefabs' category.
+Refused while a smart prefab in it is unreadable.
+.TP
+.BI "library add" " collection file.ans|file.prefab.json|folder..."
+Copy stamps (.ans files) and smart prefabs (.prefab.json files) into a
+collection; a folder gives its own .ans files, not hidden ones or its
+subfolders'. A stamp without a sidecar is named from its SAUCE title, else its
+file name. A folder with no .ans file is refused and the rest are added. Only
+\&.ans stamps and \&.prefab.json files are taken, not a project or another format:
+.B convert
+the input to \&.ans first.
+.TP
+.BI "library remove" " stamp.ans|file.prefab.json... " \-\-yes
+Move a stamp or smart prefab in the user library (or
+.BR \-\-dir )
+and its sidecar to the trash, or with
+.B \-\-permanent
+delete them. Without
+.B \-\-yes
+it says what would go and exits 1.
+.TP
+.BI "library edit" " stamp.ans"
+Rename a stamp with
+.BI \-\-name " N"
+or change its category or tags with
+.BI \-\-category " C"
+or
+.BI \-\-tags " t1,t2" .
+A category that is another collection's name moves the stamp there.
+.PP
+None of the library write commands changes the bundled library.
+.TP
 .BI pack " in out.bwp"
 Write a piece or a project as a project zip.
 .TP
