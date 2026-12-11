@@ -498,6 +498,32 @@ private:
     bool keepLint_ = false;
 };
 
+// Bevel brush (PLAN §10, "Detail"): the edge cells of the view's ramp shape
+// under it go a rung lighter on the sides facing Tool Options' light and a
+// rung darker on the far sides, one or two cells in (BevelBrush). Keep the
+// lint clean (off by default, kept in the settings, as the rim light's)
+// holds each stamp to the stroke's lint guard. Either button.
+class BevelTool : public BrushTool {
+    Q_OBJECT
+public:
+    explicit BevelTool(QObject* parent = nullptr);
+
+    int width() const { return width_; }
+    void setWidth(int width);
+    bool keepLint() const { return keepLint_; }
+    void setKeepLint(bool keep);
+
+    QString status() const override;
+
+protected:
+    std::unique_ptr<Brush> makeBrush(Qt::MouseButton button) const override;
+    bool paintsShades() const override { return true; }
+
+private:
+    int width_ = 1;
+    bool keepLint_ = false;
+};
+
 // The name a texture kind goes by in Tool Options and the status bar.
 QString textureKindName(TextureKind kind);
 

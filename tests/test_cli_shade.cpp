@@ -8,10 +8,12 @@
 
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/form.h"
 #include "blockwright/brushes/shading.h"
+#include "blockwright/lint.h"
 #include "blockwright/project.h"
 #include "blockwright/ramp.h"
 
@@ -561,6 +563,65 @@ TEST_CASE("cli shade --rim lights the edge facing the light and nothing on the f
     Canvas want = block.canvas;
     paintRegion(block.canvas, RimLightBrush(r, Compass::NW), {}).apply(want);
     CHECK(doc.canvas == want);
+}
+
+TEST_CASE("cli shade --bevel raises the edges facing the light and darkens the far side by the bevel's rules", "[cli][shade][bevel]") {
+    // a 20 x 8 block of a shade of K and w (rung 6, ▒) on black, as the
+    // editor's default runs the bevel: an accent the lint checks, so the far
+    // edges of a face this wide go dark too
+    const Ramp r = steel();
+    AnsiDocument block = blackDoc(30, 14);
+    for (int y = 3; y <= 10; ++y)
+        for (int x = 5; x <= 24; ++x)
+            block.canvas.at(x, y) = rungCell(r, 6);
+    bwcli::ShadeOptions o;
+    o.ramp = r;
+    o.mode = bwcli::ShadeMode::Bevel;
+    o.box = lint::Box{0, 0, 29, 13};
+    for (const Compass light : {Compass::NW, Compass::SE}) {
+        INFO("light " << int(light));
+        const bool nw = light == Compass::NW;
+        o.light = light;
+        for (const int width : {1, 2}) {
+            INFO("width " << width);
+            o.bevelWidth = width;
+            AnsiDocument doc = block;
+            const bwcli::Shaded s = bwcli::shadeDocument(doc, o);
+            CHECK(s.edit.changes.size() > 40);
+            // the near edges raised a rung, the far edges lowered one
+            CHECK(rungOf(r, doc.canvas.at(14, nw ? 3 : 10)) == 7);
+            CHECK(rungOf(r, doc.canvas.at(nw ? 5 : 24, 6)) == 7);
+            CHECK(rungOf(r, doc.canvas.at(14, nw ? 10 : 3)) == 5);
+            CHECK(rungOf(r, doc.canvas.at(nw ? 24 : 5, 6)) == 5);
+            for (const CellChange& ch : s.edit.changes) {
+                INFO(ch.x << "," << ch.y);
+                CHECK((ch.x >= 5 && ch.x <= 24 && ch.y >= 3 && ch.y <= 10));
+            }
+            // each change the bevel's step of the cell, and every cell with a
+            // step stepped
+            for (const CellChange& ch : s.edit.changes) {
+                INFO(ch.x << "," << ch.y);
+                const int step = bevelStep(block.canvas, r, ch.x, ch.y, light, width);
+                CHECK(step != 0);
+                CHECK(rungOf(r, doc.canvas.at(ch.x, ch.y)) == 6 + step);
+            }
+            for (int y = 3; y <= 10; ++y)
+                for (int x = 5; x <= 24; ++x) {
+                    INFO(x << "," << y);
+                    CHECK(rungOf(r, doc.canvas.at(x, y)) == 6 + bevelStep(block.canvas, r, x, y, light, width));
+                }
+            // the same as the editor's Bevel Brush with its default settings
+            Canvas want = block.canvas;
+            paintRegion(block.canvas, BevelBrush(r, light, width, false), {}).apply(want);
+            CHECK(doc.canvas == want);
+        }
+    }
+    // outside the box it stays
+    o.light = Compass::NW;
+    o.bevelWidth = 1;
+    o.box = lint::Box{0, 0, 4, 13};
+    AnsiDocument doc = block;
+    CHECK(bwcli::shadeDocument(doc, o).edit.empty());
 }
 
 TEST_CASE("cli shade --rim over a selection wider and taller than one dab reaches every cell", "[cli][shade][rim]") {

@@ -70,4 +70,18 @@ private:
     double noise_ = 0.0;
 };
 
+// One cell of a group a stamp writes or leaves as one: ((x, y), the cell).
+using GuardedCell = std::pair<std::pair<int, int>, Cell>;
+
+// Judges a stamp's groups of cells (a cell with its mirror images, or a
+// cell alone) against the guard, as the rim-light and bevel brushes do: all
+// of them at once; a finding takes back the groups with a cell at it or
+// next to it (either end of a skip or a wide rung's run), and where no group
+// is that near every one, until what is left adds nothing; then each group
+// taken back is tried alone, in order, again while one is kept, so a group
+// is left out only where writing it alone would add a finding. `next` is a
+// working copy of the guard's canvas, and is again once this returns. Each
+// group's entry is 1 where it is kept (the guard holds it), else 0.
+std::vector<char> keepGroups(StrokeLint& guard, Canvas& next, const std::vector<std::vector<GuardedCell>>& groups);
+
 } // namespace bw

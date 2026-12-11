@@ -144,6 +144,7 @@ qt_add_resources(blockwright_app "help" PREFIX "/help" BASE help FILES
   help/tools/rampShade.md
   help/tools/rectangle.md
   help/tools/rimLight.md
+  help/tools/bevel.md
   help/tools/select.md
   help/tools/shade.md
   help/tools/smudge.md

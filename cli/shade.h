@@ -2,7 +2,7 @@
 // `blockwright-cli shade`: one pass of a shading brush over a selection (a
 // box, a mask or both), with the iCE colours the editor's brush would use
 // on the same document: the ramp shade brush's rung step, or the form,
-// despeckle or rim-light brush.
+// despeckle, rim-light or bevel brush.
 
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
@@ -24,6 +24,7 @@ enum class ShadeMode {
     Form,       // the form brush: the selection shaded as a dome, cylinder or plane
     Despeckle,  // the despeckle brush over the selection
     Rim,        // the rim-light brush over the selection
+    Bevel,      // the bevel brush over the selection, an accent as Rim is
 };
 
 struct ShadeOptions {
@@ -35,7 +36,9 @@ struct ShadeOptions {
     // Form: the shape and the Brush dock's Glint toggle
     bw::FormShape form = bw::FormShape::Dome;
     bool glint = false;
-    // Form and Rim: where the light comes from (BrushSettings::lightDirection):
+    // Bevel: how many rings deep (bw::kMinBevelWidth-kMaxBevelWidth)
+    int bevelWidth = 1;
+    // Form, Rim and Bevel: where the light comes from (BrushSettings::lightDirection):
     // --light, else a project input's own (takeProjectLight), else
     // north-west (bw::project::kDefaultLight)
     std::optional<bw::Compass> light;
@@ -82,13 +85,15 @@ bw::Mask maskOf(const bw::Canvas& c);
 // colours.
 //
 // Step paints every selected cell as a drag over it does (paintRegion).
-// Form, Despeckle and Rim are one full-strength stroke of a square tip
+// Form, Despeckle, Rim and Bevel are one full-strength stroke of a square tip
 // covering the selection, as one dab over the selection does in the
 // editor: the form brush shades the selection's shape (formRungs) lit from
 // o.light and keeps its lint guard, so the pass adds no ladder finding the
 // input didn't have; despeckle clears the specks its guard allows; the rim
 // light lights the shape's edge cells that face o.light (an accent, not
-// held to the lint, as the editor's default). A selection wider or taller
+// held to the lint, as the editor's default), and the bevel steps the
+// edges facing o.light up a rung and the far ones down (an accent too, as
+// the editor's default). A selection wider or taller
 // than the widest odd tip (255 cells) takes a dab per 255-cell square,
 // rows from the top. Throws Failure when the box is off the canvas or the
 // mask isn't the canvas's size.

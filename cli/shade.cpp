@@ -3,6 +3,7 @@
 #include "read_file.h"
 
 #include "blockwright/brush.h"
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/selection.h"
@@ -102,6 +103,9 @@ Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o) {
         break;
     case ShadeMode::Rim:
         edit = coverBox(c, bw::RimLightBrush(o.ramp, light), r.box, light, so);
+        break;
+    case ShadeMode::Bevel:
+        edit = coverBox(c, bw::BevelBrush(o.ramp, light, o.bevelWidth, false), r.box, light, so);
         break;
     }
     r.edit = bw::settleMarks(c, bw::settleWide(c, std::move(edit)));

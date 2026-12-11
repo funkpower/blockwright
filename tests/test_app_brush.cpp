@@ -453,6 +453,7 @@ TEST_CASE("the ramp tools that write shades refuse a Pixels layer; outline and d
         {"rampShade", SprayKind::Stars, true}, {"form", SprayKind::Stars, true},
         {"soft", SprayKind::Stars, true},      {"smudge", SprayKind::Stars, true},
         {"rimLight", SprayKind::Stars, true},  {"texture", SprayKind::Stars, true},
+        {"bevel", SprayKind::Stars, true},
         {"spray", SprayKind::Haze, true},      {"spray", SprayKind::Smoke, true},
         // stars are glyphs, which it doesn't hold either (#164)
         {"spray", SprayKind::Stars, true},

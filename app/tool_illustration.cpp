@@ -294,6 +294,19 @@ const std::vector<Script>& scripts() {
                      },
                      {cellDrag(0, 2, 15, 2), cellDrag(0, 4, 15, 4)}});
 
+        // A flat block raised: its top and left lit, its bottom and right dark.
+        s.push_back({QStringLiteral("bevel"), [] { return new BevelTool; },
+                     [fire](Canvas& c) {
+                         for (int y = 1; y <= 5; ++y)
+                             for (int x = 3; x <= 12; ++x)
+                                 c.at(x, y) = rungCell(fire, 6);
+                     },
+                     [fire](Document&, CanvasView& v) {
+                         v.setRamp(fire);
+                         setBrush(v, 6, 1.0);
+                     },
+                     {cellDrag(0, 1, 15, 1), cellDrag(0, 3, 15, 3), cellDrag(0, 5, 15, 5)}});
+
         s.push_back({QStringLiteral("texture"), [] { return new TextureTool; }, {},
                      [](Document&, CanvasView& v) {
                          v.setRamp(ramp("wood"));

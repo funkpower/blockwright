@@ -12,7 +12,7 @@
 //   blockwright-cli export --micron [--centre] [--cache S] <in.ans|project> <out.mu>
 //   blockwright-cli shade --ramp NAME|c,c,... [--darken] [--steps N] [--box x0,y0,x1,y1]
 //                         [--mask <mask.ans>] [--ice] [--allow-lossy] <in.ans> <out.ans>
-//   blockwright-cli shade --form dome|cylinder|plane [--glint] | --despeckle | --rim
+//   blockwright-cli shade --form dome|cylinder|plane [--glint] | --despeckle | --rim | --bevel [--bevel-width 1|2]
 //                         --ramp NAME|c,c,... [--light N|NE|...|NW] --box x0,y0,x1,y1 and/or
 //                         --mask <mask.ans> [--ice] [--allow-lossy] <in.ans> <out.ans>
 //   blockwright-cli lint [--ramp NAME|c,c,...]... [--box x0,y0,x1,y1] [--target ansi|irc|micron]
@@ -65,6 +65,7 @@
 
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
+#include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/shading.h"
 #include "blockwright/composite.h"
 #include "blockwright/cp437.h"
@@ -995,6 +996,9 @@ int shade(const std::string& in, const std::string& out, ShadeOptions o, const s
     case bwcli::ShadeMode::Rim:
         std::cout << "rim-lit " << n << cells << " from " << light;
         break;
+    case bwcli::ShadeMode::Bevel:
+        std::cout << "bevelled " << n << cells << " from " << light;
+        break;
     }
     std::cout << " along " << o.ramp.name << " in " << box.x0 << "," << box.y0 << "-" << box.x1 << "," << box.y1
               << "\n";
@@ -1783,11 +1787,14 @@ int main(int argc, char** argv) {
         "                       the ladder; <out> may be <in>. A piece without\n"
         "                       iCE colours keeps them off (no shade that needs\n"
         "                       a bright background) unless --ice turns them on\n"
-        "  shade --form dome|cylinder|plane, --despeckle or --rim\n"
-        "                       one pass of the form, despeckle or rim-light\n"
-        "                       brush over the box, the non-blank cells of a\n"
-        "                       --mask piece the size of <in>, or the mask's cells\n"
-        "                       in the box, lit from --light\n"
+        "  shade --form dome|cylinder|plane, --despeckle, --rim or --bevel\n"
+        "                       one pass of the form, despeckle, rim-light or\n"
+        "                       bevel brush over the box, the non-blank cells of\n"
+        "                       a --mask piece the size of <in>, or the mask's\n"
+        "                       cells in the box, lit from --light; --bevel steps\n"
+        "                       the edges facing the light up a rung and the far\n"
+        "                       edges down, --bevel-width 1 or 2 rings deep;\n"
+        "                       --rim and --bevel are accents the lint checks\n"
         "  lint <in>            the ladder check under each --ramp (default: every\n"
         "                       named ramp and the craft pairs), pixel noise and\n"
         "                       the craft rules; one line per finding (x,y kind\n"
@@ -2008,9 +2015,17 @@ int main(int argc, char** argv) {
     const QCommandLineOption rimOpt(QStringLiteral("rim"),
                                     QStringLiteral("shade: light the selection's edge cells that face the light"));
     parser.addOption(rimOpt);
+    const QCommandLineOption bevelOpt(
+        QStringLiteral("bevel"),
+        QStringLiteral("shade: step the selection's edges facing the light up a rung and the far edges down"));
+    parser.addOption(bevelOpt);
+    const QCommandLineOption bevelWidthOpt(QStringLiteral("bevel-width"),
+                                           QStringLiteral("shade --bevel: how many rings deep, 1 or 2 (default 1)"),
+                                           QStringLiteral("n"));
+    parser.addOption(bevelWidthOpt);
     const QCommandLineOption lightOpt(
         QStringLiteral("light"),
-        QStringLiteral("shade --form, --rim: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: a "
+        QStringLiteral("shade --form, --rim, --bevel: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: a "
                        "project's own, else NW)"),
         QStringLiteral("point"));
     parser.addOption(lightOpt);
@@ -2157,7 +2172,8 @@ int main(int argc, char** argv) {
                   << "         [--allow-over-budget] <in> <out>\n"
                   << "       | export --micron [--centre] [--cache S] <in> <out.mu>\n"
                   << "       | shade --ramp R [--darken] [--steps N] [--box x0,y0,x1,y1] [--mask <mask>] [--ice] [--allow-lossy] <in> <out>\n"
-                  << "       | shade --form dome|cylinder|plane [--glint] | --despeckle | --rim --ramp R [--light N|NE|...|NW]\n"
+                  << "       | shade --form dome|cylinder|plane [--glint] | --despeckle | --rim | --bevel [--bevel-width 1|2]\n"
+                  << "         --ramp R [--light N|NE|...|NW]\n"
                   << "         --box x0,y0,x1,y1 and/or --mask <mask> [--ice] [--allow-lossy] <in> <out>\n"
                   << "       | lint [--ramp R]... [--box x0,y0,x1,y1] [--target ansi|irc|micron] [--colours 16|99] [--json] <in>\n"
                   << "       | render --irc [--budget N] [--fit] [--pad] [--swap-shades] [--colours 16|99] [--scale N]\n"
@@ -2195,7 +2211,7 @@ int main(int argc, char** argv) {
         {&rampOpt, {"shade", "lint"}},     {&darkenOpt, {"shade"}},  {&stepsOpt, {"shade"}},
         {&boxOpt, {"shade", "lint"}},      {&iceOpt, {"shade"}},     {&jsonOpt, {"lint"}},
         {&formOpt, {"shade"}},             {&glintOpt, {"shade"}},   {&despeckleOpt, {"shade"}},
-        {&rimOpt, {"shade"}},              {&lightOpt, {"shade"}},   {&maskOpt, {"shade"}},
+        {&rimOpt, {"shade"}}, {&bevelOpt, {"shade"}}, {&bevelWidthOpt, {"shade"}},              {&lightOpt, {"shade"}},   {&maskOpt, {"shade"}},
         {&nameOpt, {"add-generator", "library"}},
         {&dirOpt, {"library"}},            {&yesOpt, {"library"}},     {&permanentOpt, {"library"}},
         {&categoryOpt, {"library"}},       {&tagsOpt, {"library"}},     {&layerOpt, {"run-generators"}},
@@ -2348,17 +2364,21 @@ int main(int argc, char** argv) {
             refuseUtf8Binary(args[2]);
             const bool step = parser.isSet(darkenOpt) || parser.isSet(stepsOpt);
             const bool form = parser.isSet(formOpt), despeckle = parser.isSet(despeckleOpt), rim = parser.isSet(rimOpt);
-            if (int(step) + int(form) + int(despeckle) + int(rim) > 1)
-                return usage("shade takes one mode: the rung step, --form, --despeckle or --rim");
+            const bool bevel = parser.isSet(bevelOpt);
+            if (int(step) + int(form) + int(despeckle) + int(rim) + int(bevel) > 1)
+                return usage("shade takes one mode: the rung step, --form, --despeckle, --rim or --bevel");
             if (parser.isSet(glintOpt) && !form)
                 return usage("--glint is a shade --form option");
-            if (parser.isSet(lightOpt) && !form && !rim)
-                return usage("--light is a shade --form or --rim option");
+            if (parser.isSet(lightOpt) && !form && !rim && !bevel)
+                return usage("--light is a shade --form, --rim or --bevel option");
+            if (parser.isSet(bevelWidthOpt) && !bevel)
+                return usage("--bevel-width is a shade --bevel option");
             ShadeOptions o;
             o.ramp = rampValue(parser.value(rampOpt));
             o.mode = form ? bwcli::ShadeMode::Form
                      : despeckle ? bwcli::ShadeMode::Despeckle
                      : rim ? bwcli::ShadeMode::Rim
+                     : bevel ? bwcli::ShadeMode::Bevel
                            : bwcli::ShadeMode::Step;
             if (parser.isSet(darkenOpt))
                 o.direction = bw::ShadeDirection::Darken;
@@ -2372,6 +2392,8 @@ int main(int argc, char** argv) {
                 o.form = static_cast<bw::FormShape>(f - std::begin(kForms));
             }
             o.glint = parser.isSet(glintOpt);
+            if (parser.isSet(bevelWidthOpt))
+                o.bevelWidth = intValue(parser.value(bevelWidthOpt), "bevel-width", bw::kMinBevelWidth, bw::kMaxBevelWidth);
             if (parser.isSet(lightOpt)) {
                 const QString v = parser.value(lightOpt).toUpper();
                 const auto* p = std::find_if(std::begin(kCompass), std::end(kCompass),
@@ -2381,10 +2403,11 @@ int main(int argc, char** argv) {
                                 parser.value(lightOpt).toStdString() + "'"};
                 o.light = static_cast<bw::Compass>(p - std::begin(kCompass));
             }
-            if ((form || despeckle || rim) && !parser.isSet(boxOpt) && !parser.isSet(maskOpt))
+            if ((form || despeckle || rim || bevel) && !parser.isSet(boxOpt) && !parser.isSet(maskOpt))
                 return usage(form ? "shade --form needs a selection: --box, --mask or both"
                              : despeckle ? "shade --despeckle needs a selection: --box, --mask or both"
-                                         : "shade --rim needs a selection: --box, --mask or both");
+                             : rim ? "shade --rim needs a selection: --box, --mask or both"
+                                   : "shade --bevel needs a selection: --box, --mask or both");
             if (parser.isSet(boxOpt))
                 o.box = boxValue(parser.value(boxOpt));
             o.ice = parser.isSet(iceOpt);

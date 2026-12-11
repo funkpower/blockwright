@@ -677,6 +677,29 @@ expect "shade --rim" 0 '^rim-lit [1-9][0-9]* cells from NW along steel in 10,2-2
 expect "shade --rim from SE" 0 '^rim-lit [1-9][0-9]* cells from SE along steel in 10,2-29,9$' -- \
   "$cli" shade --rim --light SE --ramp steel --mask "$tmp/block.ans" "$tmp/block.ans" "$tmp/rim-se.ans"
 if cmp -s "$tmp/rim.ans" "$tmp/rim-se.ans"; then bad "shade --rim from NW and SE wrote the same"; else ok "shade --rim follows --light"; fi
+# a block of a shade of K and w (a solid one leaves the lint's one-glyph rule
+# to refuse the bevel's steps)
+for y in $(seq 0 11); do
+  if (( y >= 2 && y <= 9 )); then printf '\033[0m%10s\033[0;1;30;47m' ''; printf '\xb1%.0s' $(seq 20); printf '\033[0m%50s' ''
+  else printf '\033[0m%80s' ''; fi
+done > "$tmp/shaded.ans"
+expect "shade --bevel" 0 '^bevelled [2-9][0-9] cells from NW along steel in 10,2-29,9$' -- \
+  "$cli" shade --bevel --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel.ans"
+# the editor's default: an accent the lint checks, so the far edges go dark
+# too (20 lit on top, 7 on the left, 6 dark on the right, 19 at the bottom)
+# and the lint reports the face between them
+expect "shade --bevel darkens the far edges, as the editor's default does" 0 '^bevelled 52 cells from NW' -- \
+  "$cli" shade --bevel --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel.ans"
+expect "shade --bevel is an accent the lint checks" 0 'a rung 6 cells wide' -- \
+  "$cli" shade --bevel --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel.ans"
+expect "shade --bevel --bevel-width 2 from SE" 0 '^bevelled [1-9][0-9]* cells from SE along steel in 10,2-29,9$' -- \
+  "$cli" shade --bevel --bevel-width 2 --light SE --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel-se.ans"
+if cmp -s "$tmp/bevel.ans" "$tmp/bevel-se.ans"; then bad "shade --bevel from NW and SE wrote the same"; else ok "shade --bevel follows --light"; fi
+expect "shade --bevel needs a selection" 2 'shade --bevel needs a selection' -- "$cli" shade --bevel --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --bevel with --rim" 2 'shade takes one mode' -- "$cli" shade --bevel --rim --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "shade --bevel-width 3" 2 'bevel-width' -- "$cli" shade --bevel --bevel-width 3 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "--bevel-width without --bevel" 2 '--bevel-width is a shade --bevel option' -- \
+  "$cli" shade --rim --bevel-width 2 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
 # a project's light (#545): shade on a project without --light lights it
 # from the project's own; --light still wins
 "$cli" unpack "$tmp/black.ans" "$tmp/lit" > /dev/null
@@ -696,9 +719,9 @@ expect "shade --form on a project without a light is lit from NW" 0 'lit from NW
   "$cli" shade --form dome --ramp steel --mask "$tmp/block.ans" "$tmp/unlit.bwp" "$tmp/unlit.ans"
 expect "shade mask of the wrong size" 2 "--mask .*tux\.ans is 30x17, .*sphere-steel\.ans is 72x34" -- \
   "$cli" shade --form dome --ramp steel --mask "$piece" "$sphere" "$tmp/x.ans"
-expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle or --rim' -- \
+expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim or --bevel' -- \
   "$cli" shade --form dome --rim --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --form with --darken" 2 'shade takes one mode: the rung step, --form, --despeckle or --rim' -- \
+expect "shade --form with --darken" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim or --bevel' -- \
   "$cli" shade --form dome --darken --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --despeckle with --steps" 2 'shade takes one mode' -- "$cli" shade --despeckle --steps 2 --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --despeckle with --rim" 2 'shade takes one mode' -- "$cli" shade --despeckle --rim --ramp steel "$sphere" "$tmp/x.ans"
@@ -713,9 +736,9 @@ expect "shade bad form" 2 "--form takes dome, cylinder or plane, not 'cone'" -- 
 expect "shade bad light" 2 "--light takes a compass point \(N, NE, E, SE, S, SW, W, NW\), not 'up'" -- \
   "$cli" shade --form dome --light up --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --glint without --form" 2 '--glint is a shade --form option' -- "$cli" shade --rim --glint --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --light without --form or --rim" 2 '--light is a shade --form or --rim option' -- \
+expect "shade --light without --form, --rim or --bevel" 2 '--light is a shade --form, --rim or --bevel option' -- \
   "$cli" shade --despeckle --light N --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --light on the rung step" 2 '--light is a shade --form or --rim option' -- "$cli" shade --light N --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --light on the rung step" 2 '--light is a shade --form, --rim or --bevel option' -- "$cli" shade --light N --ramp steel "$sphere" "$tmp/x.ans"
 expect "--mask is a shade option" 2 '--mask is a shade option, not a lint option' -- "$cli" lint --mask "$sphere" "$sphere"
 expect "shade missing mask" 1 'nope\.ans: No such file' -- "$cli" shade --rim --ramp steel --mask "$tmp/nope.ans" "$sphere" "$tmp/x.ans"
 if [[ -e $tmp/x.ans ]]; then bad "a refused shade mode wrote $tmp/x.ans"; else ok "refused shade modes write nothing"; fi

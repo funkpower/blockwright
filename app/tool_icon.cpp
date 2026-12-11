@@ -256,6 +256,19 @@ void drawRimLight(QPainter& p, const Tones& t) {
     }
 }
 
+void drawBevel(QPainter& p, const Tones& t) {
+    // a raised block: its edges towards the light lit, the far ones dark
+    const QRectF face(5, 5, 14, 14);
+    p.fillRect(face, t.ramp(0.45));
+    p.setPen(QPen(t.light, 2.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.drawPolyline(QPolygonF({QPointF(6.25, 17.75), QPointF(6.25, 6.25), QPointF(17.75, 6.25)}));
+    p.setPen(QPen(t.ink, 2.5, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.drawPolyline(QPolygonF({QPointF(17.75, 7.5), QPointF(17.75, 17.75), QPointF(7.5, 17.75)}));
+    p.setPen(t.pen(1.5));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(face);
+}
+
 void drawTexture(QPainter& p, const Tones& t) {
     // overlapping scales in a box
     const QRectF box(3, 3, 18, 18);
@@ -294,6 +307,7 @@ const QHash<QString, Draw>& drawn() {
         {QStringLiteral("smudge"), drawSmudge},       {QStringLiteral("outline"), drawOutline},
         {QStringLiteral("rimLight"), drawRimLight},   {QStringLiteral("texture"), drawTexture},
         {QStringLiteral("gradient"), drawGradient},  {QStringLiteral("frame"), drawFrameTool},
+        {QStringLiteral("bevel"), drawBevel},
     };
     return d;
 }

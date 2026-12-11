@@ -28,6 +28,11 @@ namespace bw {
 // `ice`.
 bool inShape(const Ramp& ramp, const Cell& cell, bool ice = true);
 
+// Whether the cell is one of the shape's fringes (above): a half block with
+// one half the ground and the other a ramp colour, as it shows with iCE
+// `ice`.
+bool isFringe(const Ramp& ramp, const Cell& cell, bool ice = true);
+
 // How many cells the detail brushes have read on this thread so far, the
 // cells they copied and the lint's reads (lint::cellsRead) included: a work
 // counter, for tests of what a dab costs. A Canvas copy is not counted here
