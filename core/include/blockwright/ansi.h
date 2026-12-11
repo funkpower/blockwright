@@ -64,8 +64,29 @@ struct MicronReadLoss {
     }
 };
 
-// What a UTF-8 .ans read couldn't keep (PLAN §16, Reading). Every other
-// read keeps everything.
+// What opening IRC text (irc::readText, PLAN §8 IRC text) couldn't keep:
+// formatting a cell has no place for, and what the caps cut. Each a count
+// and the line (1-based) of the first, as MicronLoss.
+struct IrcReadLoss {
+    MicronLoss reverse;    // ^V: the cells after it read in their colours swapped
+    MicronLoss strike;     // ^^ (strikethrough): dropped
+    MicronLoss monospace;  // ^Q: dropped
+    MicronLoss hexColour;  // ^D and its RRGGBB[,RRGGBB]: dropped, the colours before it kept
+    MicronLoss clipped;    // lines cut at kMaxColumns
+    MicronLoss rows;       // lines past kMaxRows, left out
+    MicronLoss badUtf8;    // bytes not well-formed UTF-8, read as U+FFFD
+    MicronLoss control;    // C0 bytes other than the codes, TAB and the line's end, and DEL: dropped
+
+    bool lossy() const {
+        for (const MicronLoss* l : {&reverse, &strike, &monospace, &hexColour, &clipped, &rows, &badUtf8, &control})
+            if (l->count)
+                return true;
+        return false;
+    }
+};
+
+// What a UTF-8 .ans or IRC text read couldn't keep (PLAN §16, Reading).
+// Every other read keeps everything.
 struct ReadLoss {
     // Zero-width code points dropped past a cluster's kMaxClusterCodePoints,
     // the clusters they would have joined, and the first one's cell.
@@ -77,8 +98,10 @@ struct ReadLoss {
 
     // What a Micron page had that its cells don't keep.
     MicronReadLoss micron;
+    // What IRC text had that its cells don't keep.
+    IrcReadLoss irc;
 
-    bool lossy() const { return marksDropped || poolRefused || micron.lossy(); }
+    bool lossy() const { return marksDropped || poolRefused || micron.lossy() || irc.lossy(); }
 };
 
 struct AnsiDocument {

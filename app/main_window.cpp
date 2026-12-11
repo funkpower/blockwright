@@ -17,6 +17,7 @@
 #include "start_screen.h"
 
 #include "blockwright/cp437.h"
+#include "blockwright/irc_read.h"
 #include "blockwright/glyph_sets.h"
 
 #include <QAction>
@@ -54,11 +55,12 @@ QString ansiFilter() { return QObject::tr("ANSI art (*.ans)"); }
 QString utf8AnsiFilter() { return QObject::tr("ANSI art, UTF-8 (*.ans)"); }
 QString cp437OpenFilter() { return QObject::tr("ANSI art, CP437 (*.ans)"); }
 QString utf8OpenFilter() { return utf8AnsiFilter(); }
+QString ircOpenFilter() { return QObject::tr("IRC text (*.txt)"); }
 
 } // namespace
 
 QStringList openNameFilters() {
-    return {QObject::tr("Blockwright projects and ANSI art (*.bwp *.ans *.xb *.bin *.mu)"),
+    return {QObject::tr("Blockwright projects and ANSI art (*.bwp *.ans *.xb *.bin *.mu *.txt)"),
             QObject::tr("Blockwright projects (*.bwp)"),
             ansiFilter(),
             cp437OpenFilter(),
@@ -66,6 +68,7 @@ QStringList openNameFilters() {
             QObject::tr("XBIN (*.xb)"),
             QObject::tr("BIN (*.bin)"),
             QObject::tr("Micron pages (*.mu)"),
+            ircOpenFilter(),
             QObject::tr("All files (*)")};
 }
 
@@ -75,6 +78,14 @@ std::optional<TextEncoding> openFilterEncoding(const QString& filter) {
     if (filter == utf8OpenFilter())
         return TextEncoding::Utf8;
     return std::nullopt;
+}
+
+TxtAs openFilterTxt(const QString& filter) {
+    if (filter == ircOpenFilter())
+        return TxtAs::Irc;
+    if (openFilterEncoding(filter))
+        return TxtAs::Art;
+    return TxtAs::Sniff;
 }
 
 namespace {
@@ -212,6 +223,8 @@ QString readLossDescription(const ReadLoss& loss) {
         parts << plural(loss.poolRefused, QObject::tr("%n cluster read as its base: too many distinct clusters"),
                         QObject::tr("%n clusters read as their base: too many distinct clusters"));
     for (const std::string& note : micron::readNotes(loss))
+        parts << QString::fromStdString(note);
+    for (const std::string& note : irc::readNotes(loss))
         parts << QString::fromStdString(note);
     return parts.join(QStringLiteral("; "));
 }
@@ -563,6 +576,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         preview_->cellsChanged(cells);
     });
     connect(&doc_, &Document::reset, this, &MainWindow::canvasReset);
+    // openFile sets it again after the reset a .txt read as IRC text makes
+    connect(&doc_, &Document::reset, this, [this] {
+        ircSource_.clear();
+        updateEncoding();
+    });
     connect(&doc_, &Document::canvasResized, this, &MainWindow::canvasResized);
     connect(&doc_, &Document::formatChanged, this, &MainWindow::formatChanged);
     connect(&doc_, &Document::modifiedChanged, this, &MainWindow::updateTitle);
@@ -1019,7 +1037,7 @@ void MainWindow::showHelpPage(const QString& page) {
     helpWindow_->activateWindow();
 }
 
-bool MainWindow::openFile(const QString& path, QString* error, std::optional<TextEncoding> encoding) {
+bool MainWindow::openFile(const QString& path, QString* error, std::optional<TextEncoding> encoding, TxtAs txt) {
     if (project::isProject(QFile::encodeName(path).toStdString()) || fileFormFor(path) != FileForm::Ansi) {
         if (!openProject(path, error))
             return false;
@@ -1027,7 +1045,8 @@ bool MainWindow::openFile(const QString& path, QString* error, std::optional<Tex
         return true;
     }
     AnsiDocument candidate;
-    if (!Document::read(path, &candidate, error, encoding))
+    bool readIrc = false;
+    if (!Document::read(path, &candidate, error, encoding, txt, &readIrc))
         return false;
     // Let the renderer take the new canvas before the document does, so a
     // canvas too large to display leaves the open one as it was. setCanvas
@@ -1040,13 +1059,20 @@ bool MainWindow::openFile(const QString& path, QString* error, std::optional<Tex
         return false;
     }
     const QString dropped = readLossDescription(candidate.readLoss);
-    if (micron::isPage(QFile::encodeName(path).toStdString())) {
-        // A Micron document, untitled so Save asks where: a page is never
-        // written over with a project or an .ans (PLAN §17, Opening a page).
+    const std::string name = QFile::encodeName(path).toStdString();
+    if (micron::isPage(name) || readIrc) {
+        // A Micron or IRC document, untitled so Save asks where: a page or
+        // a .txt is never written over with a project or an .ans (PLAN §17,
+        // Opening a page; §8, Reading IRC text).
         project::Project p = project::fromAnsi(candidate);
-        p.target = Target::Micron;
-        p.light = doc_.light();  // a page keeps no light: the session's goes on
+        p.target = readIrc ? Target::Irc : Target::Micron;
+        p.light = doc_.light();  // a page or a .txt keeps no light: the session's goes on
         doc_.replace(std::move(p), QString(), FileForm::ProjectZip);
+        // Reopen with Encoding can still read the .txt as an .ans
+        if (readIrc) {
+            ircSource_ = path;
+            updateEncoding();
+        }
     } else {
         doc_.replace(std::move(candidate), path);
     }
@@ -1115,7 +1141,7 @@ void MainWindow::open() {
     const QString path = QFileDialog::getOpenFileName(promptParent(), tr("Open"), dir,
                                                       openNameFilters().join(QStringLiteral(";;")), &filter);
     if (!path.isEmpty())
-        openInteractive(path, openFilterEncoding(filter));
+        openInteractive(path, openFilterEncoding(filter), openFilterTxt(filter));
 }
 
 void MainWindow::reopenWithEncoding(std::optional<TextEncoding> encoding) {
@@ -1123,12 +1149,15 @@ void MainWindow::reopenWithEncoding(std::optional<TextEncoding> encoding) {
         return;
     // maybeSave may have saved it elsewhere: reopen the file it is now
     if (reopenable())
-        openInteractive(doc_.path(), encoding);
+        openInteractive(reopenPath(), encoding, encoding ? TxtAs::Art : TxtAs::Sniff);
 }
 
+QString MainWindow::reopenPath() const { return doc_.path().isEmpty() ? ircSource_ : doc_.path(); }
+
 bool MainWindow::reopenable() const {
-    return doc_.form() == FileForm::Ansi && !doc_.path().isEmpty() &&
-           artFormatFor(QFile::encodeName(doc_.path()).toStdString()) == ArtFormat::Ansi;
+    if (doc_.path().isEmpty())
+        return !ircSource_.isEmpty();
+    return doc_.form() == FileForm::Ansi && artFormatFor(QFile::encodeName(doc_.path()).toStdString()) == ArtFormat::Ansi;
 }
 
 void MainWindow::updateEncoding() {
@@ -1142,9 +1171,9 @@ void MainWindow::openRequested(const QString& path) {
         openInteractive(path);
 }
 
-void MainWindow::openInteractive(const QString& path, std::optional<TextEncoding> encoding) {
+void MainWindow::openInteractive(const QString& path, std::optional<TextEncoding> encoding, TxtAs txt) {
     QString error;
-    if (openFile(path, &error, encoding))
+    if (openFile(path, &error, encoding, txt))
         return;
     // On the heap: at launch its parent is the start screen, which a file
     // the system hands the app while the box is up closes and deletes.

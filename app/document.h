@@ -60,6 +60,11 @@ struct DocumentFormat {
 // in.
 enum class FileForm { Ansi, ProjectZip, ProjectDirectory };
 
+// How Document::read takes a .txt: as IRC text when its bytes look like it
+// (Sniff: irc::looksLikeIrcText, and no encoding chosen), as IRC text
+// whatever its name or bytes (Irc), or as an .ans (Art).
+enum class TxtAs { Sniff, Irc, Art };
+
 // The form a save to `path` writes: a directory that is there is a project
 // directory, a name ending in .bwp (any case) a project zip, anything else a
 // flat .ans.
@@ -104,8 +109,12 @@ public:
     // on a blank glyph), as writeAnsi counts them, are marked
     // (Cell::lostBlink; openAsEditor). An .ans is read as `encoding`, or
     // with none as its bytes say (detectEncoding); an XBIN or BIN ignores it.
+    // IRC text (irc::readIrcText, PLAN §8) is read for `txt` Irc, or for
+    // Sniff when `encoding` is none, the name ends in .txt and the bytes
+    // look like IRC text; `readIrc` (when given) says whether it was.
     static bool read(const QString& path, AnsiDocument* out, QString* error,
-                     std::optional<TextEncoding> encoding = {});
+                     std::optional<TextEncoding> encoding = {}, TxtAs txt = TxtAs::Sniff,
+                     bool* readIrc = nullptr);
     // What to tell the user when readRegular refused `path`: "<path> is a
     // directory", "<path> is a FIFO, not a regular file", "<path> is over N
     // MiB", or for a missing or unreadable file the system's words alone

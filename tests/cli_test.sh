@@ -1650,5 +1650,38 @@ fi
 if [[ $(cat "$fault/old.txt") == kept && $(ls -A "$fault") == old.txt ]]; then ok "backstop: export --irc keeps the file there"; else bad "backstop: export --irc changed $fault: $(ls -A "$fault" | tr '\n' ' ')"; fi
 expect "the fault hook fires only for its step" 0 '^$' -- env BLOCKWRIGHT_CLI_FAULT=commit "$cli" convert "$piece" "$fault/new.ans"
 
+# --from irc (#548): convert and render read IRC text (mIRC colour codes),
+# whatever its name; a .txt is never taken for IRC text without it
+ircin=$data/irc-read
+expect "convert --from irc" 0 '^$' -- "$cli" convert --from irc "$ircin/plain.txt" "$tmp/irc-plain.ans"
+# light red on blue and white on black, then light green on light blue (iCE)
+printf '\033[0m\033[0;1;31;44mHi\033[0;1;37;40m!\033[0m\033[0;1;5;32;44mab\033[0m\r\n\032' >"$tmp/irc-plain.want"
+if head -c "$(($(wc -c <"$tmp/irc-plain.want")))" "$tmp/irc-plain.ans" | cmp -s - "$tmp/irc-plain.want"; then
+  ok "convert --from irc writes the cells as .ans"
+else
+  bad "convert --from irc wrote $(od -c "$tmp/irc-plain.ans" | head -n 4)"
+fi
+expect "convert --from irc: the .ans has iCE on" 0 '^flags: +0x1 \(iCE on' -- "$cli" info "$tmp/irc-plain.ans"
+expect "convert --from IRC takes any case" 0 '^$' -- "$cli" convert --from IRC "$ircin/plain.txt" "$tmp/irc-plain2.ans"
+cp "$ircin/plain.txt" "$tmp/irc-plain.ans.in"
+expect "convert --from irc reads IRC text whatever its name" 0 '^$' -- "$cli" convert --from irc "$tmp/irc-plain.ans.in" "$tmp/irc-plain3.ans"
+if cmp -s "$tmp/irc-plain.ans" "$tmp/irc-plain3.ans"; then ok "--from irc: the name makes no difference"; else bad "--from irc read a file by its name"; fi
+"$cli" convert "$ircin/plain.txt" "$tmp/irc-plain-ans.ans" >/dev/null 2>&1
+if cmp -s "$tmp/irc-plain.ans" "$tmp/irc-plain-ans.ans"; then bad "convert read a .txt as IRC text without --from irc"; else ok "convert reads a .txt as IRC text only with --from irc"; fi
+expect "convert --from irc warns of a read loss and refuses a lossy write" 1 'mixed\.txt: 1 reverse code \(\^V\) read as its colours swapped, on line 2' -- "$cli" convert --from irc "$ircin/mixed.txt" "$tmp/irc-mixed.ans"
+expect "convert --allow-lossy --from irc writes it" 0 'reverse code' -- "$cli" convert --allow-lossy --from irc "$ircin/mixed.txt" "$tmp/irc-mixed.ans"
+expect "render --from irc" 0 '^$' -- "$cli" render --from irc "$ircin/plain.txt" "$tmp/irc-plain.png"
+"$cli" render "$tmp/irc-plain.ans" "$tmp/irc-plain-ans.png"
+if cmp -s "$tmp/irc-plain.png" "$tmp/irc-plain-ans.png"; then ok "render --from irc renders the cells convert writes"; else bad "render --from irc differs from the converted .ans"; fi
+expect "--from takes only irc" 2 "--from takes irc, not 'ans'" -- "$cli" convert --from ans "$ircin/plain.txt" "$tmp/q.ans"
+expect "--from is refused by info" 2 '--from is a convert or render option, not a info option' -- "$cli" info --from irc "$ircin/plain.txt"
+expect "--from is refused by export" 2 '--from is a convert or render option, not a export option' -- "$cli" export --irc --from irc "$ircin/plain.txt" "$tmp/q.txt"
+expect "--help says --from irc" 0 'with --from irc, whatever its name' -- "$cli" --help
+expect "convert --from irc refuses a project input" 2 '--from irc reads IRC text, not a project: .*tux\.bwp' -- "$cli" convert --from irc "$tmp/tux.bwp" "$tmp/q.ans"
+expect "render --from irc refuses a project input" 2 '--from irc reads IRC text, not a project' -- "$cli" render --from irc "$tmp/tux.bwp" "$tmp/q.png"
+if [[ -e "$tmp/q.ans" || -e "$tmp/q.png" ]]; then bad "--from irc on a project wrote an output"; else ok "--from irc on a project writes nothing"; fi
+printf 'A\033[31mB\007C\tD\010E\n' >"$tmp/irc-ctl.txt"
+expect "convert --from irc warns of control bytes dropped" 0 'irc-ctl\.txt: 3 control bytes dropped, the first on line 1' -- "$cli" convert --from irc "$tmp/irc-ctl.txt" "$tmp/irc-ctl.ans"
+
 echo "$fails failure(s)"
 [[ $fails -eq 0 ]]

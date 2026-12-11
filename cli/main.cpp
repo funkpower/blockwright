@@ -3,8 +3,8 @@
 //   blockwright-cli --version
 //   blockwright-cli info <file.ans|project>
 //   blockwright-cli convert [--allow-lossy] [--output-encoding cp437|utf-8] [--palette P]
-//                           <in.ans|project> <out.ans|out.xb|out.bin>
-//   blockwright-cli render [--scale N] [--font-width 8|9] [--palette P] <in.ans> <out.png>
+//                           [--from irc] <in.ans|project|in.txt> <out.ans|out.xb|out.bin>
+//   blockwright-cli render [--scale N] [--font-width 8|9] [--palette P] [--from irc] <in.ans|in.txt> <out.png>
 //   blockwright-cli remap --map 3=11,... | --fit-palette P [--allow-lossy]
 //                         [--output-encoding cp437|utf-8] <in.ans|project> <out.ans|out.xb|out.bin>
 //   blockwright-cli export --irc [--budget N] [--fit] [--pad] [--swap-shades]
@@ -44,6 +44,9 @@
 // output's text is written as (default cp437). snapshot takes it too,
 // defaulting to the project's own encoding (its ansEncoding).
 //
+// convert and render take --from irc: the input is IRC text (mIRC colour
+// codes, irc_read.h), whatever its name; a .txt is never taken for it.
+//
 // --palette and --fit-palette take a preset's name (cga, xterm, ...;
 // bw::palettePresets) or a palette file (bw::readPaletteFile).
 //
@@ -76,6 +79,7 @@
 #include "blockwright/irc.h"
 #include "blockwright/irc_render.h"
 #include "blockwright/irc_view.h"
+#include "blockwright/irc_read.h"
 #include "blockwright/micron.h"
 #include "blockwright/palette_swap.h"
 #include "blockwright/library.h"
@@ -158,6 +162,8 @@ bw::project::Project loadProject(const std::string& path) {
 // --encoding: the character set every .ans a command reads is read as;
 // nothing: what bw::detectEncoding finds in each.
 std::optional<bw::TextEncoding> gEncoding;
+// --from irc: the input of convert or render is IRC text (irc::readIrcText).
+bool gFromIrc = false;
 // --output-encoding: the character set convert, shade and replay write an .ans
 // in (snapshot's default is the project's own).
 bw::TextEncoding gOutputEncoding = bw::TextEncoding::Cp437;
@@ -168,7 +174,8 @@ bw::TextEncoding gOutputEncoding = bw::TextEncoding::Cp437;
 constexpr std::size_t kMaxFlatBytes = bw::project::kMaxEntryBytes;
 
 // An .ans, XBIN or BIN, a Micron page (.mu, as NomadNet draws it, its
-// losses warned of), or a project as its flattened composite.
+// losses warned of), IRC text with --from irc (its losses warned of), or a
+// project as its flattened composite.
 bw::AnsiDocument load(const std::string& path) {
     if (bw::project::isProject(path))
         return bw::project::toAnsi(loadProject(path));
@@ -177,8 +184,9 @@ bw::AnsiDocument load(const std::string& path) {
         throw Failure{path + ": empty file"};
     bw::AnsiDocument doc;
     try {
-        doc = bw::micron::isPage(path) ? bw::micron::parse(data)
-                                       : bw::parseArt(data, bw::artFormatOf(path, data), {.encoding = gEncoding});
+        doc = gFromIrc                    ? bw::irc::readIrcText(data)
+              : bw::micron::isPage(path) ? bw::micron::parse(data)
+                                         : bw::parseArt(data, bw::artFormatOf(path, data), {.encoding = gEncoding});
     } catch (const bw::AnsiError& e) {
         throw Failure{path + ": " + e.what()};
     }
@@ -1912,6 +1920,11 @@ int main(int argc, char** argv) {
         "BIN <out> of a piece with its own palette is lossy (--allow-lossy).\n"
         "convert, shade, export --irc and render refuse an <out> named .bwp:\n"
         "pack writes a project.\n\n"
+        "convert and render read their input as IRC text (mIRC colour codes, as\n"
+        "export --irc writes it) with --from irc, whatever its name: a .txt is\n"
+        "never taken for IRC text without it, and a project input is refused with\n"
+        "it. Under it colours 16-98 are their exact RGB, and what the cells can't\n"
+        "keep (^V, ^^, ^Q, ^D, control bytes) is warned of.\n\n"
         "An .ans is read as CP437, or as UTF-8 when it starts with a byte order\n"
         "mark or is all well-formed UTF-8 with a sequence of three bytes or more\n"
         "(the block and box glyphs terminals draw with); --encoding cp437 or\n"
@@ -2124,6 +2137,11 @@ int main(int argc, char** argv) {
                        "and for snapshot the project's encoding; SAUCE stays CP437)"),
         QStringLiteral("enc"), QStringLiteral("cp437"));
     parser.addOption(outputEncodingOpt);
+    const QCommandLineOption fromOpt(
+        QStringLiteral("from"),
+        QStringLiteral("convert, render: read the input as irc, IRC text (mIRC colour codes), whatever its name"),
+        QStringLiteral("format"));
+    parser.addOption(fromOpt);
     const QCommandLineOption targetOpt(
         QStringLiteral("target"),
         QStringLiteral("lint: lint for ansi, irc or micron (default: a project's own, else ansi); pack, unpack: the "
@@ -2208,7 +2226,8 @@ int main(int argc, char** argv) {
                   << "         [--user-library <dir>] <steps.json> -o <dir>   (replay --help gives the steps format)\n"
                   << "       | --version\n"
                   << "       info, convert, render, export, shade, lint, pack and unpack take --encoding auto|cp437|utf-8\n"
-                  << "       convert, shade, remap, snapshot and replay take --output-encoding cp437|utf-8\n";
+                  << "       convert, shade, remap, snapshot and replay take --output-encoding cp437|utf-8\n"
+                  << "       convert and render take --from irc: the input is IRC text (.txt)\n";
         return kUsage;
     };
     if (args.isEmpty())
@@ -2234,6 +2253,7 @@ int main(int argc, char** argv) {
         {&bakeOpt, {"import-scene"}},      {&authorOpt, {"import-scene"}}, {&dateOpt, {"import-scene"}},
         {&encodingOpt, {"info", "convert", "render", "remap", "export", "shade", "lint", "pack", "unpack"}},
         {&outputEncodingOpt, {"convert", "shade", "remap", "snapshot", "replay"}},
+        {&fromOpt, {"convert", "render"}},
         {&targetOpt, {"lint", "pack", "unpack"}},
         {&coloursOpt, {"export", "render", "lint", "pack", "unpack"}},
         {&outputOpt, {"replay"}},          {&projectOpt, {"replay"}}, {&renderOpt, {"replay"}},
@@ -2291,6 +2311,14 @@ int main(int argc, char** argv) {
     try {
         gEncoding = encodingValue(parser.value(encodingOpt));
         gOutputEncoding = outputEncodingValue(parser.value(outputEncodingOpt));
+        if (parser.isSet(fromOpt)) {
+            if (parser.value(fromOpt).compare(QLatin1String("irc"), Qt::CaseInsensitive) != 0)
+                return usage(("--from takes irc, not '" + parser.value(fromOpt).toStdString() + "'").c_str());
+            gFromIrc = true;
+            // a project is never IRC text: refused, not read as a project
+            if (args.size() >= 2 && bw::project::isProject(args[1].toStdString()))
+                return usage(("--from irc reads IRC text, not a project: " + args[1].toStdString()).c_str());
+        }
         if (cmd == QLatin1String("info")) {
             if (args.size() != 2)
                 return usage("info takes one file");

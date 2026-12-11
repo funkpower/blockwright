@@ -91,6 +91,7 @@ add_executable(blockwright-tests
   test_samples.cpp
   test_lint.cpp
   test_lint_rules.cpp
+  test_irc_read.cpp
   test_irc_view.cpp
   test_micron.cpp
   test_micron_read.cpp
@@ -674,6 +675,7 @@ add_executable(blockwright-app-tests
   test_app_irc.cpp
   test_app_irc_target.cpp
   test_app_irc_colours.cpp
+  test_app_irc_read.cpp
   test_app_micron.cpp
   test_app_micron_target.cpp
   test_app_library.cpp

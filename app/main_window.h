@@ -86,6 +86,10 @@ QStringList openNameFilters();
 // openNameFilters chosen: CP437 or UTF-8 for the two that name one, nothing
 // (detectEncoding) for any other.
 std::optional<TextEncoding> openFilterEncoding(const QString& filter);
+// How File > Open reads a .txt when `filter` is the one chosen: as IRC text
+// for "IRC text (*.txt)", as an .ans for the two that name an encoding, and
+// as its bytes say (Document::read) for any other.
+TxtAs openFilterTxt(const QString& filter);
 
 // What a lossy save or snapshot loses, one line per kind of loss
 // (Unwritable::loss). For a CP437 .ans (out.encoding), XBIN or BIN: glyphs
@@ -271,8 +275,11 @@ public:
     // What opens goes first in the recent list (recent_files.h), as does
     // every file a save writes (Document::fileWritten).
     // An .ans is read as `encoding`, or with none as its bytes say
-    // (Document::read); a project or an XBIN or BIN ignores it.
-    bool openFile(const QString& path, QString* error, std::optional<TextEncoding> encoding = {});
+    // (Document::read); a project or an XBIN or BIN ignores it. A .txt is
+    // read as `txt` says (Document::read); one read as IRC text opens
+    // untitled under the IRC target, as a Micron page does.
+    bool openFile(const QString& path, QString* error, std::optional<TextEncoding> encoding = {},
+                  TxtAs txt = TxtAs::Sniff);
     // Starts over on a blank `size` canvas (in cells) with iCE colours
     // `ice`, without asking anything, as New does at the default size and
     // the start screen's New at the size it was given. False, and `error`,
@@ -363,13 +370,15 @@ public slots:
     void newFile();
     void open();
     // Opens `path`, reporting a failure in a message box.
-    void openInteractive(const QString& path, std::optional<TextEncoding> encoding = {});
+    void openInteractive(const QString& path, std::optional<TextEncoding> encoding = {}, TxtAs txt = TxtAs::Sniff);
     // What File > Open's prompts are parented to: the window, or while it is
     // still hidden at launch, the start screen up in its place (#294).
     QWidget* promptParent();
     // File > Reopen with Encoding: asks to save unsaved edits, then opens the
     // document's .ans again read as `encoding` (with none, as its bytes say).
-    // Enabled only while the document is a flat .ans with a file.
+    // Enabled only while the document is a flat .ans with a file, or the
+    // untitled document a .txt opened as IRC text made (ircSource_), which
+    // it reads again as an .ans in `encoding` (with none, as Open would).
     void reopenWithEncoding(std::optional<TextEncoding> encoding);
     // Opens a file the system asks for (FileOpenForwarder): asks to save
     // unsaved edits first, as File > Open does.
@@ -444,8 +453,11 @@ protected:
 
 private:
     void createActions();
-    // Whether the document is a flat .ans with a file (reopenWithEncoding).
+    // Whether the document is a flat .ans with a file, or the one a .txt
+    // read as IRC text made (reopenWithEncoding).
     bool reopenable() const;
+    // The file reopenWithEncoding reads: the document's, or ircSource_.
+    QString reopenPath() const;
     // The encoding label and Reopen with Encoding follow the document.
     void updateEncoding();
     // Fills File > Open Recent from the recent list: each entry (a missing
@@ -657,6 +669,9 @@ private:
     QAction* pickBackgroundAction_ = nullptr;
     QAction* snapMicronAction_ = nullptr;
     QMenu* reopenMenu_ = nullptr;
+    // The .txt the untitled document was read from as IRC text, for Reopen
+    // with Encoding; empty for any other document (cleared on reset).
+    QString ircSource_;
     QList<QAction*> glyphSetActions_;
     QAction* iceAction_ = nullptr;
     QAction* ninePxAction_ = nullptr;

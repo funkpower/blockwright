@@ -36,6 +36,7 @@ add_library(blockwright_core STATIC
   src/composite.cpp
   src/halfblock.cpp
   src/irc.cpp
+  src/irc_read.cpp
   src/irc_view.cpp
   src/layer.cpp
   src/library.cpp

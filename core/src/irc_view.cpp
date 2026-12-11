@@ -419,6 +419,8 @@ std::vector<ShownCell> decodeLine(std::string_view line, const DecodeOptions& op
     // it, and its cell (its lead, for a pair).
     ClusterReader cluster(opts.poolCap);
     std::size_t at = 0;
+    // the cluster that last dropped a mark, so each is counted once
+    std::size_t droppedAt = std::size_t(-1);
     const auto finish = [&] {
         bool refused = false;
         if (const std::optional<Glyph> g = cluster.finish(&refused)) {
@@ -434,7 +436,7 @@ std::vector<ShownCell> decodeLine(std::string_view line, const DecodeOptions& op
         MircCell c{g, fg, bg, attrs};
         if (reverse)
             std::swap(c.fg, c.bg);
-        out.push_back({c, end});
+        out.push_back({c, end, reverse});
     };
     std::size_t i = 0;
     while (i < line.size()) {
@@ -488,6 +490,10 @@ std::vector<ShownCell> decodeLine(std::string_view line, const DecodeOptions& op
                 // a zero-width code point joins the cluster before it
                 if (!cluster.join(ch) && loss) {
                     ++loss->marksDropped;
+                    if (droppedAt != at) {
+                        droppedAt = at;
+                        ++loss->markClusters;
+                    }
                     if (loss->firstDropped < 0)
                         loss->firstDropped = int(at);
                 }
@@ -497,6 +503,8 @@ std::vector<ShownCell> decodeLine(std::string_view line, const DecodeOptions& op
                 break;
             }
             finish();
+            if (opts.maxCells && out.size() >= opts.maxCells)
+                return out;
             if (width == 2 && opts.columns == 1) {
                 ch = U'\uFFFD';
                 width = 1;

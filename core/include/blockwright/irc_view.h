@@ -24,10 +24,13 @@ inline constexpr std::uint32_t kClientForeground = 0xd2d2d2;
 inline constexpr std::uint8_t kClientColour = 99;
 
 // One glyph of a line as a client shows it: its colours (0-98, or
-// kClientColour), and the byte offset just past it in the line.
+// kClientColour), the byte offset just past it in the line, and whether
+// reverse (^V) was on when its glyph was written, so its colours are the
+// codes' swapped (a mark after a ^V joins the cell and doesn't change it).
 struct ShownCell {
     MircCell cell;
     std::size_t end = 0;
+    bool reversed = false;
 };
 
 struct DecodeOptions {
@@ -37,11 +40,17 @@ struct DecodeOptions {
     // The cluster pool's cap on this path (ClusterPool::kLossyCap), which
     // tests set low.
     std::size_t poolCap = ClusterPool::kLossyCap;
+    // The cells after which decoding stops (0 for no limit): the line ends
+    // where a cell would start past `maxCells`, so a reader that keeps only
+    // so many doesn't decode the rest. A pair started on the last one ends
+    // one cell past it.
+    std::size_t maxCells = 0;
 };
 
 // What decodeLine couldn't keep of a line's clusters.
 struct DecodeLoss {
     int marksDropped = 0;   // zero-width code points past kMaxClusterCodePoints
+    int markClusters = 0;   // the clusters they were to join
     int firstDropped = -1;  // the cell the first of them was to join
     int poolRefused = 0;    // clusters kept as their base: the pool was full
     int firstRefused = -1;  // the cell of the first of them

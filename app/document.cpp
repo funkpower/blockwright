@@ -2,6 +2,7 @@
 #include "font_scanner.h"
 
 #include "blockwright/halfblock.h"
+#include "blockwright/irc_read.h"
 #include "blockwright/micron.h"
 #include "blockwright/regular_file.h"
 #include "blockwright/render.h"
@@ -417,7 +418,10 @@ QString Document::readError(const QString& path, const RegularFileError& e) {
     return QString::fromLocal8Bit(e.systemMessage());
 }
 
-bool Document::read(const QString& path, AnsiDocument* out, QString* error, std::optional<TextEncoding> encoding) {
+bool Document::read(const QString& path, AnsiDocument* out, QString* error, std::optional<TextEncoding> encoding,
+                    TxtAs txt, bool* readIrc) {
+    if (readIrc)
+        *readIrc = false;
     // Through the opened handle (readRegular), not QFile, whose open of a
     // FIFO blocks until a writer comes: a FIFO, device or socket at the path
     // is refused at once. At most what a project's art entry may hold.
@@ -438,6 +442,14 @@ bool Document::read(const QString& path, AnsiDocument* out, QString* error, std:
         // a Micron page is UTF-8 whatever `encoding` says, as NomadNet reads it
         if (micron::isPage(name)) {
             *out = micron::parse(bytes);
+        } else if (txt == TxtAs::Irc || (txt == TxtAs::Sniff && !encoding && irc::isIrcTextName(name) &&
+                                          irc::looksLikeIrcText(bytes))) {
+            // IRC text is UTF-8, as a client reads it; a .txt without mIRC
+            // codes, with an ANSI escape or with bytes that aren't UTF-8 is
+            // read as an .ans below
+            *out = irc::readIrcText(bytes);
+            if (readIrc)
+                *readIrc = true;
         } else {
             ParseOptions options;
             options.encoding = encoding;
