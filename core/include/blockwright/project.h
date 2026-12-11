@@ -436,6 +436,13 @@ std::string zipBytes(const Project& project);
 void writeDirectory(const Project& project, const std::filesystem::path& path,
                     CellsFrame cells = CellsFrame::Compressed);
 
+// Why the text layers of `stack` would use over kMaxFontFiles TheDraw font
+// files if a text layer took `face`, or nullopt. `replaced` is the layer the
+// change restyles (its old face no longer counts), or null for a new layer.
+// A pixel face needs no file. A project can't hold more (zipBytes refuses it),
+// so the editor and the replay refuse the change that would make it.
+std::optional<std::string> fontCountProblem(const LayerStack& stack, const FaceRef& face, const Layer* replaced);
+
 namespace testing {
 // Called at each step below with the path it is about. Tests only.
 // - "read", every platform: a directory read has taken the size of the file

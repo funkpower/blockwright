@@ -709,6 +709,7 @@ add_executable(blockwright-app-tests
   test_app_generator.cpp
   test_app_fonts.cpp
   test_app_font_collection.cpp
+  test_app_font_limit.cpp
   test_app_shortcuts.cpp
   test_app_shortcut_settings.cpp
   test_app_list_actions.cpp

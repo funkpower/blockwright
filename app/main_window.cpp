@@ -575,6 +575,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         view_->cellsChanged(cells);
         preview_->cellsChanged(cells);
     });
+    connect(&doc_, &Document::fontLimitRefused, this,
+            [this](const QString& why) { statusBar()->showMessage(tr("Text layer not changed: %1").arg(why), 8000); });
     connect(&doc_, &Document::reset, this, &MainWindow::canvasReset);
     // openFile sets it again after the reset a .txt read as IRC text makes
     connect(&doc_, &Document::reset, this, [this] {

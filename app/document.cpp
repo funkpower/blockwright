@@ -1296,6 +1296,8 @@ LayerId Document::addTextLayer(const TextSource& source, int x, int y, const Fon
     from.held = held;
     if (style ? styledTextProblem(source, *style, from) : textSourceProblem(source, from))
         return 0;
+    if (!fontCountAllowed(source.face, nullptr))
+        return 0;
     keepFont(source.face, held);
     Layer layer = makeTextLayer(source, freeLayerName(tr("Text %1")), x, y, fontSources());
     if (style) {
@@ -1374,6 +1376,8 @@ bool Document::setTextSource(LayerId id, TextSource source, const QString& text,
     const Layer* l = stack_.find(id);
     if (!l || l->props.kind != LayerKind::Text || !l->props.text || *l->props.text == source ||
         textSourceProblem(source, from))
+        return false;
+    if (source.face != l->props.text->face && !fontCountAllowed(source.face, l))
         return false;
     keepFont(source.face, held);
     emit layersAboutToChange();
@@ -1466,6 +1470,9 @@ bool Document::setLayerProperties(LayerId id, LayerProperties props, const QStri
         return false;
     // a style the layer can hold and can draw, the box it grows included
     if (layerStyleProblem(props, fontSources()))
+        return false;
+    if (props.text && !(before.text && props.text->face == before.text->face) &&
+        !fontCountAllowed(props.text->face, l))
         return false;
     if (props.text)
         keepFont(props.text->face);
@@ -1821,6 +1828,14 @@ void Document::setFontsFolder(std::shared_ptr<const FontCatalogue> catalogue) {
         fontScanner_->cancel();
     fontsFolder_ = std::move(catalogue);
     emit fontsFolderChanged();
+}
+
+bool Document::fontCountAllowed(const FaceRef& face, const Layer* replaced) {
+    if (const auto problem = project::fontCountProblem(stack_, face, replaced)) {
+        emit fontLimitRefused(QString::fromStdString(*problem));
+        return false;
+    }
+    return true;
 }
 
 void Document::keepFont(const FaceRef& face, const FontStore* held) {

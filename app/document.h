@@ -418,7 +418,8 @@ public:
     // setLayerProperties copies one from the folder. With `style` the layer
     // has it from the start, drawn with the document's iCE setting, in the
     // same step (a text style dropped from the Library); 0 when the styled
-    // text can't be drawn.
+    // text can't be drawn, or when its TheDraw font would be a 17th file the
+    // project's text layers use (fontLimitRefused).
     LayerId addTextLayer(const TextSource& source, int x, int y, const FontStore* held = nullptr,
                          const std::optional<TextStyle>& style = std::nullopt);
     // A reference layer showing `picture` (layer.h), named "Reference N", on
@@ -582,6 +583,9 @@ public:
     static QRegion changedCells(const CellEdit& edit);
 
 signals:
+    // A text layer change was refused because its TheDraw font would be over
+    // kMaxFontFiles files in use: a project can't hold more. Nothing changed.
+    void fontLimitRefused(const QString& why);
     // Cells (in cell coordinates) that now hold something else.
     void cellsChanged(const QRegion& cells);
     // Cells where a layer's cells changed or a layer edit, offset preview or
@@ -681,6 +685,10 @@ private:
     // `held`) into the project's fonts, if it isn't there; a pixel face
     // needs none.
     void keepFont(const FaceRef& face, const FontStore* held = nullptr);
+    // Whether `face` on a text layer (`replaced`, or a new one if null) is
+    // allowed: emits fontLimitRefused and returns false when it would be a
+    // 17th font file in use.
+    bool fontCountAllowed(const FaceRef& face, const Layer* replaced);
     // `pattern` ("Layer %1") with the first number no layer's name takes.
     std::string freeLayerName(const QString& pattern) const;
     void applyIrcBudget(const project::IrcBudget& budget);

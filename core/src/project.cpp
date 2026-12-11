@@ -2776,6 +2776,19 @@ void addEntries(zip_t* z, const Entries& entries, const Abandon& abandon) {
 
 } // namespace
 
+std::optional<std::string> fontCountProblem(const LayerStack& stack, const FaceRef& face, const Layer* replaced) {
+    if (face.kind != FaceRef::Kind::Tdf)
+        return std::nullopt;
+    std::set<std::string> used{face.file};
+    for (const Layer& l : stack.layers())
+        if (&l != replaced && l.props.text && l.props.text->face.kind == FaceRef::Kind::Tdf)
+            used.insert(l.props.text->face.file);
+    if (used.size() > kMaxFontFiles)
+        return "the text layers would use over " + std::to_string(kMaxFontFiles) +
+               " TheDraw font files, more than a project holds";
+    return std::nullopt;
+}
+
 void writeZip(const Project& project, const fs::path& path) {
     const Entries entries = encode(project);
     std::error_code ec;

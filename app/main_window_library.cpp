@@ -204,9 +204,15 @@ LayerId MainWindow::newStyledText(const library::TextStyleEntry& entry, QPoint c
         *error = tr("the floating selection can't land: %1").arg(tools_->active()->unlanded());
         return 0;
     }
+    // Document refuses a 17th font file and says why; keep that reason.
+    QString limit;
+    const QMetaObject::Connection refused =
+        connect(&doc_, &Document::fontLimitRefused, this, [&limit](const QString& why) { limit = why; });
     const LayerId id = text->placeStyled(cell, U"Text", entry.style);
+    disconnect(refused);
     if (!id) {
-        *error = tr("the text can't be drawn in %1").arg(QString::fromStdString(entry.name));
+        *error = !limit.isEmpty() ? limit
+                                  : tr("the text can't be drawn in %1").arg(QString::fromStdString(entry.name));
         return 0;
     }
     view_->setFocus();

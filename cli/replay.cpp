@@ -757,19 +757,12 @@ void keepFont(State& s, const FaceRef& face) {
 }
 
 // A text step that would leave the text layers using over kMaxFontFiles
-// font files fails: a project can't hold them (project::zipBytes refuses
-// it), whatever the replay writes. `replaced` is the layer the step
-// restyles, its old face no longer in use.
+// font files fails: a project can't hold them (project::fontCountProblem,
+// as the editor refuses it). `replaced` is the layer the step restyles, its
+// old face no longer in use.
 void checkFontCount(State& s, const Step& st, const FaceRef& face, const Layer* replaced) {
-    if (face.kind != FaceRef::Kind::Tdf)
-        return;
-    std::set<std::string> used{face.file};
-    for (const Layer& l : s.stack().layers())
-        if (&l != replaced && l.props.text && l.props.text->face.kind == FaceRef::Kind::Tdf)
-            used.insert(l.props.text->face.file);
-    if (used.size() > bw::project::kMaxFontFiles)
-        fail(st, "the text layers would use over " + std::to_string(bw::project::kMaxFontFiles) +
-                     " TheDraw font files, more than a project holds");
+    if (const auto problem = bw::project::fontCountProblem(s.stack(), face, replaced))
+        fail(st, *problem);
 }
 
 // The Text tool (TextTool). Tool Options are set as the dock sets them
