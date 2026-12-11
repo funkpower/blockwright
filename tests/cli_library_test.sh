@@ -397,6 +397,12 @@ mkdir -p "$pf"
 printf '%s\n' '{"kind":"smart-prefab","name":"Test sky","category":"skies","tags":["dusk"],"prefab":"sky","params":{"horizon":4}}' >"$pf/test-sky.prefab.json"
 expect "list shows a smart prefab with its kind" 0 $'^smart-prefab\tskies\tTest sky\t-\t-\tsky\tdusk\t.*test-sky\\.prefab\\.json$' -- "$cli" library list "$pf"
 expect "check counts a smart prefab" 0 '^0 stamps, 0 text styles, 1 smart prefab, 0 problems$' -- "$cli" library check "$pf"
+# #620: a size that depends on the canvas (a figure at scale 4 is 28 rows, more than the
+# dock's 80x25 thumbnail) is still a good entry.
+cs=$tmp/canvas-sized
+mkdir -p "$cs"
+printf '%s\n' '{"kind":"smart-prefab","name":"Big crowd","category":"crowds","tags":[],"prefab":"figures","params":{"scale":4}}' >"$cs/crowd.prefab.json"
+expect "check accepts a prefab too big for the dock thumbnail" 0 '^0 stamps, 0 text styles, 1 smart prefab, 0 problems$' -- "$cli" library check "$cs"
 printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"nope","params":{}}' >"$pf/bad.prefab.json"
 expect "check reports an unknown prefab kind, naming the file" 1 'bad\.prefab\.json: .*nope' -- "$cli" library check "$pf"
 printf '%s\n' '{"kind":"smart-prefab","name":"Bad","category":"skies","tags":[],"prefab":"sky","params":{"horizon":99999}}' >"$pf/bad.prefab.json"

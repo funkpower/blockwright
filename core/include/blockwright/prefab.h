@@ -29,6 +29,13 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// A preset that is valid but needs more room than the canvas it was given
+// (a figure taller or a row of figures wider than the layer).
+class PrefabSizeError : public PrefabError {
+public:
+    using PrefabError::PrefabError;
+};
+
 // The program and the subcommand a prefab's command starts with:
 // ["blockwright-cli", "prefab", <kind>].
 inline constexpr std::string_view kProgram = "blockwright-cli";

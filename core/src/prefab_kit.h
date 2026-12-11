@@ -17,6 +17,8 @@
 namespace bw::prefab::detail {
 
 [[noreturn]] void fail(const std::string& what);
+// As fail, for a preset that needs more room than the canvas has.
+[[noreturn]] void failSize(const std::string& what);
 
 // What render reads of the input: the cells' size, iCE, and the params as
 // the kind's spec takes them.

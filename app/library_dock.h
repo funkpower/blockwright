@@ -332,6 +332,7 @@ private:
     std::vector<library::Problem> problems_;
     std::vector<library::Collection> collections_;
     QHash<QByteArray, QImage> thumbnails_;
+    QHash<QByteArray, QString> thumbReasons_;  // why a prefab has a placeholder
     int renders_ = 0;
     bool ice_ = true;
 

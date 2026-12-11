@@ -4639,3 +4639,37 @@ TEST_CASE("Dropping .prefab.json files on a collection adds them, refusing an un
     CHECK(f.dock->findCollection(QStringLiteral("Skies"))->prefabs == 1);
     CHECK(status(f.w).contains(QStringLiteral("1 file refused")));
 }
+
+TEST_CASE("a smart prefab too big for the thumbnail canvas gets a placeholder and its reason (#620)",
+          "[library][prefab]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Crowds"));
+    {
+        // Scale 4 is 28 rows tall: valid, but it won't fit the dock's 80x25.
+        std::ofstream o(f.userPath() / "crowds" / "crowd.prefab.json");
+        o << R"({"kind":"smart-prefab","name":"Big crowd","category":"Crowds","tags":[],"prefab":"figures","params":{"scale":4}})";
+    }
+    f.dock->rescan();
+    pickCategory(f.dock, QStringLiteral("Crowds"));
+    QListWidgetItem* it = item(f.dock, QStringLiteral("Big crowd"));
+    REQUIRE(it != nullptr);
+    CHECK_FALSE(it->icon().isNull());
+    CHECK(it->toolTip().contains(QStringLiteral("No preview: it needs more than the 80 \u00d7 25 preview canvas")));
+    CHECK(it->toolTip().contains(QStringLiteral("rows tall")));
+}
+
+TEST_CASE("a prefab render failure that is not a size refusal gets no placeholder reason (#622)", "[library][prefab]") {
+    CollectionFixture f;
+    makeCollection(f.dock, QStringLiteral("Trees"));
+    {
+        // checkPreset accepts this: the depth is only checked while drawing.
+        std::ofstream o(f.userPath() / "trees" / "deep.prefab.json");
+        o << R"({"kind":"smart-prefab","name":"Deep trees","category":"Trees","tags":[],"prefab":"tree-line","params":{"depth":"deep"}})";
+    }
+    f.dock->rescan();
+    pickCategory(f.dock, QStringLiteral("Trees"));
+    QListWidgetItem* it = item(f.dock, QStringLiteral("Deep trees"));
+    REQUIRE(it != nullptr);
+    CHECK_FALSE(it->toolTip().contains(QStringLiteral("No preview")));
+    CHECK_FALSE(it->toolTip().contains(QStringLiteral("preview canvas")));
+}

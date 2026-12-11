@@ -52,11 +52,11 @@ Canvas figures(const Input& in) {
     const std::uint64_t seed = mix64(std::uint64_t(std::int64_t(intParam(in, "seed"))));
     const int fw = kPoseW * scale, rows = kPoseH * scale / 2;
     if (rows > in.height)
-        fail("a figure at scale " + std::to_string(scale) + " is " + std::to_string(rows) +
+        failSize("a figure at scale " + std::to_string(scale) + " is " + std::to_string(rows) +
              " rows tall; the layer has " + std::to_string(in.height));
     const std::int64_t need = std::int64_t(count) * (fw + 1);
     if (need > in.width)
-        fail(std::to_string(count) + (count == 1 ? " figure" : " figures") + " at scale " + std::to_string(scale) +
+        failSize(std::to_string(count) + (count == 1 ? " figure" : " figures") + " at scale " + std::to_string(scale) +
              (count == 1 ? " needs " : " need ") + std::to_string(need) + " columns; the layer has " + std::to_string(in.width));
 
     Pixels px(in.width, in.height);

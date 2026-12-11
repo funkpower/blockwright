@@ -28,6 +28,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QPainter>
 #include <QPixmap>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -295,6 +296,8 @@ void LibraryDock::rescan() {
         keys.insert(e.thumbKey);
     for (auto it = thumbnails_.begin(); it != thumbnails_.end();)
         it = keys.contains(it.key()) ? std::next(it) : thumbnails_.erase(it);
+    for (auto it = thumbReasons_.begin(); it != thumbReasons_.end();)
+        it = keys.contains(it.key()) ? std::next(it) : thumbReasons_.erase(it);
 
     // The category list: All, then each category; keep the one picked.
     const QString picked = categories_->currentRow() > 0 ? categories_->currentItem()->text() : QString();
@@ -477,6 +480,21 @@ QImage frameStyleIcon(const FrameStyle& style, int width, int height, QSize box)
     return drawn ? stampIcon(*drawn, 8, box) : QImage();
 }
 
+// A grey box with a "?" for an entry that can't draw its own thumbnail.
+static QImage placeholderIcon(QSize box) {
+    QImage img(box, QImage::Format_ARGB32_Premultiplied);
+    img.fill(QColor(0x3a, 0x3a, 0x3a));
+    QPainter p(&img);
+    p.setPen(QColor(0x90, 0x90, 0x90));
+    p.drawRect(img.rect().adjusted(0, 0, -1, -1));
+    QFont f = p.font();
+    f.setPixelSize(std::max(8, box.height() / 2));
+    f.setBold(true);
+    p.setFont(f);
+    p.drawText(img.rect(), Qt::AlignCenter, QStringLiteral("?"));
+    return img;
+}
+
 QImage LibraryDock::cachedThumbnail(const QByteArray& key, const std::function<QImage()>& render) {
     if (const auto it = thumbnails_.constFind(key); it != thumbnails_.constEnd())
         return *it;
@@ -507,7 +525,16 @@ QImage LibraryDock::thumbnail(const PrefabItem& e) {
         const std::string input = "{\"canvas\": {\"width\": " + std::to_string(kPrefabThumbWidth) +
                                   ", \"height\": " + std::to_string(kPrefabThumbHeight) +
                                   ", \"ice\": true}, \"params\": " + e.prefab.params + "}";
-        return stampIcon(prefab::render(e.prefab.prefab, input), 8, kIconBox);
+        try {
+            thumbReasons_.remove(e.thumbKey);
+            return stampIcon(prefab::render(e.prefab.prefab, input), 8, kIconBox);
+        } catch (const prefab::PrefabSizeError& ex) {
+            // The preset is valid but needs more room than the thumbnail
+            // canvas has. Show a placeholder and keep the reason for the
+            // tooltip; any other error propagates as it does on main.
+            thumbReasons_.insert(e.thumbKey, QString::fromStdString(ex.what()));
+            return placeholderIcon(kIconBox);
+        }
     });
 }
 
@@ -585,10 +612,13 @@ void LibraryDock::refill() {
         QStringList tags;
         for (const std::string& tag : p.tags)
             tags << qtext(tag);
-        item->setToolTip(tr("%1\nSmart prefab: %2, a generator layer\nCategory: %3\nTags: %4\n%5 library: %6")
-                             .arg(qtext(p.name), qtext(p.prefab), qtext(p.category),
-                                  tags.isEmpty() ? tr("none") : tags.join(QStringLiteral(", ")),
-                                  e.bundled ? tr("Bundled") : tr("User"), qpath(p.path)));
+        QString tip = tr("%1\nSmart prefab: %2, a generator layer\nCategory: %3\nTags: %4\n%5 library: %6")
+                          .arg(qtext(p.name), qtext(p.prefab), qtext(p.category),
+                               tags.isEmpty() ? tr("none") : tags.join(QStringLiteral(", ")),
+                               e.bundled ? tr("Bundled") : tr("User"), qpath(p.path));
+        if (const QString why = thumbReasons_.value(e.thumbKey); !why.isEmpty())
+            tip += tr("\nNo preview: it needs more than the 80 \u00d7 25 preview canvas (%1)").arg(why);
+        item->setToolTip(tip);
     }
     grid_->fitGridToItems();
 }

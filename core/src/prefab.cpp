@@ -24,6 +24,7 @@ namespace bw::prefab {
 namespace detail {
 
 void fail(const std::string& what) { throw PrefabError(what); }
+void failSize(const std::string& what) { throw PrefabSizeError(what); }
 
 int intParam(const Input& in, const std::string& name) { return int(std::get<double>(in.params.at(name))); }
 bool boolParam(const Input& in, const std::string& name) { return std::get<bool>(in.params.at(name)); }
