@@ -19,6 +19,9 @@
 #   --no-help      install without the help bundle (Help opens the website)
 #   --check-paths  check the paths, print them and stop
 #
+# A second run on the same build dir waits for the first (a flock(2) lock on
+# <build-dir>.lock, taken with flock(1), or with python3 where there is none).
+#
 # The script deletes inside the build dir and replaces the prefix, so both
 # must resolve (symlinks followed) to below ~/.cache/dw/ and ~/.local/opt/,
 # and those roots and the directories leading to them from $HOME must not be
@@ -120,6 +123,44 @@ if [[ $check_only ]]; then
   exit 0
 fi
 
+# One install at a time per build dir: a second run waits for the first to
+# finish instead of building in the same tree. The lock sits beside the build
+# dir (never inside it, since the build tree is wiped). It is a flock(2) lock
+# on fd 9, taken with flock(1) or, where there is none, with python3 (a build
+# dependency everywhere): the lock belongs to the open file, which this shell
+# keeps open until it exits, so the kernel drops it when the run ends however
+# it ends, and a lock left by a killed run never blocks the next one. Opening
+# with > also refreshes the file's mtime, so a held lock is never swept as idle.
+lock=$build_dir.lock
+mkdir -p "$(dirname "$lock")"
+if ! command -v flock >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  echo "install-dev: needs flock or python3 to lock $build_dir" >&2; exit 2
+fi
+exec 9>"$lock"
+# lock9 n: take the lock if it is free, else fail; lock9 w: wait for it
+lock9() {
+  if command -v flock >/dev/null 2>&1; then
+    if [[ $1 == n ]]; then flock -n 9; else flock 9; fi
+  else
+    python3 -c '
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | (fcntl.LOCK_NB if sys.argv[1] == "n" else 0))
+except BlockingIOError:
+    sys.exit(1)' "$1"
+  fi
+}
+if ! lock9 n; then
+  echo "install-dev: another install is using $build_dir; waiting for it" >&2
+  lock9 w
+fi
+
+# The rest runs with fd 9 closed, so no command started from here holds the
+# lock: a child that detaches (git's background auto-gc, a build server) would
+# otherwise keep it after this run ends. Bash keeps its own copy of fd 9 for
+# the group, marked close-on-exec, so the lock stays held until the script
+# exits.
+{
 if [[ $ref == origin/* ]]; then
   GIT_ASKPASS=$repo/scripts/git-askpass git -C "$repo" fetch -q origin
 fi
@@ -248,3 +289,4 @@ mv "$desktop.new" "$desktop"
 echo "install-dev: launcher entry $desktop"
 "$bin_dir/blockwright-dev" --version
 "$bin_dir/blockwright-cli-dev" --version
+} 9>&-

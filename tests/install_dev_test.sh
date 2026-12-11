@@ -107,6 +107,110 @@ else
   bad "something was deleted"
 fi
 
+# Two installs on one build dir run one after the other. A git stub stands in
+# for the build: it logs a start, sleeps, logs an end and fails, so the logs
+# show whether the runs overlapped. Each case runs once with flock(1) on PATH
+# (where there is one) and once on a PATH without it (the python3 lock).
+lockhome=$tmp/lockhome
+mkdir -p "$lockhome/.cache/dw" "$lockhome/.local/opt"
+lockdir=$lockhome/.cache/dw/blockwright-dev-build.lock.d
+lockbin=$tmp/lockbin
+mkdir -p "$lockbin"
+for cmd in bash dirname mkdir cat rm sleep realpath uname python3 env; do
+  p=$(command -v "$cmd") && ln -sf "$p" "$lockbin/$cmd"
+done
+flockdir=
+if command -v flock >/dev/null 2>&1; then flockdir=$(dirname "$(command -v flock)"); fi
+llog=$tmp/lock.log
+
+# git_stub <bin dir> <seconds>: git logs start, sleeps, logs end and fails
+git_stub() {
+  printf '#!/bin/sh\necho "start $$" >> "%s"\nsleep %s\necho "end $$" >> "%s"\nexit 97\n' \
+    "$llog" "$2" "$llog" > "$1/git"
+  chmod +x "$1/git"
+}
+# order: the log's start/end sequence
+order() { cut -d' ' -f1 "$llog" | tr '\n' ' '; }
+# each <fn> <name>: run <fn> <name> <PATH> with flock(1) and without
+each() {
+  if [[ -n $flockdir ]]; then "$1" "$2 (flock)" "$lockbin:$flockdir"; fi
+  "$1" "$2 (python3)" "$lockbin"
+}
+
+overlap_check() { # <name> <PATH>
+  rm -f "$llog"; git_stub "$lockbin" 2
+  HOME=$lockhome PATH=$2 bash "$script" --ref x >/dev/null 2>&1 &
+  HOME=$lockhome PATH=$2 bash "$script" --ref x >/dev/null 2>&1 &
+  wait
+  if [[ $(order) == "start end start end " ]]; then ok "$1"; else bad "$1: runs overlapped: $(order)"; fi
+}
+each overlap_check "two installs serialise"
+
+# A stale lock left by a killed run, and two runs waiting on it: they still
+# take turns. The rm stub holds every removal of the stale lock until two
+# waiters have reached it, then lets the second through half a second after
+# the first, which is the interleaving where both took a dead run's lock over.
+racebin=$tmp/racebin
+rm -rf "$racebin" && mkdir -p "$racebin"
+for cmd in bash dirname mkdir cat sleep realpath uname python3 env; do
+  p=$(command -v "$cmd") && ln -sf "$p" "$racebin/$cmd"
+done
+rmreal=$(command -v rm) mkreal=$(command -v mkdir) slreal=$(command -v sleep)
+cat > "$racebin/rm" <<STUB
+#!/bin/sh
+both() { set -- "$tmp"/rm-arrived.*; [ \$# -ge 2 ]; }
+case "\$*" in
+  *.lock.d*)
+    $mkreal "$tmp/rm-arrived.\$\$"
+    i=0
+    while ! both && [ \$i -lt 50 ]; do i=\$((i + 1)); $slreal 0.1; done
+    $mkreal "$tmp/rm-first" 2>/dev/null || $slreal 0.5 ;;
+esac
+exec $rmreal "\$@"
+STUB
+chmod +x "$racebin/rm"
+sh -c 'exit 0' & wait; deadpid=$!
+stale_race() { # <name> <PATH>
+  rm -f "$llog"; rm -rf "$tmp"/rm-arrived.* "$tmp/rm-first" "$lockdir"; git_stub "$racebin" 2
+  mkdir "$lockdir" && echo "$deadpid" > "$lockdir/pid"
+  HOME=$lockhome PATH=$2 bash "$script" --ref x >/dev/null 2>&1 &
+  HOME=$lockhome PATH=$2 bash "$script" --ref x >/dev/null 2>&1 &
+  wait
+  if [[ $(order) == "start end start end " ]]; then ok "$1"; else bad "$1: runs overlapped: $(order)"; fi
+}
+stale_race "two waiters on a dead run's lock take turns (python3)" "$racebin"
+rm -rf "$lockdir" "$tmp"/rm-arrived.* "$tmp/rm-first"
+
+# A lock left with no owner recorded (a run killed just after taking it) does
+# not hold up the next run. Waits up to 20 s for the run to reach git.
+ownerless() { # <name> <PATH>
+  rm -f "$llog"; rm -rf "$lockdir"; git_stub "$lockbin" 0
+  mkdir "$lockdir"
+  HOME=$lockhome PATH=$2 bash "$script" --ref x >/dev/null 2>&1 &
+  local pid=$! i=0
+  while [[ ! -s $llog && $i -lt 200 ]]; do sleep 0.1; i=$((i + 1)); done
+  if [[ -s $llog ]]; then ok "$1"; else bad "$1: still waiting after 20 s"; kill "$pid" 2>/dev/null; fi
+  wait "$pid"
+  rm -rf "$lockdir"
+}
+each ownerless "a lock with no owner does not block"
+
+# A child that detaches (git's background auto-gc) does not keep the lock once
+# the run has ended: the next run starts without waiting.
+detached() { # <name> <PATH>
+  rm -f "$llog" "$tmp/detached.pid"
+  printf '#!/bin/sh\n( exec 0</dev/null 1>/dev/null 2>&1; exec sleep 15 ) &\necho $! > "%s"\nexit 97\n' \
+    "$tmp/detached.pid" > "$lockbin/git"
+  chmod +x "$lockbin/git"
+  HOME=$lockhome PATH=$2 bash "$script" --ref x >/dev/null 2>&1
+  git_stub "$lockbin" 0
+  local err start=$SECONDS
+  err=$(HOME=$lockhome PATH=$2 bash "$script" --ref x 2>&1 >/dev/null)
+  if [[ $err == *waiting* ]]; then bad "$1: waited $((SECONDS - start)) s for a detached child"; else ok "$1"; fi
+  kill "$(cat "$tmp/detached.pid")" 2>/dev/null
+}
+each detached "a detached child does not hold the lock"
+
 rm -f "$home/.cache/dw/root-link"
 echo "$fails failure(s)"
 [[ $fails -eq 0 ]]
