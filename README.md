@@ -351,7 +351,7 @@ composite) without a display:
 | `lint <in>` | shading-ladder, pixel-noise and craft checks, as text or `--json` |
 | `library list [dir]`, `library check <dir>` | list or check stamps and text styles |
 | `library new <collection>`, `library delete <collection> --yes`, `library rename <collection> <new name>` | make, delete (to the trash, or `--permanent`) or rename a collection in the user library or `--dir`; the bundled library never changes |
-| `library add <collection> <file.ans\|file.prefab.json\|folder>...`, `library remove <stamp.ans\|file.prefab.json>... --yes`, `library edit <stamp.ans>` | add stamps and smart prefabs to a collection, remove them (to the trash, or `--permanent`), or change a stamp's `--name`, `--category` or `--tags`. Library commands take `.ans` only, not a project or another format: `convert` it first |
+| `library add <collection> <file.ans\|file.prefab.json\|folder>...`, `library remove <stamp.ans\|file.prefab.json>... --yes`, `library edit <stamp.ans>` | add stamps and smart prefabs to a collection, remove them (to the trash, or `--permanent`), or change a stamp's `--name`, `--category` or `--tags`. `library add` takes `.ans` stamps and `.prefab.json` files, not a project or another format: `convert` it first; the other library commands take `.ans` stamps (`remove` also a `.prefab.json`) |
 | `pack <in> <out.bwp>`, `unpack <in> <dir>` | write an `.ans` or project as a project zip or directory |
 | `snapshot <project>` | save the composite as the project's next `snapshots/rN.ans` |
 | `add-generator <project> <dir>` | add a generator layer from a directory with a `generator.json` |

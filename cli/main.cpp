@@ -1575,6 +1575,17 @@ std::string printable(std::string_view text) {
 
 std::string listPath(const std::filesystem::path& p) { return printable(p.string()); }
 
+// `w` as one shell word: quoted when it holds anything but characters a shell
+// takes as they are, so a suggested command can be pasted.
+std::string shellWord(const std::string& w) {
+    if (!w.empty() && w.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-+=.,:/@%") == std::string::npos)
+        return w;
+    std::string q = "'";
+    for (const char c : w)
+        q += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    return q + "'";
+}
+
 // library list [dir]: one entry a line, tab-separated: its kind (stamp or
 // text-style), category, name, width x height, the widest row's IRC bytes,
 // "ice" for a text style that needs iCE colours ("-" otherwise), tags
@@ -1749,7 +1760,10 @@ int libraryAdd(const std::filesystem::path& lib, const std::string& collection,
         if (why == "not an .ans file") {
             std::filesystem::path as = file;
             as.replace_extension(".ans");
-            std::cerr << ": convert it first, blockwright-cli convert " << listPath(file) << " " << listPath(as);
+            // a Micron page can hold colours an .ans can't, which convert refuses without --allow-lossy
+            const bool micron = bw::micron::isPage(file.string());
+            std::cerr << ": convert it first, blockwright-cli convert " << (micron ? "[--allow-lossy] " : "")
+                      << shellWord(listPath(file)) << " " << shellWord(listPath(as));
         }
         std::cerr << "\n";
         status = kBadInput;

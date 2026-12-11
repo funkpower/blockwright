@@ -4665,7 +4665,7 @@ TEST_CASE("a prefab render failure that is not a size refusal gets no placeholde
     {
         // A valid preset: the scan lists it.
         std::ofstream o(f.userPath() / "trees" / "deep.prefab.json");
-        o << R"({"kind":"smart-prefab","name":"Deep trees","category":"Trees","tags":[],"prefab":"tree-line","params":{"depth":"far"}})";
+        o << R"({"kind":"smart-prefab","name":"Far trees","category":"Trees","tags":[],"prefab":"tree-line","params":{"depth":"far"}})";
     }
     // No library file can make render fail with a plain error now, so the
     // dock's renderer throws one: not a PrefabSizeError.
@@ -4674,7 +4674,7 @@ TEST_CASE("a prefab render failure that is not a size refusal gets no placeholde
     });
     f.dock->rescan();
     pickCategory(f.dock, QStringLiteral("Trees"));
-    QListWidgetItem* it = item(f.dock, QStringLiteral("Deep trees"));
+    QListWidgetItem* it = item(f.dock, QStringLiteral("Far trees"));
     REQUIRE(it != nullptr);
     CHECK_FALSE(it->toolTip().contains(QStringLiteral("No preview")));
     CHECK_FALSE(it->toolTip().contains(QStringLiteral("preview canvas")));

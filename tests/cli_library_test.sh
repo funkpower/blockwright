@@ -72,6 +72,12 @@ expect "add takes a folder's own .ans files" 1 "^added	Top	$lib/folders/top\.ans
 "$cli" convert "$data/library/sky/small-star.ans" "$tmp/star.xb" >/dev/null 2>&1
 expect "add refuses an XBIN, naming convert" 1 'star\.xb: not an \.ans file: convert it first, blockwright-cli convert .*star\.xb .*star\.ans' -- \
   "$cli" library add "My Trees" "$tmp/star.xb"
+cp "$tmp/star.xb" "$tmp/Big Star.xb"
+expect "add quotes a path with a space in the convert hint" 1 "convert '[^']*Big Star\\.xb' '[^']*Big Star\\.ans'\$" -- \
+  "$cli" library add "My Trees" "$tmp/Big Star.xb"
+"$cli" export --micron "$data/library/sky/small-star.ans" "$tmp/Big Star.mu" >/dev/null 2>&1
+expect "add refuses a Micron page, naming convert and --allow-lossy" 1 "convert \[--allow-lossy\] '[^']*Big Star\\.mu' '[^']*Big Star\\.ans'\$" -- \
+  "$cli" library add "My Trees" "$tmp/Big Star.mu"
 expect "--help says the library commands take .ans only" 0 'but not the library commands' -- "$cli" --help
 expect "add refuses a folder with no .ans file, naming it" 1 "tree-empty: no \.ans files in the folder" -- \
   "$cli" library add Folders "$tmp/tree-empty"
