@@ -42,7 +42,7 @@
 #include <QMenu>
 #include <QToolButton>
 #include <QSpinBox>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <map>
 #include <set>
@@ -230,7 +230,7 @@ TEST_CASE("the clone stamp: Ctrl+click sets the source and paints nothing; a dra
     REQUIRE(bwtest::showExposed(&w));
     CanvasView* v = w.canvasView();
     REQUIRE(v->visibleRegion().contains(pixel(v, 41, 12).toPoint()));
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     v->setBrushSettings(BrushSettings{1, Tip::Square, 1.0, PressureTo::Nothing});
     paintLetters(w);
     use(w, "clone");

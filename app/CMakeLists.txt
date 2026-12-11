@@ -10,6 +10,8 @@ add_library(blockwright_app STATIC
   device_grid.cpp
   device_grid.h
   document.cpp
+  undo_stack.cpp
+  undo_stack.h
   draw_tools.cpp
   draw_tools.h
   face_picker.cpp

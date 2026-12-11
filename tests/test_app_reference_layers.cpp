@@ -32,7 +32,7 @@
 #include <QScopeGuard>
 #include <QStatusBar>
 #include <QTemporaryDir>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <cstdio>
 #include <cstdlib>

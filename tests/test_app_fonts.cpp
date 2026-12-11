@@ -31,7 +31,7 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QThread>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <filesystem>
 

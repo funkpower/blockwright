@@ -44,7 +44,7 @@
 #include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 

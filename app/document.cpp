@@ -13,7 +13,6 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QScopedValueRollback>
-#include <QUndoCommand>
 
 #include <algorithm>
 #include <cerrno>
@@ -63,13 +62,38 @@ FileForm fileFormFor(const QString& path) {
     return FileForm::Ansi;
 }
 
+// About how many bytes a step's payload holds (UndoStep::bytes, PLAN §4
+// Undo): cells, cell deltas and text. A reference picture's bytes are
+// shared with the layer, so they don't count.
+std::int64_t cellBytes(const Canvas& c) {
+    return std::int64_t(c.width()) * c.height() * std::int64_t(sizeof(Cell));
+}
+
+std::int64_t editBytes(const CellEdit& e) {
+    return std::int64_t(e.changes.capacity()) * std::int64_t(sizeof(CellChange));
+}
+
+std::int64_t propsBytes(const LayerProperties& p) {
+    std::int64_t n = std::int64_t(sizeof(LayerProperties) + p.name.size());
+    if (p.text)
+        n += std::int64_t(p.text->text.size() * sizeof(char32_t));
+    return n;
+}
+
+std::int64_t propsEditBytes(const LayerPropsEdit& e) {
+    return propsBytes(e.before) + propsBytes(e.after) + (e.cellsBefore ? cellBytes(*e.cellsBefore) : 0) +
+           (e.cellsAfter ? cellBytes(*e.cellsAfter) : 0);
+}
+
+std::int64_t layerBytes(const Layer& l) { return propsBytes(l.props) + cellBytes(l.cells); }
+
 // One edit on the stack: a layer's cell delta, in its own cells.
-// QUndoStack::push calls redo() at once, so pushing is what applies the
+// UndoStack::push calls redo() at once, so pushing is what applies the
 // edit.
-class LayerEditCommand : public QUndoCommand {
+class LayerEditCommand : public UndoStep {
 public:
     LayerEditCommand(Document* doc, LayerId id, CellEdit edit, Cursor before, Cursor after)
-        : QUndoCommand(Document::tr("Edit")), doc_(doc), id_(id), edit_(std::move(edit)), before_(before),
+        : UndoStep(Document::tr("Edit")), doc_(doc), id_(id), edit_(std::move(edit)), before_(before),
           after_(after) {}
 
     void redo() override {
@@ -80,6 +104,7 @@ public:
         doc_->applyLayerEdit(id_, edit_, true);
         emit doc_->cursorRequested(before_);
     }
+    std::int64_t bytes() const override { return editBytes(edit_); }
 
 private:
     Document* doc_;
@@ -90,7 +115,7 @@ private:
 
 // Adding, deleting or moving a layer. The layer keeps its id through undo
 // and redo, so the edits on the stack that name it still find it.
-class LayerStackCommand : public QUndoCommand {
+class LayerStackCommand : public UndoStep {
 public:
     enum class Op { Add, Remove, Move };
 
@@ -161,9 +186,15 @@ public:
         case Op::Move: doc_->placeLayer(layer_.props.id, from_); break;
         }
     }
+    std::int64_t bytes() const override {
+        std::int64_t n = layerBytes(layer_);
+        for (const auto& [path, data] : files_)
+            n += std::int64_t(path.size() + data.size());
+        return n;
+    }
 
 private:
-    LayerStackCommand(Document* doc, Op op, const QString& text) : QUndoCommand(text), doc_(doc), op_(op) {}
+    LayerStackCommand(Document* doc, Op op, const QString& text) : UndoStep(text), doc_(doc), op_(op) {}
 
     Document* doc_;
     Op op_;
@@ -181,7 +212,7 @@ private:
 // On a generator layer the step can also carry its generator's params.json
 // and cells, before and after (Document::setGeneratorParam): a run landing
 // later amends the cells after, so redo gives back what it drew.
-class LayerPropsCommand : public QUndoCommand {
+class LayerPropsCommand : public UndoStep {
 public:
     struct GeneratorStep {
         std::uint64_t serial = 0;
@@ -191,7 +222,7 @@ public:
 
     LayerPropsCommand(Document* doc, LayerPropsEdit edit, const QString& text,
                       std::optional<GeneratorStep> generator = std::nullopt)
-        : QUndoCommand(text), doc_(doc), edit_(std::move(edit)), generator_(std::move(generator)) {}
+        : UndoStep(text), doc_(doc), edit_(std::move(edit)), generator_(std::move(generator)) {}
 
     void redo() override {
         doc_->putProperties(edit_, false);
@@ -210,6 +241,14 @@ public:
         return mergeEdits(edit_, static_cast<const LayerPropsCommand*>(other)->edit_);
     }
     const std::optional<GeneratorStep>& generator() const { return generator_; }
+    std::int64_t bytes() const override {
+        std::int64_t n = propsEditBytes(edit_);
+        if (generator_)
+            n += std::int64_t(generator_->paramsBefore.value_or(std::string()).size() +
+                              generator_->paramsAfter.value_or(std::string()).size()) +
+                 cellBytes(generator_->cellsBefore) + cellBytes(generator_->cellsAfter);
+        return n;
+    }
     void setCellsAfter(Canvas cells) { generator_->cellsAfter = std::move(cells); }
 
 private:
@@ -229,10 +268,10 @@ public:
 };
 
 // A snapshot added to the project's snapshots; undo takes it off.
-class SnapshotCommand : public QUndoCommand {
+class SnapshotCommand : public UndoStep {
 public:
     SnapshotCommand(Document* doc, project::Snapshot snapshot)
-        : QUndoCommand(Document::tr("Snapshot r%1").arg(snapshot.round)), doc_(doc), snapshot_(std::move(snapshot)) {}
+        : UndoStep(Document::tr("Snapshot r%1").arg(snapshot.round)), doc_(doc), snapshot_(std::move(snapshot)) {}
 
     // A flat file keeps no snapshots: one redone after a save made the
     // document an .ans (#115) is dropped from the stack instead.
@@ -250,6 +289,7 @@ public:
         if (!v.empty() && v.back() == snapshot_)
             v.pop_back();
     }
+    std::int64_t bytes() const override { return std::int64_t(snapshot_.ans.size()); }
 
 private:
     Document* doc_;
@@ -300,11 +340,11 @@ private:
 // One format change (SAUCE, iCE, letter spacing) on the stack. An iCE
 // toggle also redraws each live text layer's style (iceEdit), its cells
 // before and after kept, so undo and redo put back exactly what was shown.
-class FormatCommand : public QUndoCommand {
+class FormatCommand : public UndoStep {
 public:
     FormatCommand(Document* doc, DocumentFormat before, DocumentFormat after, const QString& text,
                   std::vector<LayerPropsEdit> restyles = {})
-        : QUndoCommand(text), doc_(doc), before_(std::move(before)), after_(std::move(after)),
+        : UndoStep(text), doc_(doc), before_(std::move(before)), after_(std::move(after)),
           restyles_(std::move(restyles)) {}
 
     void redo() override {
@@ -317,6 +357,12 @@ public:
         for (auto it = restyles_.rbegin(); it != restyles_.rend(); ++it)
             doc_->putProperties(*it, true);
     }
+    std::int64_t bytes() const override {
+        std::int64_t n = 0;
+        for (const LayerPropsEdit& e : restyles_)
+            n += propsEditBytes(e);
+        return n;
+    }
 
 private:
     Document* doc_;
@@ -326,11 +372,11 @@ private:
 
 // A palette change, a remap or both (PLAN §8, Palettes): the palette before
 // and after, and each layer's cell delta in its own cells.
-class PaletteCommand : public QUndoCommand {
+class PaletteCommand : public UndoStep {
 public:
     PaletteCommand(Document* doc, const QString& text, std::optional<Palette> before, std::optional<Palette> after,
                    std::vector<std::pair<LayerId, CellEdit>> edits, std::vector<LayerPropsEdit> styles = {})
-        : QUndoCommand(text), doc_(doc), before_(before), after_(after), edits_(std::move(edits)),
+        : UndoStep(text), doc_(doc), before_(before), after_(after), edits_(std::move(edits)),
           styles_(std::move(styles)) {}
 
     void redo() override {
@@ -349,6 +395,14 @@ public:
         if (before_ != after_)
             doc_->applyPalette(before_);
     }
+    std::int64_t bytes() const override {
+        std::int64_t n = 0;
+        for (const auto& [id, e] : edits_)
+            n += editBytes(e);
+        for (const LayerPropsEdit& e : styles_)
+            n += propsEditBytes(e);
+        return n;
+    }
 
 private:
     Document* doc_;
@@ -362,12 +416,12 @@ private:
 // whole, so every layer's cells, offset and reference picture come back
 // exactly; redo works the step out again from it (bw::resizeCanvas is
 // deterministic), with the cell width it was first done at.
-class CanvasSizeCommand : public QUndoCommand {
+class CanvasSizeCommand : public UndoStep {
 public:
     CanvasSizeCommand(const QString& text, Document* doc, LayerStack before, int width, int height, CellShift shift,
                       int cellWidth, Selection selectionBefore, Selection selectionAfter, Cursor cursorBefore,
                       Cursor cursorAfter)
-        : QUndoCommand(text), doc_(doc), before_(std::move(before)), width_(width),
+        : UndoStep(text), doc_(doc), before_(std::move(before)), width_(width),
           height_(height), shift_(shift), cellWidth_(cellWidth), selectionBefore_(selectionBefore),
           selectionAfter_(selectionAfter), cursorBefore_(cursorBefore), cursorAfter_(cursorAfter) {}
 
@@ -376,6 +430,12 @@ public:
                               cursorAfter_);
     }
     void undo() override { doc_->applyCanvasSize(before_, selectionBefore_, cursorBefore_); }
+    std::int64_t bytes() const override {
+        std::int64_t n = 0;
+        for (const Layer& l : before_.layers())
+            n += layerBytes(l);
+        return n;
+    }
 
 private:
     Document* doc_;
@@ -389,8 +449,8 @@ private:
 
 Document::Document(QObject* parent) : QObject(parent), doc_(blank()) {
     resetLayers(LayerStack::fromCanvas(doc_.canvas));
-    connect(&undo_, &QUndoStack::cleanChanged, this, [this](bool clean) { setModified(!clean); });
-    connect(&undo_, &QUndoStack::indexChanged, this, [this] { ++undoMoves_; });
+    connect(&undo_, &UndoStack::cleanChanged, this, [this](bool clean) { setModified(!clean); });
+    connect(&undo_, &UndoStack::indexChanged, this, [this] { ++undoMoves_; });
 }
 
 bool Document::load(const QString& path, QString* error) {
@@ -1581,9 +1641,11 @@ bool Document::applyGeneratorRun(std::uint64_t serial, LayerId id, const std::op
         if (cells == c->generator()->cellsAfter)
             return true;
         const_cast<LayerPropsCommand*>(c)->setCellsAfter(cells);
-        // a save holding this step holds the cells it had before
+        // a save holding this step holds the cells it had before; check
+        // before re-measuring, which can drop steps and shift the indexes
         if (undo_.cleanIndex() > i)
             undo_.resetClean();
+        undo_.stepChanged(c);
         putGenerator(id, params, cells);
         return true;
     }

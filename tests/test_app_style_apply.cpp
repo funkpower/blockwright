@@ -41,7 +41,7 @@
 #include <QStandardItemModel>
 #include <QStatusBar>
 #include <QTemporaryDir>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <filesystem>
 #include <fstream>
@@ -624,8 +624,8 @@ TEST_CASE("an Alt-drag repaints the Text tool's marks only for the layer they ar
     // none from the drag's end.
     changed = 0;
     int told = 0;
-    QObject::connect(f.doc()->undoStack(), &QUndoStack::indexChanged, &f.w, [&] { ++told; });
-    QObject::connect(f.doc()->undoStack(), &QUndoStack::cleanChanged, &f.w, [&] { ++told; });
+    QObject::connect(f.doc()->undoStack(), &UndoStack::indexChanged, &f.w, [&] { ++told; });
+    QObject::connect(f.doc()->undoStack(), &UndoStack::cleanChanged, &f.w, [&] { ++told; });
     altMouse(v, QEvent::MouseButtonRelease, {30, 4});
     REQUIRE(layerOf(f.doc(), id).props.x == x + 20);
     REQUIRE(told > 0);
@@ -712,7 +712,7 @@ TEST_CASE("a dropped text layer emptied and left goes, with its steps and nothin
     Fixture f;
     const LayerId before = f.open(artLayer(LayerKind::Cells));
     const std::size_t layers = f.doc()->layers().size();
-    QUndoStack* undo = f.doc()->undoStack();
+    UndoStack* undo = f.doc()->undoStack();
     const int count = undo->count(), index = undo->index();
     const std::unique_ptr<QMimeData> mime = f.dragged(QStringLiteral("Neon"));
     REQUIRE(drop(f.w.canvasView(), mime.get(), {4, 2}));

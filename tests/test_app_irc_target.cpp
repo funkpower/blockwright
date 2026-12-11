@@ -31,7 +31,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QToolButton>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <string>

@@ -18,7 +18,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QMouseEvent>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <chrono>
 #include <cstdio>

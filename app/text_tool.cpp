@@ -9,7 +9,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QScopedValueRollback>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <climits>
@@ -326,8 +326,8 @@ void TextTool::activate(CanvasView* view) {
     if (!d)
         return;
     connections_ = {
-        connect(d->undoStack(), &QUndoStack::indexChanged, this, &TextTool::undoChanged),
-        connect(d->undoStack(), &QUndoStack::cleanChanged, this, &TextTool::undoChanged),
+        connect(d->undoStack(), &UndoStack::indexChanged, this, &TextTool::undoChanged),
+        connect(d->undoStack(), &UndoStack::cleanChanged, this, &TextTool::undoChanged),
         connect(d, &Document::layersChanged, this, &TextTool::layersChanged),
         connect(d, &Document::reset, this, &TextTool::documentReset),
         connect(d, &Document::activeLayerAboutToChange, this, &TextTool::activeAboutToChange),

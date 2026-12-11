@@ -759,13 +759,6 @@ void MainWindow::createActions() {
     a->setObjectName(QStringLiteral("redo"));
     a->setStatusTip(tr("Redo the last edit undone"));
     a->setShortcuts(standardKeys(a, QKeySequence::Redo));
-    // A snapshot redone into an .ans drops itself from the stack (#115), and
-    // Qt before 6.9 drops it without updating this action. Connected after
-    // the stack's own redo, this runs once the redo is done.
-    connect(a, &QAction::triggered, doc_.undoStack(), [s = doc_.undoStack()] {
-        emit s->canRedoChanged(s->canRedo());
-        emit s->redoTextChanged(s->redoText());
-    });
     edit->addAction(a);
     edit->addSeparator();
     // no shortcut: Ctrl+, (QKeySequence::Preferences) steps the glyph set

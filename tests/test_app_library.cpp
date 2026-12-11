@@ -63,7 +63,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QUndoStack>
+#include "undo_stack.h"
 #include <QUrl>
 
 #include <algorithm>
@@ -312,7 +312,7 @@ TEST_CASE("the user library is GenericDataLocation/Blockwright/library unless ov
 TEST_CASE("double-clicking a stamp floats it at the cursor in transparent mode until Enter") {
     Fixture f;
     CanvasView* v = f.w.canvasView();
-    QUndoStack* undo = f.w.document()->undoStack();
+    UndoStack* undo = f.w.document()->undoStack();
     write(f.w, 0, 1, QStringLiteral("abcdefgh"));
     const int edits = undo->count();
     CHECK(f.w.selectTool()->pasteMode() == PasteMode::Normal);
@@ -351,7 +351,7 @@ TEST_CASE("double-clicking a stamp floats it at the cursor in transparent mode u
 TEST_CASE("a stamp saved from a selection appears in the dock and drops onto the canvas as a movable float") {
     Fixture f;
     CanvasView* v = f.w.canvasView();
-    QUndoStack* undo = f.w.document()->undoStack();
+    UndoStack* undo = f.w.document()->undoStack();
     CHECK_FALSE(act(f.w, "saveToLibrary")->isEnabled());
 
     // A 3x1 part with a blank cell in the middle.
@@ -469,7 +469,7 @@ TEST_CASE("a stamp saved to the Library survives closing the window and places w
     REQUIRE(dock->shownNames().contains(QStringLiteral("Two Dots")));
     CHECK(dock->categories().contains(QStringLiteral("test")));
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     CHECK(at(w, 0, 0) == QLatin1Char(' '));  // a new window, a blank canvas
     write(w, 9, 5, QStringLiteral("ooooo"));
     const int edits = undo->count();

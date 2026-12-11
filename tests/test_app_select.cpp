@@ -33,7 +33,7 @@
 #include <QTemporaryDir>
 #include <string_view>
 #include <QTimer>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -122,7 +122,7 @@ TEST_CASE("the tool registry starts in keyboard mode and the Tools menu switches
 TEST_CASE("copy and paste float the cells; Enter stamps them as one undo step") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("ab"));
     const int typed = undo->count();
     CHECK_FALSE(act(w, "paste")->isEnabled());
@@ -173,7 +173,7 @@ TEST_CASE("paste works from keyboard mode and a click stamps it") {
 
 TEST_CASE("cut clears the selection as one undo step") {
     MainWindow w;
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("cut"));
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
@@ -215,7 +215,7 @@ TEST_CASE("dragging selects a rectangle and a click deselects") {
 TEST_CASE("the floating selection moves with arrows and Esc puts it back") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("ab"));
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
@@ -257,7 +257,7 @@ TEST_CASE("the floating selection moves with arrows and Esc puts it back") {
 TEST_CASE("dragging the selection moves its cells") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("mv"));
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
@@ -285,7 +285,7 @@ TEST_CASE("dragging the selection moves its cells") {
 TEST_CASE("Delete clears the selection, or the cell in keyboard mode") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("abcd"));
     const int typed = undo->count();
 
@@ -315,7 +315,7 @@ TEST_CASE("Delete clears the selection, or the cell in keyboard mode") {
 
 TEST_CASE("flips and rotations from the menu are one undo step each") {
     MainWindow w;
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QString::fromUtf8("▀▌/"));  // ▀▌/
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
@@ -351,7 +351,7 @@ TEST_CASE("flips and rotations from the menu are one undo step each") {
 
 TEST_CASE("a floating selection flips without an edit until stamped") {
     MainWindow w;
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("(]"));
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
@@ -402,7 +402,7 @@ TEST_CASE("the paste mode is chosen in the Selection menu") {
 TEST_CASE("mirror mode repeats typing at the mirrored column") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     QAction* mirror = act(w, "mirrorMode");
     CHECK_FALSE(mirror->isChecked());
     mirror->trigger();
@@ -646,7 +646,7 @@ TEST_CASE("undo under a floating selection drops it and leaves the undone cells"
     // over what the undo put back
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("A"));
     write(w, 0, 0, QStringLiteral("B"));
     act(w, "selectTool")->trigger();
@@ -672,7 +672,7 @@ TEST_CASE("undo under a floating selection drops it and leaves the undone cells"
 TEST_CASE("typing while a selection floats stamps it first") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     write(w, 0, 0, QStringLiteral("AB"));
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
@@ -931,7 +931,7 @@ TEST_CASE("the undo key during a selection drag ends the drag and undoes nothing
     MainWindow w;
     CanvasView* v = w.canvasView();
     write(w, 0, 0, QStringLiteral("A"));
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     const int typed = undo->count();
     act(w, "selectTool")->trigger();
     w.selectTool()->select({0, 0, 1, 1});

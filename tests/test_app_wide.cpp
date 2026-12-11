@@ -15,7 +15,7 @@
 #include <QApplication>
 #include <QMouseEvent>
 #include <QStatusBar>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 using namespace bw;
 

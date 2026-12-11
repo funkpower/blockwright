@@ -32,7 +32,7 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <filesystem>
 #include <fstream>
@@ -145,7 +145,7 @@ TEST_CASE("a selection saved as a frame style is picked in the Frame tool and dr
     t = frameTool(f.w);
     t->setPenColours(false);
     Document* doc = f.w.document();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     const Canvas before = doc->layerCanvas();
     const int edits = undo->count();
     drag(f.w.canvasView(), {10, 5}, {16, 8});

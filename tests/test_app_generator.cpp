@@ -66,7 +66,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QTreeWidget>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <functional>
 #include <memory>
@@ -2146,4 +2146,33 @@ TEST_CASE("a collection holds a smart prefab: add, filter, place without asking,
     REQUIRE(lib.dock->removeStamp(copy, &error, library::Removal::Delete));
     CHECK(lib.dock->grid()->count() == 0);
     CHECK(fs::exists(nightPath));
+}
+
+TEST_CASE("R709 a run landing that pushes the history over its budget leaves a document saved during its pause modified") {
+    BarsWindow o;
+    Document& d = *o.w.document();
+    Truster trust(QMessageBox::No);
+    std::vector<quint64> serials;
+    QObject::connect(&d, &Document::generatorRunWanted, [&](LayerId, quint64 s) { serials.push_back(s); });
+    const std::string dir = generator::directory(o.id);
+    REQUIRE(d.setGeneratorParam(o.id, "count", 4.0));
+    const std::optional<std::string> spec = d.keptFile(dir + "generator.json");
+    REQUIRE(d.applyGeneratorRun(serials[0], o.id, d.keptFile(dir + "params.json"), spec,
+                                generator::run(d.project(), o.id)));
+    REQUIRE(d.setGeneratorParam(o.id, "count", 8.0));
+    const std::optional<std::string> params8 = d.keptFile(dir + "params.json");
+    // a run whose cells are larger than the step held, so the step grows
+    Canvas eight(48, 8);
+    eight.at(0, 0).ch = Glyph(U'#');
+    // saved while the run for count 8 is in flight
+    REQUIRE(o.w.save());
+    REQUIRE_FALSE(d.isModified());
+    UndoStack* s = d.undoStack();
+    const int before = s->count();
+    s->setBudget(s->bytes());
+    REQUIRE(s->count() == before);
+    REQUIRE(d.applyGeneratorRun(serials[1], o.id, params8, spec, eight));
+    REQUIRE(s->count() < before);
+    CHECK(d.isModified());
+    CHECK_FALSE(s->isClean());
 }

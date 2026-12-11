@@ -28,7 +28,7 @@
 #include <QPaintEvent>
 #include <QPointingDevice>
 #include <QTabletEvent>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <cmath>

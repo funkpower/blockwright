@@ -19,7 +19,7 @@
 #include <QLabel>
 #include <QComboBox>
 #include <QMouseEvent>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 using namespace bw;
 

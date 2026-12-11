@@ -50,7 +50,7 @@
 #include <QTemporaryDir>
 #include <QToolButton>
 #include <QTreeWidget>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <cstdlib>
 #include <new>
@@ -798,7 +798,7 @@ TEST_CASE("a lossy XBIN save between a click and the edit's end leaves no empty 
     CHECK(d->layers().size() == layers);
     CHECK_FALSE(d->isModified());
     CHECK(d->ansi().sauce->letterSpacing() == 0);
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     CHECK(undo->count() == steps + 1);
     CHECK(undo->undoText() == QStringLiteral("Save as XBIN"));
     key(w.canvasView(), Qt::Key_Escape);
@@ -2138,7 +2138,7 @@ TEST_CASE("a window deleted with an edit in the Big colours box applies it while
     QObject::connect(d, &QObject::destroyed, &probe, [&] { probe.docGone = true; });
     const LayerId id = d->activeLayer();
     int applied = 0;
-    QObject::connect(d->undoStack(), &QUndoStack::indexChanged, &probe, [&] {
+    QObject::connect(d->undoStack(), &UndoStack::indexChanged, &probe, [&] {
         const Layer* l = d->layers().find(id);
         if (l && l->props.text && l->props.text->bigColours == std::vector<std::uint8_t>{4})
             ++applied;

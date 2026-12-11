@@ -29,7 +29,7 @@
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QScopedValueRollback>
-#include <QUndoStack>
+#include "undo_stack.h"
 #include <QWhatsThis>
 #include <QWindow>
 
@@ -316,7 +316,7 @@ CanvasView::CanvasView(Document* doc, CanvasRenderer* renderer, QWidget* parent)
     // Undo or redo of any command, a format change among them, and a format
     // change made any other way end a drag: what it shows was worked out
     // on the document before.
-    connect(doc_->undoStack(), &QUndoStack::indexChanged, this, [this] {
+    connect(doc_->undoStack(), &UndoStack::indexChanged, this, [this] {
         if (!ownEdit_)
             cancelDrag();
     });

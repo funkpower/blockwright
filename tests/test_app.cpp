@@ -34,7 +34,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
-#include <QUndoStack>
+#include "undo_stack.h"
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -600,7 +600,7 @@ int letterSpacing(MainWindow& w) {
 // After a save that dropped the 9 px as one step: clean, 8 px; undo is 9 px
 // and modified; redo is 8 px and clean again.
 void checkDropStep(MainWindow& w, int stepsBefore) {
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     CHECK(undo->count() == stepsBefore + 1);
     CHECK(undo->index() == undo->count());
     CHECK(undo->undoText() == QStringLiteral("Save as XBIN"));
@@ -627,7 +627,7 @@ TEST_CASE("undo then redo after an XBIN Save As that drops 9 px leaves it droppe
     REQUIRE(w.document()->path() == xb);
     checkDropStep(w, 1);
     // undoing the drop and the 9 px is the file as opened, not as saved
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     undo->undo();
     undo->undo();
     CHECK(undo->index() == 0);
@@ -695,7 +695,7 @@ TEST_CASE("a save that drops no SAUCE field adds no undo step") {
     MainWindow w;
     QString error;
     REQUIRE(w.openFile(qpath(bwtest::dataDir() / "golden" / "tux.ans"), &error));
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
 
     SECTION("an 8 px XBIN Save As") {
         REQUIRE(w.document()->setIce(!w.document()->ansi().ice));

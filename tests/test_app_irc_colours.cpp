@@ -23,7 +23,7 @@
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QTemporaryDir>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <string>
 

@@ -27,11 +27,11 @@
 #include "blockwright/project.h"
 #include "blockwright/selection.h"
 #include "blockwright/text.h"
+#include "undo_stack.h"
 
 #include <QObject>
 #include <QRegion>
 #include <QString>
-#include <QUndoStack>
 
 #include <cstdint>
 #include <functional>
@@ -267,7 +267,7 @@ public:
     FileForm form() const { return form_; }
     const ProjectExtras& extras() const { return extras_; }
     bool isModified() const { return modified_; }
-    QUndoStack* undoStack() { return &undo_; }
+    UndoStack* undoStack() { return &undo_; }
 
     DocumentFormat format() const { return {doc_.sauce, doc_.ice}; }
     // Pushes a format change as one undo command named `text`, which applies
@@ -402,7 +402,7 @@ public:
     // is locked\"…), or nothing when editable() is true.
     QString editProblem() const;
 
-    // The layer panel's changes, each one undo command (QUndoStack) that
+    // The layer panel's changes, each one undo command (UndoStack) that
     // applies it now; each emits commandAboutToPush, and then
     // layersAboutToChange before it is pushed.
     // A new layer is the canvas's size, all transparent, named "Layer N",
@@ -535,7 +535,7 @@ public:
     // one, even undone, holds the step's cells as they are): it is amended
     // so its cells after are `cells`, which become the layer's, and no step
     // is added (when they differ from what it had, a saved state that held
-    // the step is no longer clean: QUndoStack::resetClean). For serial 0,
+    // the step is no longer clean: UndoStack::resetClean). For serial 0,
     // `cells` other than the layer's are one undo command, "Run Generator",
     // unless the stack has moved since the run was asked for and has
     // something to redo: an edit undone while the run went, which pushing
@@ -742,7 +742,7 @@ private:
     ProjectExtras extras_;
     std::shared_ptr<const FontCatalogue> fontsFolder_;
     class FontScanner* fontScanner_ = nullptr;
-    QUndoStack undo_;
+    UndoStack undo_;
     // The marked cells count as lost (encode): from an open that marked
     // some until the next save, which leaves no blink of that file to lose.
     bool countLostBlink_ = false;

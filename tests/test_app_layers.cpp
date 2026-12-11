@@ -54,7 +54,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <filesystem>
 #include <limits>
@@ -422,7 +422,7 @@ TEST_CASE("adding, deleting and moving layers are undo steps", "[layers]") {
     MainWindow w;
     Document* doc = w.document();
     LayersDock* d = w.layersWidget();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     const LayerId bg = doc->activeLayer();
 
     act(w, QStringLiteral("newCellsLayer"))->trigger();
@@ -499,7 +499,7 @@ TEST_CASE("renaming, hiding and alpha-locking a layer in the dock are undo steps
     MainWindow w;
     Document* doc = w.document();
     LayersDock* d = w.layersWidget();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     typeAt(w, 0, 0, QLatin1Char('A'));
     act(w, QStringLiteral("newCellsLayer"))->trigger();
     const LayerId top = doc->activeLayer();
@@ -1668,7 +1668,7 @@ TEST_CASE("a window deleted with the Layers dock's rename editor open commits th
     QLineEdit* editor = typeInRenameEditor(*w, QStringLiteral("zz"));
     FocusOutProbe probe(editor, doc);
     int renamed = 0;
-    QObject::connect(doc->undoStack(), &QUndoStack::indexChanged, &probe, [&] {
+    QObject::connect(doc->undoStack(), &UndoStack::indexChanged, &probe, [&] {
         if (const Layer* l = doc->layers().find(id); l && l->props.name == "zz")
             ++renamed;
     });

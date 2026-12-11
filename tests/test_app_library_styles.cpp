@@ -16,7 +16,7 @@
 
 #include <QAction>
 #include <QFile>
-#include <QUndoStack>
+#include "undo_stack.h"
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>

@@ -23,7 +23,7 @@
 #include <QDockWidget>
 #include <QToolButton>
 #include <QRegion>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <climits>
@@ -179,7 +179,7 @@ TEST_CASE("every drawing tool is in the Tools menu with its shortcut") {
 TEST_CASE("half-block brush: a drag lands on release as one undo step") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     use(w, "halfBlock");
     v->setForeground(Red);
     v->setBackground(Blue);
@@ -253,7 +253,7 @@ TEST_CASE("mirror mode repeats what the drawing tools paint") {
 TEST_CASE("Esc, the undo key, undo and a tool switch end a drag") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     use(w, "halfBlock");
     v->setForeground(Red);
 
@@ -310,7 +310,7 @@ TEST_CASE("the undo key mid-drag cancels the drag through the real shortcut path
     MainWindow w;
     showActive(w);
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     use(w, "halfBlock");
     v->setForeground(Red);
     REQUIRE_FALSE(act(w, QStringLiteral("undo"))->isEnabled());
@@ -344,7 +344,7 @@ TEST_CASE("the undo key mid-drag cancels the drag through the real shortcut path
 TEST_CASE("a format change, or its undo or redo, ends a drag") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     QAction* ice = act(w, QStringLiteral("iceColours"));
     REQUIRE(ice->isChecked());
     use(w, "rectangle");

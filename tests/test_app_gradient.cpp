@@ -37,7 +37,7 @@
 #include <QSpinBox>
 #include <QStandardItemModel>
 #include <QToolButton>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <utility>

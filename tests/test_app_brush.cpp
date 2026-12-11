@@ -44,7 +44,7 @@
 #include <QStatusBar>
 #include <QTabletEvent>
 #include <QToolButton>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <map>
@@ -304,7 +304,7 @@ TEST_CASE("the brushes paint with the dock's size and tip") {
 TEST_CASE("ramp shade brush: left lightens along the dock's ramp, right darkens, one undo step a stroke") {
     MainWindow w;
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     auto* label = w.findChild<QLabel*>(QStringLiteral("toolStatusLabel"));
     REQUIRE(label);
     use(w, "rampShade");
@@ -369,7 +369,7 @@ TEST_CASE("the ramp shade brush refuses a Pixels layer and says why in the statu
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     auto* label = w.findChild<QLabel*>(QStringLiteral("toolStatusLabel"));
     REQUIRE(label);
     use(w, "rampShade");
@@ -417,7 +417,7 @@ TEST_CASE("the ramp shade brush shades a Text layer as it does a cells layer", "
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     use(w, "rampShade");
     doc->addLayer(LayerKind::Text);
     REQUIRE(doc->active()->props.kind == LayerKind::Text);
@@ -525,7 +525,7 @@ TEST_CASE("the shade brush, the glyph brush and the spray's stars refuse a Pixel
         MainWindow w;
         Document* doc = w.document();
         CanvasView* v = w.canvasView();
-        QUndoStack* undo = doc->undoStack();
+        UndoStack* undo = doc->undoStack();
         auto* label = w.findChild<QLabel*>(QStringLiteral("toolStatusLabel"));
         REQUIRE(label);
         w.toolOptions()->sizeBox()->setValue(9);
@@ -587,7 +587,7 @@ TEST_CASE("the glyph brush paints a Pixels layer with the glyphs it holds, as mi
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     auto* label = w.findChild<QLabel*>(QStringLiteral("toolStatusLabel"));
     REQUIRE(label);
     act(w, QStringLiteral("newPixelLayer"))->trigger();
@@ -678,7 +678,7 @@ TEST_CASE("a glyph the Pixels layer refuses, picked mid-drag, ends the glyph bru
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     auto* label = w.findChild<QLabel*>(QStringLiteral("toolStatusLabel"));
     REQUIRE(label);
     act(w, QStringLiteral("newPixelLayer"))->trigger();
@@ -732,7 +732,7 @@ TEST_CASE("a glyph picked mid-drag redoes the glyph brush's drag with it", "[lay
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     if (pixels)
         act(w, QStringLiteral("newPixelLayer"))->trigger();
     use(w, "glyph");
@@ -767,7 +767,7 @@ TEST_CASE("a switch to a Pixels layer mid-drag lands the glyph brush's drag firs
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     const LayerId cells = doc->activeLayer();
     act(w, QStringLiteral("newPixelLayer"))->trigger();
     const LayerId pixels = doc->activeLayer();
@@ -814,7 +814,7 @@ TEST_CASE("the glyph spray's refusal of a Pixels layer follows its kind", "[laye
     MainWindow w;
     Document* doc = w.document();
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     auto* label = w.findChild<QLabel*>(QStringLiteral("toolStatusLabel"));
     REQUIRE(label);
     w.toolOptions()->sizeBox()->setValue(9);
@@ -915,7 +915,7 @@ TEST_CASE("the outline writes no shade on a Pixels layer and its stroke lands as
 
     MainWindow w;
     Document* doc = w.document();
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     build(w, true);
     const int steps = undo->count();
     const CellEdit shown = press(w);

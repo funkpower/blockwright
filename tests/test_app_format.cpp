@@ -39,7 +39,7 @@
 #include <QTemporaryDir>
 #include <QTextCursor>
 #include <QTimer>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <functional>
 #include <map>
@@ -541,7 +541,7 @@ TEST_CASE("the save warning for blink lost on open follows the lost cell through
     REQUIRE(w.openFile(path, &error));
     Document* d = w.document();
     REQUIRE(d->encode().blinkDropped == 1);
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     const QString saved = tmp.filePath(QStringLiteral("saved.ans"));
     const auto blinksAt = [](const std::string& bytes, int x) {
         const Cell c = parseAnsi(bytes).canvas.at(x, 0);
@@ -758,7 +758,7 @@ TEST_CASE("two cells that lost their blink on open come back one at a time") {
     QTemporaryDir tmp;
     MainWindow w;
     Document* d = openIceOff(w, tmp, "pair.ans", "\x1b[0;5;31;44mAA\x1b[0;37;104mB");
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     const Cell original = drawn(U'A', Red, Blue, attr::Blink);
     CHECK(d->encode().blinkDropped == 2);
     put(d, 0, 0, original);
@@ -857,7 +857,7 @@ TEST_CASE("flipping a lost cell with its look-alike moves the claim and doesn't 
     QString error;
     const QString saved = tmp.filePath(QStringLiteral("saved.ans"));
     Document* d = openIceOff(w, tmp, "same.ans", "\x1b[0;5;31;44mA\x1b[0;31;44mA\x1b[0;37;104mB");
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     REQUIRE(d->encode().blinkDropped == 1);
     action(w, "selectTool")->trigger();
     w.selectTool()->select({0, 0, 2, 1});
@@ -914,7 +914,7 @@ TEST_CASE("colorizing a lost cell ends its claim as drawing the recoloured cell 
     QTemporaryDir tmp;
     MainWindow w;
     Document* d = openIceOff(w, tmp, "same.ans", "\x1b[0;5;31;44mA\x1b[0;31;44mA\x1b[0;37;104mB");
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     REQUIRE(d->encode().blinkDropped == 1);
 
     SECTION("the colorize brush") {
@@ -970,7 +970,7 @@ TEST_CASE("mirror mode keeps a symmetric pair of lost cells' claims through a pa
     const std::string lost = "\x1b[0;5;31;44mA";
     Document* d = openIceOff(w, tmp, "pair.ans",
                              lost + "\x1b[0;31;44mA\x1b[0;37;104mB\x1b[0m" + std::string(76, ' ') + lost);
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     REQUIRE(d->canvas().at(0, 0).lostBlink);
     REQUIRE(d->canvas().at(79, 0).lostBlink);
     REQUIRE(d->encode().blinkDropped == 2);
@@ -1053,7 +1053,7 @@ TEST_CASE("mirror mode flips a lost cell with its look-alike, and undo restores 
     QTemporaryDir tmp;
     MainWindow w;
     Document* d = openIceOff(w, tmp, "same.ans", "\x1b[0;5;31;44mA\x1b[0;31;44mA\x1b[0;37;104mB");
-    QUndoStack* undo = d->undoStack();
+    UndoStack* undo = d->undoStack();
     REQUIRE(d->encode().blinkDropped == 1);
     const Canvas before = d->canvas();
     action(w, "mirrorMode")->trigger();
@@ -1302,7 +1302,7 @@ TEST_CASE("the aspect-ratio flag and font name survive the toggles, the SAUCE di
     CHECK(back.sauce->letterSpacing() == 2);
 
     // each undo takes back one change
-    QUndoStack* st = w.document()->undoStack();
+    UndoStack* st = w.document()->undoStack();
     st->undo();
     CHECK(w.document()->ansi().sauce->author.empty());
     CHECK(w.document()->ansi().sauce->letterSpacing() == 2);

@@ -36,7 +36,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolTip>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <cmath>

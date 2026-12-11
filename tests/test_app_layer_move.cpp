@@ -20,7 +20,7 @@
 #include <QMouseEvent>
 #include <QStatusBar>
 #include <QTabletEvent>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 using namespace bw;
 
@@ -427,8 +427,8 @@ TEST_CASE("a window closed mid Alt-drag of a cell layer tears down cleanly", "[l
     int heard = 0;
     const auto count = [&heard] { ++heard; };
     QObject::connect(d, &Document::modifiedChanged, count);
-    QObject::connect(d->undoStack(), &QUndoStack::indexChanged, count);
-    QObject::connect(d->undoStack(), &QUndoStack::cleanChanged, count);
+    QObject::connect(d->undoStack(), &UndoStack::indexChanged, count);
+    QObject::connect(d->undoStack(), &UndoStack::cleanChanged, count);
     delete w;
     CHECK(heard == 0);
 }

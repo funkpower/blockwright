@@ -40,7 +40,7 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTimer>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <functional>
 #include <vector>

@@ -44,7 +44,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QTreeWidget>
-#include <QUndoStack>
+#include "undo_stack.h"
 #include <QWheelEvent>
 
 #include <algorithm>

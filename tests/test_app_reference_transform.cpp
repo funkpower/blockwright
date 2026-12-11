@@ -30,7 +30,7 @@
 #include <QStatusBar>
 #include <QTabletEvent>
 #include <QTemporaryDir>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <algorithm>
 #include <cmath>

@@ -51,7 +51,7 @@
 #include <QTextFragment>
 #include <QTextImageFormat>
 #include <QToolButton>
-#include <QUndoStack>
+#include "undo_stack.h"
 #include <QWhatsThis>
 
 #include <map>
@@ -521,7 +521,7 @@ TEST_CASE("Shift+F1 during a drag is the drag's: the drag isn't left stuck", "[h
     CanvasView* v = w.canvasView();
     v->setFocus();
     REQUIRE(QApplication::activeWindow() == &w);
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
 
     SECTION("a line drag ends with its release, and a later click lands no line from its press") {
         w.tools()->setActive(QStringLiteral("line"));
@@ -577,7 +577,7 @@ TEST_CASE("A stylus tap in What's This mode paints nothing and leaves the mode",
     REQUIRE(bwtest::showExposed(&w));
     w.tools()->setActive(QStringLiteral("halfBlock"));
     CanvasView* v = w.canvasView();
-    QUndoStack* undo = w.document()->undoStack();
+    UndoStack* undo = w.document()->undoStack();
     const QPointF at = cellAt(v, 2, 2);
     const auto tablet = [&](QEvent::Type type, Qt::MouseButtons held) {
         QTabletEvent e(type, bwtest::systemStylus(), at, v->mapToGlobal(at), held ? 1.0 : 0.0, 0, 0, 0, 0, 0,

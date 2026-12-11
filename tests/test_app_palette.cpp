@@ -35,7 +35,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QUndoStack>
+#include "undo_stack.h"
 
 #include <functional>
 
