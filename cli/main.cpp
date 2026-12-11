@@ -180,7 +180,7 @@ constexpr std::size_t kMaxFlatBytes = bw::project::kMaxEntryBytes;
 // losses warned of), IRC text with --from irc (its losses warned of), or a
 // project as its flattened composite.
 bw::AnsiDocument load(const std::string& path) {
-    if (bw::project::isProject(path))
+    if (bw::project::isProjectInput(path))
         return bw::project::toAnsi(loadProject(path));
     const std::string data = readFile(path, kMaxFlatBytes);
     if (data.empty())
@@ -308,7 +308,7 @@ int projectInfo(const std::string& path) {
 }
 
 int info(const std::string& path) {
-    if (bw::project::isProject(path))
+    if (bw::project::isProjectInput(path))
         return projectInfo(path);
     const bw::AnsiDocument doc = load(path);
     if (bw::micron::isPage(path)) {
@@ -562,7 +562,7 @@ void refuseInsideProject(const std::string& in, const std::string& out) {
 // file's are ANSI and 99).
 bw::project::Project asProject(const std::string& in, const std::string& out, bool allowLossy,
                                std::optional<bw::Target> target, std::optional<bw::IrcColours> colours) {
-    if (bw::project::isProject(in)) {
+    if (bw::project::isProjectInput(in)) {
         bw::project::Project p = loadProject(in);
         p.target = target.value_or(p.target);
         p.ircColours = colours.value_or(p.ircColours);
@@ -784,7 +784,7 @@ struct IrcSend {
 IrcSend ircSend(const std::string& in, const IrcArgs& args) {
     IrcSend s;
     std::optional<std::size_t> budget = args.budget;
-    if (bw::project::isProject(in)) {
+    if (bw::project::isProjectInput(in)) {
         const bw::project::Project p = loadProject(in);
         budget = budget.value_or(p.ircBudget.bytes);
         s.doc = sentDocument(p, args.colours.value_or(bw::sentIrcColours(p.target, p.ircColours)));
@@ -868,7 +868,7 @@ int exportIrc(const std::string& in, const std::string& out, const IrcArgs& args
 int exportMicron(const std::string& in, const std::string& out, const bw::micron::Options& opts) {
     refuseSameFile(in, out);
     bw::AnsiDocument doc;
-    if (bw::project::isProject(in)) {
+    if (bw::project::isProjectInput(in)) {
         doc = micronDocument(loadProject(in));
     } else {
         doc = load(in);
@@ -1003,7 +1003,7 @@ const char* const kForms[] = {"dome", "cylinder", "plane"};
 // the file is written either way.
 int shade(const std::string& in, const std::string& out, ShadeOptions o, const std::optional<std::string>& mask) {
     bw::AnsiDocument doc;
-    if (bw::project::isProject(in)) {
+    if (bw::project::isProjectInput(in)) {
         const bw::project::Project p = loadProject(in);
         bwcli::takeProjectLight(o, p);
         doc = bw::project::toAnsi(p);
@@ -1541,7 +1541,7 @@ int replay(const std::string& stepsPath, const ReplayArgs& a) {
 int lint(const std::string& in, bwcli::LintCliOptions o, std::optional<bw::Target> target,
          std::optional<bw::IrcColours> colours) {
     bw::AnsiDocument doc;
-    if (bw::project::isProject(in)) {
+    if (bw::project::isProjectInput(in)) {
         const bw::project::Project p = loadProject(in);
         o.target = target.value_or(p.target);
         o.colours = bw::sentIrcColours(o.target, colours.value_or(p.ircColours));

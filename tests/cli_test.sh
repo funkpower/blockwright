@@ -1138,6 +1138,19 @@ expect "a damaged project is an error, not an .ans" 1 'broken\.bwp: .*not a proj
 expect "a damaged project names its path once" 1 '^blockwright-cli: [^ ]*broken\.bwp: not a project zip \(' -- "$cli" info "$proj/broken.bwp"
 n=$("$cli" info "$proj/broken.bwp" 2>&1 | grep -o 'broken\.bwp' | wc -l)
 if [[ $n == 1 ]]; then ok "a damaged project's path appears once"; else bad "a damaged project's path appears $n times"; fi
+# a .bwp whose bytes aren't a zip is a damaged project too, as File > Open says (#715)
+head -c 200 /dev/zero | tr '\0' 'x' > "$proj/notzip.bwp"
+cp "$proj/notzip.bwp" "$proj/NOTZIP.BWP"
+for f in notzip.bwp NOTZIP.BWP; do
+  expect "info refuses a $f that isn't a zip" 1 'not a project zip' -- "$cli" info "$proj/$f"
+done
+expect "render refuses a .bwp that isn't a zip" 1 'notzip\.bwp: not a project zip' -- "$cli" render "$proj/notzip.bwp" "$proj/notzip.png"
+expect "convert refuses a .bwp that isn't a zip" 1 'notzip\.bwp: not a project zip' -- "$cli" convert "$proj/notzip.bwp" "$proj/notzip.ans"
+expect "lint refuses a .bwp that isn't a zip" 1 'notzip\.bwp: not a project zip' -- "$cli" lint "$proj/notzip.bwp"
+expect "export --irc refuses a .bwp that isn't a zip" 1 'notzip\.bwp: not a project zip' -- "$cli" export --irc "$proj/notzip.bwp" "$proj/notzip.txt"
+for f in notzip.png notzip.ans notzip.txt; do
+  if [[ -e $proj/$f ]]; then bad "a .bwp that isn't a zip wrote $f"; else ok "a .bwp that isn't a zip wrote no $f"; fi
+done
 # an .ans opens as the editor opens it: bright backgrounds turn iCE on, and blink is lost then
 expect "pack: blink lost on opening" 0 'warning: .*lossy\.ans: 1 blinking cell loses its blink' -- "$cli" pack "$tmp/lossy.ans" "$proj/lossy.bwp"
 "$cli" convert --allow-lossy "$tmp/lossy.ans" "$proj/lossy-direct.ans" 2> /dev/null

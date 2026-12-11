@@ -343,6 +343,13 @@ bool samePath(std::string_view a, std::string_view b);
 // path (which can't be opened) is not a project and is never waited on.
 bool isProject(const std::filesystem::path& path);
 
+// Whether a tool given `path` as input should read it as a project: isProject,
+// or a file named *.bwp (any case), which is a project whatever its bytes, so
+// one that is not a zip is reported as a damaged project (read says "not a
+// project zip") rather than read as art. The editor's File > Open decides the
+// same way.
+bool isProjectInput(const std::filesystem::path& path);
+
 // Reads a project from a zip file or a directory. Hidden entries in either
 // are skipped; in a directory, whatever they are (a link, a pipe, a
 // directory it can't open), and nothing under a hidden directory is looked

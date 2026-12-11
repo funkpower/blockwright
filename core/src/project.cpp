@@ -2698,6 +2698,18 @@ Project decode(const Entries& entries, ReadNotes* notes) {
     return p;
 }
 
+bool isProjectInput(const fs::path& path) {
+    if (isProject(path))
+        return true;
+    std::error_code ec;
+    if (fs::is_directory(path, ec))
+        return false;
+    std::string ext = path.extension().string();
+    for (char& c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".bwp";
+}
+
 bool isProject(const fs::path& path) {
     std::error_code ec;
     if (fs::is_directory(path, ec))
