@@ -1,14 +1,17 @@
 // IRC text from the canvas (irc.h).
 
+#include "portable_random.h"
 #include "util.h"
 
 #include "blockwright/cp437.h"
 #include "blockwright/irc.h"
+#include "blockwright/irc_read.h"
 #include "blockwright/irc_view.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <random>
 #include <tuple>
 
 using namespace bw;
@@ -290,4 +293,138 @@ TEST_CASE("golden pieces export byte for byte as golden-irc holds them") {
             CHECK(irc::joinLines(lines) == want);
         }
     }
+}
+
+namespace {
+
+// IRC text read and written again (#682).
+std::string readAndWrite(const std::string& line) {
+    return irc::joinLines(irc::exportCanvas(irc::readIrcText(line + "\n").canvas));
+}
+
+irc::MircCell mircCell(char32_t ch, std::uint8_t fg, std::uint8_t bg) {
+    irc::MircCell c;
+    c.ch = ch;
+    c.fg = fg;
+    c.bg = bg;
+    return c;
+}
+
+} // namespace
+
+TEST_CASE("an IRC line the encoder wrote reads back to cells that write it again", "[irc][read]") {
+    // A half block on a bright background, then one that keeps the
+    // foreground and changes the background, then a foreground change: the
+    // encoder breaks the first cell's tie by the way it is given the second,
+    // so the read has to turn the two together (#682).
+    SECTION("the issue's lines") {
+        const std::vector<std::vector<irc::MircCell>> rows{
+            {mircCell(U'▀', 1, 0), mircCell(U'▀', 1, 9), mircCell(U'▀', 2, 9)},
+            {mircCell(U'▄', 1, 0), mircCell(U'▄', 1, 9), mircCell(U'▄', 2, 9)},
+            {mircCell(U'▌', 1, 0), mircCell(U'▌', 1, 9), mircCell(U'▌', 2, 9)},
+            {mircCell(U'▌', 10, 11), mircCell(U'▄', 10, 12), mircCell(U'▀', 11, 12)},
+            {mircCell(U'▌', 15, 9), mircCell(U'▀', 15, 14), mircCell(U'▄', 6, 14)},
+            {mircCell(U'▌', 6, 0), mircCell(U'▌', 6, 4), mircCell(U'▐', 1, 4)},
+            {mircCell(U'▄', 7, 0), mircCell(U'▌', 7, 4), mircCell(U'▀', 0, 4)},
+            // the .ans way's nearest turn matches more bytes and leaves no
+            // way on: the read climbs again from the glyphs as written
+            {mircCell(U' ', 6, 9), mircCell(U'▀', 6, 9), mircCell(U'█', 2, 9), mircCell(U'▐', 9, 8),
+             mircCell(U'█', 13, 8), mircCell(U'▌', 6, 8), mircCell(U'▀', 5, 4), mircCell(U'█', 14, 4),
+             mircCell(U'x', 4, 2)},
+        };
+        const std::vector<std::string> want{
+            "\x03" "1,0▀\x03" "1,9▀\x03" "2▀",        "\x03" "1,0▄\x03" "1,9▄\x03" "2▄",
+            "\x03" "1,0▌\x03" "1,9▌\x03" "2▌",        "\x03" "10,11▌\x03" "10,12▄\x03" "11▀",
+            "\x03" "15,9▌\x03" "15,14▀\x03" "6▄",     "\x03" "6,0▌\x03" "6,4▌\x03" "1▐",
+            "\x03" "7,0▄\x03" "7,4▌\x03" "0▀",
+            "\x03" "6,9 ▀\x03" "2█\x03" "9,8▐\x03" "13█\x03" "6▌\x03" "5,4▀\x03" "14█\x03" "4,2x",
+        };
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            INFO("row " << i);
+            const std::string line = irc::encodeMircRow(rows[i]);
+            REQUIRE(line == want[i]);
+            CHECK(readAndWrite(line) == line + "\n");
+        }
+    }
+    SECTION("random rows of half blocks, spaces and full blocks") {
+        // fixed seed: the same rows every run
+        std::mt19937 rng(682);
+        const auto pick = [&](int lo, int hi) { return bwtest::uniformInt(rng, lo, hi); };
+        const char32_t glyphs[] = {U'▀', U'▄', U'▌', U'▐', U' ', U'█'};
+        int failed = 0;
+        std::string first;
+        for (int n = 0; n < 600; ++n) {
+            const int width = n < 300 ? 1 + n % 6 : 80;
+            std::vector<irc::MircCell> row;
+            for (int x = 0; x < width; ++x)
+                {
+                const char32_t ch = glyphs[pick(0, 5)];
+                const auto fg = std::uint8_t(pick(0, 15));
+                row.push_back(mircCell(ch, fg, std::uint8_t(pick(0, 15))));
+            }
+            // a last cell no margin rule touches
+            row.push_back(mircCell(U'x', 4, 2));
+            const std::string line = irc::encodeMircRow(row);
+            if (readAndWrite(line) != line + "\n" && failed++ == 0)
+                first = line;
+        }
+        INFO("first line that came back changed: " << first);
+        CHECK(failed == 0);
+    }
+}
+
+TEST_CASE("a line that already read back keeps the .ans way where it can", "[irc][read]") {
+    // ^C9,7▐ ^C1▀ ^C9,2█ ^C13▌ ^C7█ ^C4x: the encoder's line for cells with no
+    // bright background; read on main, no cell has one.
+    const std::string line = "\x03" "9,7▐\x03" "1▀\x03" "9,2█\x03" "13▌\x03" "7█\x03" "4x";
+    const auto doc = irc::readIrcText(line + "\n");
+    CHECK(irc::joinLines(irc::exportCanvas(doc.canvas)) == line + "\n");
+    for (int x = 0; x < doc.canvas.width(); ++x) {
+        INFO("cell " << x);
+        CHECK(doc.canvas.at(x, 0).bg.paletteIndex() < 8);
+    }
+}
+
+TEST_CASE("a matched line keeps no bright background it doesn't need", "[irc][read]") {
+    // Each half block read on a bright background with a low foreground,
+    // turned alone back the .ans way: if the line still writes the same,
+    // the bright background wasn't needed. Rows of 80 cells, as art is.
+    std::mt19937 rng(694);
+    const auto pick = [&](int lo, int hi) { return bwtest::uniformInt(rng, lo, hi); };
+    const char32_t glyphs[] = {U'▀', U'▄', U'▌', U'▐', U' ', U'█'};
+    const auto low = [](const Color& c) { return c.isIndexed() && c.index < 8; };
+    int unneeded = 0, matched = 0;
+    std::string first;
+    for (int n = 0; n < 300; ++n) {
+        std::vector<irc::MircCell> row;
+        // half blocks only in 4 colours every other row: more ties to break
+        const bool few = n % 2 == 1;
+        for (int x = 0; x < 80; ++x) {
+            const char32_t ch = glyphs[pick(0, few ? 3 : 5)];
+            const auto fg = std::uint8_t(pick(0, few ? 3 : 15));
+            row.push_back(mircCell(ch, fg, std::uint8_t(pick(0, few ? 3 : 15))));
+        }
+        row.push_back(mircCell(U'x', 4, 2));
+        const std::string line = irc::encodeMircRow(row);
+        auto doc = irc::readIrcText(line + "\n");
+        if (irc::joinLines(irc::exportCanvas(doc.canvas)) != line + "\n")
+            continue;
+        ++matched;
+        for (int x = 0; x < doc.canvas.width(); ++x) {
+            Cell& c = doc.canvas.at(x, 0);
+            const char32_t ch = c.ch.codePointOr(0);
+            const char32_t other = ch == U'▀' ? U'▄' : ch == U'▄' ? U'▀' : ch == U'▌' ? U'▐' : ch == U'▐' ? U'▌' : 0;
+            if (!other || low(c.bg) || !low(c.fg))
+                continue;
+            const Cell read = c;
+            c.ch = Glyph(other);
+            std::swap(c.fg, c.bg);
+            if (irc::joinLines(irc::exportCanvas(doc.canvas)) == line + "\n" && unneeded++ == 0)
+                first = line + " cell " + std::to_string(x);
+            c = read;
+        }
+    }
+    CHECK(matched == 300);
+    INFO("first: " << first);
+    CHECK(unneeded == 0);
 }

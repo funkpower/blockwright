@@ -131,8 +131,9 @@ std::size_t common(std::string_view a, std::string_view b) {
     return i;
 }
 
-// How many lines' encodings a row may try in settle(): a line the encoder
-// wrote is found in a few, and one it didn't stops at its first.
+// How many lines' encodings a row may try in each climb of settle(): a
+// line the encoder wrote is found in a few, and one it didn't stops at its
+// first.
 constexpr int kSettleTries = 64;
 
 // The bytes of a line scan() first reads: far more than kMaxColumns cells
@@ -158,6 +159,7 @@ void settle(std::vector<Cell>& row, std::string_view line, const std::vector<Sho
         if (otherHalf(c.ch) && !(c.attrs & attr::Formatting))
             halves.push_back(x);
     }
+    const std::vector<Cell> asWritten = row;
     const auto ansWay = [&row, &halves]() {
         for (std::size_t x : halves)
             if (!low(row[x].bg) && low(row[x].fg))
@@ -174,67 +176,129 @@ void settle(std::vector<Cell>& row, std::string_view line, const std::vector<Sho
         budget -= row.size();
         return encodeMircLine(mircRow(row)).text;
     };
-    const std::optional<std::string> out = encode();
-    // the encoder writes no line of another length for the same cells
-    if (!out || out->size() != line.size())
-        return;
-    std::size_t match = common(*out, line);
-    int tries = kSettleTries;
-    while (match < line.size() && tries > 0) {
-        // the cell the first wrong byte belongs to, and the half blocks
-        // nearest it first: a code looks at the cells after it
-        std::size_t at = 0;
-        while (at + 1 < shown.size() && shown[at].end <= match)
-            ++at;
-        // A run of adjacent half blocks alike in glyph and colours turns
-        // as one first: the encoder writes such a run as one, so turning
-        // one of its cells alone makes the line longer and never matches.
-        // Then each cell of a longer run alone, as it was before.
-        std::vector<std::pair<std::size_t, std::size_t>> units;  // [first, last]
-        for (std::size_t i = 0; i < halves.size();) {
-            std::size_t j = i;
-            while (j + 1 < halves.size() && halves[j + 1] == halves[j] + 1 && row[halves[j + 1]] == row[halves[i]])
-                ++j;
-            units.emplace_back(halves[i], halves[j]);
-            if (j > i)
-                for (std::size_t k = i; k <= j; ++k)
-                    units.emplace_back(halves[k], halves[k]);
-            i = j + 1;
-        }
-        std::stable_sort(units.begin(), units.end(), [at](const auto& a, const auto& b) {
-            const auto d = [at](const std::pair<std::size_t, std::size_t>& u) {
-                return at < u.first ? u.first - at : at > u.second ? at - u.second : std::size_t(0);
-            };
-            return d(a) < d(b);
-        });
-        const auto turnUnit = [&row](std::pair<std::size_t, std::size_t> u) {
-            for (std::size_t x = u.first; x <= u.second; ++x)
+    using Span = std::pair<std::size_t, std::size_t>;  // [first, last]
+    // A unit is the half blocks turned together in one try.
+    using Unit = std::vector<Span>;
+    const auto turnUnit = [&row](const Unit& u) {
+        for (const Span& s : u)
+            for (std::size_t x = s.first; x <= s.second; ++x)
                 turn(row[x]);
-        };
-        bool better = false;
-        for (const auto& u : units) {
-            if (tries-- <= 0)
-                break;
-            turnUnit(u);
-            const std::optional<std::string> next = encode();
-            if (!next) {
+    };
+    enum class Climb { Matched, Stuck, Spent };
+    // Turn one unit at a time, keeping a turn only when the line encodes
+    // to more of `line`'s leading bytes, until it matches, no unit comes
+    // closer or the tries run out.
+    const auto climb = [&]() -> Climb {
+        const std::optional<std::string> out = encode();
+        if (!out)
+            return Climb::Spent;
+        // the encoder writes no line of another length for the same cells
+        if (out->size() != line.size())
+            return Climb::Stuck;
+        std::size_t match = common(*out, line);
+        int tries = kSettleTries;
+        while (match < line.size() && tries > 0) {
+            // the cell the first wrong byte belongs to, and the half blocks
+            // nearest it first: a code looks at the cells after it
+            std::size_t at = 0;
+            while (at + 1 < shown.size() && shown[at].end <= match)
+                ++at;
+            // A run of adjacent half blocks alike in glyph and colours
+            // turns as one: the encoder writes such a run as one, so
+            // turning one of its cells alone makes the line longer and
+            // never matches. Each cell of a longer run is tried alone too.
+            // And a run turns together with the next to its right: the
+            // encoder breaks a tie on a cell by the way it is given the
+            // cells after it, so one cell's way can hang on its
+            // neighbour's, and neither turned alone comes closer (#682).
+            std::vector<Span> runs;
+            std::vector<Unit> units;
+            for (std::size_t i = 0; i < halves.size();) {
+                std::size_t j = i;
+                while (j + 1 < halves.size() && halves[j + 1] == halves[j] + 1 &&
+                       row[halves[j + 1]] == row[halves[i]])
+                    ++j;
+                runs.emplace_back(halves[i], halves[j]);
+                units.push_back({runs.back()});
+                if (j > i)
+                    for (std::size_t k = i; k <= j; ++k)
+                        units.push_back({{halves[k], halves[k]}});
+                i = j + 1;
+            }
+            for (std::size_t k = 0; k + 1 < runs.size(); ++k)
+                units.push_back({runs[k], runs[k + 1]});
+            // nearest first, and a unit alone before a pair as near
+            const auto rank = [at](const Unit& u) {
+                const std::size_t first = u.front().first, last = u.back().second;
+                return std::pair(at < first ? first - at : at > last ? at - last : std::size_t(0), u.size());
+            };
+            std::stable_sort(units.begin(), units.end(),
+                             [&rank](const Unit& a, const Unit& b) { return rank(a) < rank(b); });
+            bool better = false;
+            for (const Unit& u : units) {
+                if (tries-- <= 0)
+                    break;
                 turnUnit(u);
-                ansWay();
-                return;
+                const std::optional<std::string> next = encode();
+                if (!next) {
+                    turnUnit(u);
+                    return Climb::Spent;
+                }
+                const std::size_t m = next->size() == line.size() ? common(*next, line) : 0;
+                if (m > match) {
+                    match = m;
+                    better = true;
+                    break;
+                }
+                turnUnit(u);
             }
-            const std::size_t m = next->size() == line.size() ? common(*next, line) : 0;
-            if (m > match) {
-                match = m;
-                better = true;
+            if (!better)
                 break;
-            }
-            turnUnit(u);
         }
-        if (!better)
-            break;
+        return match == line.size() ? Climb::Matched : Climb::Stuck;
+    };
+    Climb result = climb();
+    // A climb from the .ans way can take a turn that matches more bytes
+    // and leaves no way on to the line. The line's own glyphs, as the
+    // encoder wrote them, are most often that line already, or a few turns
+    // from it: climb again from there.
+    if (result == Climb::Stuck) {
+        for (std::size_t x : halves)
+            row[x] = asWritten[x];
+        result = climb();
     }
-    if (match < line.size())
+    if (result != Climb::Matched) {
         ansWay();
+        return;
+    }
+    // A climb keeps a turn that matches more bytes, and a pair can turn a
+    // cell that didn't need turning, or a later turn make an earlier one
+    // unneeded. So from the right, each half block the match left on a
+    // bright background the .ans way would give a low one goes back the
+    // .ans way when the line still encodes to `line`: a run of them alike
+    // as one, then each of its cells, one try each from the same budget.
+    const auto turnBack = [&](const Unit& u) {
+        turnUnit(u);
+        const std::optional<std::string> next = encode();
+        if (next && *next == line)
+            return true;
+        turnUnit(u);
+        return false;
+    };
+    for (std::size_t i = halves.size(); i-- > 0;) {
+        const Cell& c = row[halves[i]];
+        if (low(c.bg) || !low(c.fg))
+            continue;
+        std::size_t first = i;
+        while (first > 0 && halves[first - 1] + 1 == halves[first] && row[halves[first - 1]] == c)
+            --first;
+        const std::size_t last = i;
+        i = first;
+        if (turnBack({{halves[first], halves[last]}}) || first == last)
+            continue;
+        for (std::size_t k = last + 1; k-- > first;)
+            turnBack({{halves[k], halves[k]}});
+    }
 }
 
 // The row's margin kept. The encoder drops a row's trailing black spaces,

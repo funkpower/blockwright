@@ -254,10 +254,18 @@ TEST_CASE("a line the search can't match keeps every half block the .ans way", "
             for (int x = 1; x < 64; x += 2)
                 CHECK(doc.canvas.at(x, y) == cell(U'▐', dark, grey));
         }
-        // the lines the encoder wrote keep their bright background and write again
+        // the lines the encoder wrote write again, each keeping the one bright
+        // background it needs: the run's last cell, by whose way the encoder
+        // writes the run (the others go back the .ans way)
         CHECK(out[1] == written);
         CHECK(out[4] == written);
-        CHECK(brightBackgrounds(doc.canvas) == 8);
+        CHECK(brightBackgrounds(doc.canvas) == 2);
+        for (int y : {1, 4}) {
+            INFO("line " << y);
+            CHECK(doc.canvas.at(4, y) == cell(U'▌', grey, dark));
+            for (int x = 1; x < 4; ++x)
+                CHECK(doc.canvas.at(x, y) == cell(U'▐', dark, grey));
+        }
     }
 }
 
