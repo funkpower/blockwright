@@ -35,7 +35,7 @@ NewSceneDialog::NewSceneDialog(QWidget* parent) : QDialog(parent) {
     width_->setObjectName(QStringLiteral("newSceneWidth"));
     width_->addItem(tr("80 columns"), 80);
     width_->addItem(tr("120 columns"), 120);
-    auto* widthLabel = new QLabel(tr("&Width:"));
+    auto* widthLabel = new QLabel(tr("Wi&dth:"));
     widthLabel->setBuddy(width_);
     form->addRow(widthLabel, width_);
 
@@ -62,11 +62,14 @@ NewSceneDialog::NewSceneDialog(QWidget* parent) : QDialog(parent) {
     };
     sky_ = band("newSceneSky", tr("&Sky"));
     sunMoon_ = band("newSceneSunMoon", tr("Sun or &moon"));
-    stars_ = band("newSceneStars", tr("S&tars"));
+    stars_ = band("newSceneStars", tr("St&ars"));
     mountains_ = band("newSceneMountains", tr("Mo&untains"));
     treeLines_ = band("newSceneTreeLines", tr("Tree &lines (far, mid and near)"));
     ground_ = band("newSceneGround", tr("&Ground"));
     water_ = band("newSceneWater", tr("&Water"));
+    fire_ = band("newSceneFire", tr("&Fire"));
+    smoke_ = band("newSceneSmoke", tr("Smo&ke"));
+    figures_ = band("newSceneFigures", tr("Standing f&igures"));
 
     buttons_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     layout->addWidget(buttons_);
@@ -81,6 +84,10 @@ NewSceneDialog::NewSceneDialog(QWidget* parent) : QDialog(parent) {
     treeLines_->setChecked(bands.treeLines);
     ground_->setChecked(bands.ground);
     water_->setChecked(bands.water);
+    smoke_->setChecked(bands.smoke);
+    fire_->setChecked(bands.fire);
+    figures_->setChecked(bands.figures);
+    figuresWanted_ = bands.figures;
     rowsChanged();
 
     connect(time_, &QComboBox::currentIndexChanged, this, &NewSceneDialog::timeChanged);
@@ -89,8 +96,12 @@ NewSceneDialog::NewSceneDialog(QWidget* parent) : QDialog(parent) {
         if (!settingHorizon_)
             horizonSet_ = true;
     });
-    for (QCheckBox* box : {sky_, sunMoon_, stars_, mountains_, treeLines_, ground_, water_})
+    for (QCheckBox* box : {sky_, sunMoon_, stars_, mountains_, treeLines_, ground_, water_, smoke_, fire_, figures_})
         connect(box, &QCheckBox::toggled, this, &NewSceneDialog::refresh);
+    connect(figures_, &QCheckBox::toggled, this, [this](bool on) {
+        if (figures_->isEnabled())
+            figuresWanted_ = on;
+    });
     refresh();
 }
 
@@ -106,7 +117,10 @@ sceneStarter::Options NewSceneDialog::options() const {
                .mountains = mountains_->isChecked(),
                .treeLines = treeLines_->isChecked(),
                .ground = ground_->isChecked(),
-               .water = water_->isChecked()};
+               .water = water_->isChecked(),
+               .smoke = smoke_->isChecked(),
+               .fire = fire_->isChecked(),
+               .figures = figures_->isChecked()};
     return o;
 }
 
@@ -122,12 +136,22 @@ void NewSceneDialog::rowsChanged() {
     if (!horizonSet_)
         horizon_->setValue(sceneStarter::defaultHorizon(rows));
     settingHorizon_ = false;
+
+    // The starter refuses figures under 7 rows; don't offer them, so the
+    // refusal can't come after a save prompt. The user's tick comes back at 7
+    // rows: typing 40 passes through 4, and an arrow can step down and back.
+    // Disable before unticking, so the forced untick isn't taken as the user's.
+    const bool fits = rows >= 7;
+    figures_->setEnabled(fits);
+    figures_->setChecked(fits && figuresWanted_);
+    figures_->setToolTip(fits ? QString() : tr("The standing figures need 7 rows"));
 }
 
 void NewSceneDialog::refresh() {
     // OK needs a band to build.
     const bool any = sky_->isChecked() || sunMoon_->isChecked() || stars_->isChecked() || mountains_->isChecked() ||
-                     treeLines_->isChecked() || ground_->isChecked() || water_->isChecked();
+                     treeLines_->isChecked() || ground_->isChecked() || water_->isChecked() || smoke_->isChecked() ||
+                     fire_->isChecked() || figures_->isChecked();
     buttons_->button(QDialogButtonBox::Ok)->setEnabled(any);
 }
 

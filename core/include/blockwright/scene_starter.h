@@ -22,6 +22,18 @@
 //   Ground           ground      rows H to R-1
 //   Water            water       rows H to R-1, or the lower half of them
 //                                when Ground is there too
+//   Fire             fire        20 columns (W/2 at most) by 10 rows (fewer
+//                                at the top of a short canvas), centred on
+//                                column W/3, its bottom row in the middle of
+//                                the rows below H
+//   Smoke            smoke       12 rows, W/4 columns (24 at most), centred on
+//                                column W/3, its bottom row H, or the row above
+//                                Fire's flames when Fire is on
+//   Figures          figures     3 figures at scale 2 (scale 1 under 14 rows,
+//                                none under 7), 7 rows a scale high, on the
+//                                canvas's last row
+// Smoke, fire and figures are off by default and take the prefabs' other
+// defaults (ramps, drift, colour 8) with seed 1, as every band's seed is.
 //
 // Time of day sets the sky's `time` and ramp (dawn and dusk sunset, day and
 // night sea), the body (a sun at dawn, day and dusk, a moon at night, lit
@@ -59,6 +71,10 @@ struct Bands {
     bool treeLines = true;  // the far, mid and near layers
     bool ground = true;
     bool water = true;
+    // Off by default, so a starter's output is unchanged unless one is on.
+    bool smoke = false;
+    bool fire = false;
+    bool figures = false;
 
     bool operator==(const Bands&) const = default;
 };

@@ -36,7 +36,8 @@ void check(const Options& o) {
     if (o.horizon < 1 || o.horizon > o.rows - 1)
         throw SceneStarterError("the horizon row is " + num(o.horizon) + ", not 1 to " + num(o.rows - 1));
     const Bands& b = o.bands;
-    if (!(b.sky || b.sunMoon || b.stars || b.mountains || b.treeLines || b.ground || b.water))
+    if (!(b.sky || b.sunMoon || b.stars || b.mountains || b.treeLines || b.ground || b.water ||
+          b.smoke || b.fire || b.figures))
         throw SceneStarterError("no band is chosen");
 }
 
@@ -116,6 +117,35 @@ std::vector<Band> bands(const Options& o) {
         const int h = o.bands.ground ? std::max(1, below / 2) : below;
         out.push_back({"Water", "water", {0, rows - h, w, h},
                        object({{"ramp", str("sea")}, {"ripples", "12"}, {"seed", "1"}})});
+    }
+
+    // Fire, smoke and figures stand in the scene's foreground: on the ground
+    // when there is any, on the rows below the horizon either way. Their
+    // parameters are the prefabs' defaults, shrunk to fit the canvas.
+    const int fireX = w / 3;
+    int smokeBottom = std::min(hz, rows - 1);  // the last row the plume may use
+    if (o.bands.fire) {
+        const int bottom = std::min(rows - 1, hz + below / 2);
+        const int fw = std::min(20, w / 2), fh = std::min(10, bottom + 1);
+        out.push_back({"Fire", "fire", {fireX - fw / 2, bottom + 1 - fh, fw, fh},
+                       object({{"width", num(fw)}, {"height", num(fh)}, {"ramp", str("fire")}, {"seed", "1"}})});
+        smokeBottom = std::max(0, bottom - fh);  // on top of the flames
+    }
+    if (o.bands.smoke) {
+        const int sh = std::min(12, smokeBottom + 1);
+        const int sw = std::min(w / 4, 24);
+        out.push_back({"Smoke", "smoke", {fireX - sw / 2, smokeBottom + 1 - sh, sw, sh},
+                       object({{"height", num(sh)}, {"drift", "25"}, {"ramp", str("steel")}, {"seed", "1"}})});
+    }
+    if (o.bands.figures) {
+        // Each figure is 7 rows by 7 columns at scale 1; the default scale 2
+        // when the canvas has 14 rows, else 1.
+        const int scale = rows >= 14 ? 2 : 1;
+        const int fh = 7 * scale;
+        if (rows < fh)
+            throw SceneStarterError("the standing figures need " + num(fh) + " rows, the canvas has " + num(rows));
+        out.push_back({"Figures", "figures", {0, rows - fh, w, fh},
+                       object({{"count", "3"}, {"scale", num(scale)}, {"colour", "8"}, {"seed", "1"}})});
     }
     return out;
 }

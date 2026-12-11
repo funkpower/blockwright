@@ -36,6 +36,9 @@ public:
     QCheckBox* treeLinesCheck() const { return treeLines_; }
     QCheckBox* groundCheck() const { return ground_; }
     QCheckBox* waterCheck() const { return water_; }
+    QCheckBox* smokeCheck() const { return smoke_; }
+    QCheckBox* fireCheck() const { return fire_; }
+    QCheckBox* figuresCheck() const { return figures_; }
     QDialogButtonBox* buttons() const { return buttons_; }
 
 private:
@@ -54,9 +57,14 @@ private:
     QCheckBox* treeLines_ = nullptr;
     QCheckBox* ground_ = nullptr;
     QCheckBox* water_ = nullptr;
+    QCheckBox* smoke_ = nullptr;
+    QCheckBox* fire_ = nullptr;
+    QCheckBox* figures_ = nullptr;
     QDialogButtonBox* buttons_ = nullptr;
     // The horizon follows the rows until the user sets it.
     bool horizonSet_ = false;
+    // The user's Standing figures tick, kept while the rows are too few for it.
+    bool figuresWanted_ = false;
     bool settingHorizon_ = false;
 };
 

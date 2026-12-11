@@ -3,6 +3,7 @@
 // a generator runs. main() is in test_app.cpp.
 
 #include "util.h"
+#include "system_input.h"
 
 #include "document.h"
 #include "generator_form.h"
@@ -24,8 +25,11 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QAbstractButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QKeySequence>
+#include <QLabel>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QMenu>
@@ -169,6 +173,70 @@ TEST_CASE("the dialog starts at a night scene and follows the rows and the time 
     CHECK_FALSE(d.buttons()->button(QDialogButtonBox::Ok)->isEnabled());
     d.waterCheck()->setChecked(true);
     CHECK(d.buttons()->button(QDialogButtonBox::Ok)->isEnabled());
+    d.waterCheck()->setChecked(false);
+    CHECK_FALSE(d.buttons()->button(QDialogButtonBox::Ok)->isEnabled());
+    // smoke, fire and figures are off to start with, and each alone is a scene
+    CHECK_FALSE(d.smokeCheck()->isChecked());
+    CHECK_FALSE(d.fireCheck()->isChecked());
+    CHECK_FALSE(d.figuresCheck()->isChecked());
+    for (QCheckBox* c : {d.smokeCheck(), d.fireCheck(), d.figuresCheck()}) {
+        c->setChecked(true);
+        CHECK(d.buttons()->button(QDialogButtonBox::Ok)->isEnabled());
+        c->setChecked(false);
+    }
+    d.fireCheck()->setChecked(true);
+    CHECK(d.options().bands.fire);
+    CHECK_FALSE(d.options().bands.smoke);
+    CHECK_FALSE(d.options().bands.figures);
+}
+
+TEST_CASE("the band boxes' mnemonics each toggle their own box", "[new-scene]") {
+    NewSceneDialog d;
+    REQUIRE(bwtest::showExposed(&d));
+    auto press = [&](int k) {
+        bwtest::systemKey(&d, k, Qt::AltModifier);
+        QElapsedTimer t; t.start();  // QAbstractButton::animateClick toggles after 100 ms
+        while (t.elapsed() < 300) QApplication::processEvents(QEventLoop::AllEvents, 20);
+    };
+    const bool sun = d.sunMoonCheck()->isChecked(), ground = d.groundCheck()->isChecked();
+    press(Qt::Key_M); CHECK(d.sunMoonCheck()->isChecked() != sun);
+    press(Qt::Key_G); CHECK(d.groundCheck()->isChecked() != ground);
+    press(Qt::Key_K); CHECK(d.smokeCheck()->isChecked());
+    press(Qt::Key_I); CHECK(d.figuresCheck()->isChecked());
+    press(Qt::Key_F); CHECK(d.fireCheck()->isChecked());
+}
+
+TEST_CASE("no two controls in the dialog share a mnemonic", "[new-scene]") {
+    NewSceneDialog d;
+    std::vector<QString> texts;
+    for (QLabel* l : d.findChildren<QLabel*>())
+        if (l->buddy()) texts.push_back(l->text());
+    for (QAbstractButton* b : d.findChildren<QAbstractButton*>()) texts.push_back(b->text());
+    QStringList seen;
+    for (const QString& t : texts) {
+        const QKeySequence m = QKeySequence::mnemonic(t);
+        if (m.isEmpty()) continue;
+        const QString key = m.toString();
+        INFO(t.toStdString() << " -> " << key.toStdString());
+        CHECK_FALSE(seen.contains(key));
+        seen << key;
+    }
+    CHECK(seen.size() >= 14);
+}
+
+TEST_CASE("under 7 rows the Standing figures box is off, disabled and says why", "[new-scene]") {
+    NewSceneDialog d;
+    d.figuresCheck()->setChecked(true);
+    d.rowsBox()->setValue(10);
+    CHECK(d.figuresCheck()->isEnabled());
+    CHECK(d.figuresCheck()->toolTip().isEmpty());
+    d.rowsBox()->setValue(6);
+    CHECK_FALSE(d.figuresCheck()->isEnabled());
+    CHECK_FALSE(d.figuresCheck()->isChecked());
+    CHECK_FALSE(d.options().bands.figures);
+    CHECK(d.figuresCheck()->toolTip().contains("7 rows"));
+    d.rowsBox()->setValue(7);
+    CHECK(d.figuresCheck()->isEnabled());
 }
 
 TEST_CASE("OK opens an untitled, unmodified scene of generator layers and asks nothing", "[new-scene]") {
@@ -460,6 +528,44 @@ TEST_CASE("the New from Scene warning follows the meter's Fit, as Export does", 
     QString error;
     CHECK(w.exportIrcText(dir.filePath(QStringLiteral("a.txt")), &error, false));
     CHECK_FALSE(w.statusBar()->currentMessage().contains(QStringLiteral("over the")));
+}
+
+TEST_CASE("typing a row count keeps the Standing figures tick", "[new-scene]") {
+    NewSceneDialog d;
+    REQUIRE(bwtest::showExposed(&d));
+    d.figuresCheck()->setChecked(true);
+    d.rowsBox()->setFocus();
+    QApplication::processEvents();
+    d.rowsBox()->selectAll();
+    bwtest::systemKey(d.rowsBox(), Qt::Key_4, Qt::NoModifier, QStringLiteral("4"));
+    bwtest::systemKey(d.rowsBox(), Qt::Key_0, Qt::NoModifier, QStringLiteral("0"));
+    QApplication::processEvents();
+    REQUIRE(d.rowsBox()->value() == 40);
+    CHECK(d.figuresCheck()->isEnabled());
+    CHECK(d.figuresCheck()->isChecked());
+    CHECK(d.options().bands.figures);
+}
+
+TEST_CASE("going below 7 rows and back restores the Standing figures tick", "[new-scene]") {
+    NewSceneDialog d;
+    d.figuresCheck()->setChecked(true);
+    d.rowsBox()->setValue(7);
+    d.rowsBox()->stepDown(); // 6
+    CHECK_FALSE(d.figuresCheck()->isChecked());
+    d.rowsBox()->stepUp(); // 7
+    CHECK(d.figuresCheck()->isEnabled());
+    CHECK(d.figuresCheck()->isChecked());
+}
+
+TEST_CASE("an untick made at 7 rows or more stays through a dip below 7", "[new-scene]") {
+    NewSceneDialog d;
+    d.rowsBox()->setValue(20);
+    d.figuresCheck()->setChecked(true);
+    d.figuresCheck()->setChecked(false);
+    d.rowsBox()->setValue(5);
+    d.rowsBox()->setValue(20);
+    CHECK(d.figuresCheck()->isEnabled());
+    CHECK_FALSE(d.figuresCheck()->isChecked());
 }
 
 TEST_CASE("an untitled new scene is titled untitled.bwp", "[new-scene]") {

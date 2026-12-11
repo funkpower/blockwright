@@ -13,6 +13,7 @@
 #include "util.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <QFile>
@@ -371,4 +372,132 @@ TEST_CASE("every 80-column scene fits the IRC budget; 120 columns reports its li
             CHECK(l.line <= 25);
         }
     }
+}
+
+namespace {
+
+// The 80-column scene check the issue asks for: lint-clean (the notes and
+// the edge findings the starter's other tests skip aside) and inside the IRC budget.
+void checkCleanAndFits(const project::Project& p) {
+    const Canvas flat = project::toAnsi(p).canvas;
+    const lint::LintReport report = lint::lintCanvas(flat);
+    for (const lint::Finding& f : report.findings) {
+        if (lint::noteKind(f.kind) || f.kind == lint::Finding::Kind::TrailingBlack ||
+            f.kind == lint::Finding::Kind::BlankEdgeRows)
+            continue;
+        FAIL_CHECK(std::string(lint::kindName(f.kind)) << " at " << f.x << "," << f.y << ": " << f.message);
+    }
+    CHECK(ss::linesOverBudget(p, irc::kEfnetWeechatBudget).empty());
+}
+
+int drawnCells(const Layer& l) {
+    int n = 0;
+    for (int y = 0; y < l.height(); ++y)
+        for (int x = 0; x < l.width(); ++x)
+            if (!(l.cells.at(x, y).ch == U' ' && l.cells.at(x, y).bg == Color::indexed(Black)))
+                ++n;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("smoke, fire and figures are off by default and add no layer", "[scene-starter]") {
+    BundledCli cli;
+    const ss::Bands b;
+    CHECK_FALSE(b.smoke);
+    CHECK_FALSE(b.fire);
+    CHECK_FALSE(b.figures);
+    for (ss::Time t : {ss::Time::Dawn, ss::Time::Day, ss::Time::Dusk, ss::Time::Night}) {
+        CHECK_FALSE(ss::defaultBands(t).smoke);
+        CHECK_FALSE(ss::defaultBands(t).fire);
+        CHECK_FALSE(ss::defaultBands(t).figures);
+    }
+    // an explicit off is the same project, cell for cell, as the plain options
+    ss::Options o;
+    o.bands = ss::defaultBands(o.time);
+    ss::Options off = o;
+    off.bands.smoke = off.bands.fire = off.bands.figures = false;
+    CHECK(ss::layerNames(o) == ss::layerNames(off));
+    CHECK(project::toAnsi(ss::build(o)).canvas == project::toAnsi(ss::build(off)).canvas);
+    CHECK(ss::layerNames(o).size() == 9);
+}
+
+TEST_CASE("each of smoke, fire and figures builds alone, on its own layer, clean and in budget", "[scene-starter]") {
+    BundledCli cli;
+    const auto which = GENERATE(0, 1, 2);
+    const auto time = GENERATE(ss::Time::Dawn, ss::Time::Night);
+    ss::Options o;
+    o.time = time;
+    o.width = 80;
+    o.bands = ss::defaultBands(time);
+    const char* name = which == 0 ? "Smoke" : which == 1 ? "Fire" : "Figures";
+    (which == 0 ? o.bands.smoke : which == 1 ? o.bands.fire : o.bands.figures) = true;
+    INFO(name << " " << ss::timeName(time));
+    const project::Project p = ss::build(o);
+    const auto n = names(p);
+    CHECK(n.back() == name);
+    CHECK(std::count(n.begin(), n.end(), name) == 1);
+    const Layer& l = named(p, name);
+    CHECK(l.props.y >= 0);
+    CHECK(l.props.y + l.height() <= o.rows);
+    CHECK(l.props.x >= 0);
+    CHECK(l.props.x + l.width() <= o.width);
+    CHECK(drawnCells(l) > 0);
+    CHECK(numbers(p, l.props.id).at("seed") == 1);
+    checkCleanAndFits(p);
+}
+
+TEST_CASE("smoke, fire and figures together stack above the scene, clean and in budget", "[scene-starter]") {
+    BundledCli cli;
+    const auto time = GENERATE(ss::Time::Dawn, ss::Time::Day, ss::Time::Dusk, ss::Time::Night);
+    ss::Options o;
+    o.time = time;
+    o.bands = ss::defaultBands(time);
+    o.bands.smoke = o.bands.fire = o.bands.figures = true;
+    INFO(ss::timeName(time));
+    const project::Project p = ss::build(o);
+    const auto n = names(p);
+    REQUIRE(n.size() >= 3);
+    CHECK(std::vector<std::string>(n.end() - 3, n.end()) == std::vector<std::string>{"Fire", "Smoke", "Figures"});
+    // the plume stands on the flames
+    const Layer& fire = named(p, "Fire");
+    const Layer& smoke = named(p, "Smoke");
+    CHECK(smoke.props.y + smoke.height() <= fire.props.y);
+    for (const char* b : {"Fire", "Smoke", "Figures"})
+        CHECK(drawnCells(named(p, b)) > 0);
+    // the figures stand on the canvas's last row, the fire on the ground
+    CHECK(named(p, "Figures").props.y + named(p, "Figures").height() == o.rows);
+    CHECK(fire.props.y + fire.height() > o.horizon);
+    checkCleanAndFits(p);
+}
+
+TEST_CASE("the three bands alone fit a 120-column canvas and small canvases degrade", "[scene-starter]") {
+    BundledCli cli;
+    ss::Options o;
+    o.width = 120;
+    o.bands = {};
+    o.bands.sky = o.bands.sunMoon = o.bands.stars = o.bands.mountains = o.bands.treeLines = o.bands.ground =
+        o.bands.water = false;
+    o.bands.smoke = o.bands.fire = o.bands.figures = true;
+    const project::Project p = ss::build(o);
+    CHECK(names(p) == std::vector<std::string>{"Fire", "Smoke", "Figures"});
+    CHECK(ss::linesOverBudget(p, irc::kEfnetWeechatBudget).empty());
+
+    // 10 rows: figures drop to scale 1; flames and plume shrink to fit
+    o.width = 80;
+    o.rows = 10;
+    o.horizon = 6;
+    const project::Project small = ss::build(o);
+    CHECK(numbers(small, named(small, "Figures").props.id).at("scale") == 1);
+    for (const Layer& l : all(small)) {
+        CHECK(l.props.y >= 0);
+        CHECK(l.props.y + l.height() <= 10);
+    }
+    // under 7 rows the figures don't fit, and the starter says so
+    o.rows = 6;
+    o.horizon = 3;
+    CHECK_THROWS_AS(ss::build(o), ss::SceneStarterError);
+    CHECK_THROWS_WITH(ss::build(o), "the standing figures need 7 rows, the canvas has 6");
+    o.bands.figures = false;
+    CHECK_NOTHROW(ss::build(o));
 }
