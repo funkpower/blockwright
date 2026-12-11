@@ -8,6 +8,7 @@
 #include "blockwright/brushes/bevel.h"
 #include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/clone.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/drawing.h"
@@ -813,6 +814,68 @@ QString BevelTool::status() const {
 
 std::unique_ptr<Brush> BevelTool::makeBrush(Qt::MouseButton) const {
     return std::make_unique<BevelBrush>(view()->ramp(), brushSettings().lightDirection, width_, keepLint_);
+}
+
+namespace {
+
+const QString kCreaseStrengthKey = QStringLiteral("crease/strength");
+const QString kCreaseInkKey = QStringLiteral("crease/inkTrough");
+const QString kCreaseKeepLintKey = QStringLiteral("crease/keepLint");
+
+} // namespace
+
+CreaseTool::CreaseTool(QObject* parent) : BrushTool(QStringLiteral("crease"), tr("C&rease Brush"), parent) {
+    strength_ = std::clamp(appSettings()->value(kCreaseStrengthKey, kMinCreaseStrength).toInt(), kMinCreaseStrength,
+                           kMaxCreaseStrength);
+    inkTrough_ = appSettings()->value(kCreaseInkKey, false).toBool();
+    keepLint_ = appSettings()->value(kCreaseKeepLintKey, false).toBool();
+}
+
+void CreaseTool::setStrength(int strength) {
+    strength = std::clamp(strength, kMinCreaseStrength, kMaxCreaseStrength);
+    if (strength == strength_)
+        return;
+    strength_ = strength;
+    appSettings()->setValue(kCreaseStrengthKey, strength);
+    settingsChanged();
+    emit changed();
+}
+
+void CreaseTool::setInkTrough(bool ink) {
+    if (ink == inkTrough_)
+        return;
+    inkTrough_ = ink;
+    appSettings()->setValue(kCreaseInkKey, ink);
+    settingsChanged();
+    emit changed();
+}
+
+void CreaseTool::setKeepLint(bool keep) {
+    if (keep == keepLint_)
+        return;
+    keepLint_ = keep;
+    appSettings()->setValue(kCreaseKeepLintKey, keep);
+    settingsChanged();
+    emit changed();
+}
+
+QString CreaseTool::status() const {
+    if (!view())
+        return QString();
+    if (refusesLayer())
+        return pixelRefusal();
+    const QString trough = inkTrough_ ? tr("inked trough")
+                           : strength_ == 1 ? tr("trough one rung down")
+                                            : tr("trough two rungs down");
+    const QString s = tr("Ramp %1, light from %2, %3")
+                          .arg(QString::fromStdString(view()->ramp().name),
+                               compassName(view()->brushSettings().lightDirection), trough);
+    return keepLint_ ? tr("%1, keeping the lint clean").arg(s) : s;
+}
+
+std::unique_ptr<Brush> CreaseTool::makeBrush(Qt::MouseButton) const {
+    return std::make_unique<CreaseBrush>(view()->ramp(), brushSettings().lightDirection, strength_, inkTrough_,
+                                         keepLint_);
 }
 
 namespace {

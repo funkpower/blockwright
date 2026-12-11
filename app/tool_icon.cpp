@@ -269,6 +269,19 @@ void drawBevel(QPainter& p, const Tones& t) {
     p.drawRect(face);
 }
 
+void drawCrease(QPainter& p, const Tones& t) {
+    // a fold across a face: a lit ridge with a dark trough beside it
+    const QRectF face(4, 4, 16, 16);
+    p.fillRect(face, t.ramp(0.45));
+    p.setPen(QPen(t.light, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(QPolygonF({QPointF(6, 15), QPointF(12, 9), QPointF(18, 11)}));
+    p.setPen(QPen(t.ink, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(QPolygonF({QPointF(7.5, 17.5), QPointF(12.5, 12.5), QPointF(18, 14)}));
+    p.setPen(t.pen(1.5));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(face);
+}
+
 void drawGlow(QPainter& p, const Tones& t) {
     // a lamp with its light falling off in steps around it
     p.setPen(Qt::NoPen);
@@ -322,6 +335,7 @@ const QHash<QString, Draw>& drawn() {
         {QStringLiteral("rimLight"), drawRimLight},   {QStringLiteral("texture"), drawTexture},
         {QStringLiteral("gradient"), drawGradient},  {QStringLiteral("frame"), drawFrameTool},
         {QStringLiteral("bevel"), drawBevel},
+        {QStringLiteral("crease"), drawCrease},
         {QStringLiteral("glow"), drawGlow},
     };
     return d;

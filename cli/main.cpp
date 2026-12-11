@@ -12,7 +12,7 @@
 //   blockwright-cli export --micron [--centre] [--cache S] <in.ans|project> <out.mu>
 //   blockwright-cli shade --ramp NAME|c,c,... [--darken] [--steps N] [--box x0,y0,x1,y1]
 //                         [--mask <mask.ans>] [--ice] [--allow-lossy] <in.ans> <out.ans>
-//   blockwright-cli shade --form dome|cylinder|plane [--glint] [--back-light] [--open-edge] | --despeckle | --rim | --bevel [--bevel-width 1|2] | --glow [--reach N] [--glow-source N]
+//   blockwright-cli shade --form dome|cylinder|plane [--glint] [--back-light] [--open-edge] | --despeckle | --rim | --bevel [--bevel-width 1|2] | --glow [--reach N] [--glow-source N] | --crease --path x1,y1:x2,y2[:...] [--crease-strength 1|2] [--ink-trough]
 //                         --ramp NAME|c,c,... [--light N|NE|...|NW] --box x0,y0,x1,y1 and/or
 //                         --mask <mask.ans> [--ice] [--allow-lossy] <in.ans> <out.ans>
 //   blockwright-cli lint [--ramp NAME|c,c,...]... [--box x0,y0,x1,y1] [--target ansi|irc|micron]
@@ -69,6 +69,7 @@
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/shading.h"
 #include "blockwright/composite.h"
@@ -949,6 +950,27 @@ bw::lint::Box boxValue(const QString& s) {
     return {std::min(v[0], v[2]), std::min(v[1], v[3]), std::max(v[0], v[2]), std::max(v[1], v[3])};
 }
 
+// --path x1,y1:x2,y2[:...]: two or more cells, joined in order.
+std::vector<std::pair<int, int>> pathValue(const QString& s) {
+    std::vector<std::pair<int, int>> out;
+    bool ok = true;
+    for (const QString& point : s.split(QLatin1Char(':'))) {
+        const QStringList xy = point.split(QLatin1Char(','));
+        int v[2] = {};
+        ok = xy.size() == 2;
+        for (int i = 0; ok && i < 2; ++i) {
+            v[i] = xy[i].trimmed().toInt(&ok);
+            ok = ok && v[i] >= 0;
+        }
+        if (!ok)
+            break;
+        out.push_back({v[0], v[1]});
+    }
+    if (!ok || out.size() < 2)
+        throw Usage{"--path takes two or more cells x,y joined by ':' (x1,y1:x2,y2:...), not '" + s.toStdString() + "'"};
+    return out;
+}
+
 using bwcli::ShadeOptions;
 
 const char* const kCompass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
@@ -1009,6 +1031,9 @@ int shade(const std::string& in, const std::string& out, ShadeOptions o, const s
         break;
     case bwcli::ShadeMode::Bevel:
         std::cout << "bevelled " << n << cells << " from " << light;
+        break;
+    case bwcli::ShadeMode::Crease:
+        std::cout << "creased " << n << cells << " from " << light;
         break;
     case bwcli::ShadeMode::Glow:
         std::cout << "glowed " << n << cells << " reaching " << o.glowReach;
@@ -1835,6 +1860,13 @@ int main(int argc, char** argv) {
         "                       the far edges down, --bevel-width 1 or 2 rings\n"
         "                       deep; --rim and --bevel are accents the lint\n"
         "                       checks\n"
+        "  shade --crease --path x1,y1:x2,y2[:...]\n"
+        "                       one stroke of the crease brush through the\n"
+        "                       path's cells: the ridge a rung up, the trough\n"
+        "                       beside it on the side away from --light down\n"
+        "                       --crease-strength 1 or 2 rungs, or to the ramp's\n"
+        "                       darkest with --ink-trough; kept to --box and\n"
+        "                       --mask when given; an accent the lint checks\n"
         "  shade --glow         one pass of the glow brush over the box or mask:\n"
         "                       the dark cells near a light (the ramp's top\n"
         "                       --glow-source rungs, default 2) take its colour\n"
@@ -2086,6 +2118,21 @@ int main(int argc, char** argv) {
                                            QStringLiteral("shade --bevel: how many rings deep, 1 or 2 (default 1)"),
                                            QStringLiteral("n"));
     parser.addOption(bevelWidthOpt);
+    const QCommandLineOption creaseOpt(
+        QStringLiteral("crease"),
+        QStringLiteral("shade: a fold along --path, a lit ridge over a dark trough on the side away from the light"));
+    parser.addOption(creaseOpt);
+    const QCommandLineOption pathOpt(QStringLiteral("path"),
+                                     QStringLiteral("shade --crease: the stroke's cells, x1,y1:x2,y2[:...]"),
+                                     QStringLiteral("cells"));
+    parser.addOption(pathOpt);
+    const QCommandLineOption creaseStrengthOpt(
+        QStringLiteral("crease-strength"),
+        QStringLiteral("shade --crease: how many rungs the trough steps down, 1 or 2 (default 1)"), QStringLiteral("n"));
+    parser.addOption(creaseStrengthOpt);
+    const QCommandLineOption inkTroughOpt(QStringLiteral("ink-trough"),
+                                          QStringLiteral("shade --crease: the trough goes to the ramp's darkest"));
+    parser.addOption(inkTroughOpt);
     const QCommandLineOption glowOpt(
         QStringLiteral("glow"),
         QStringLiteral("shade: light the selection's dark cells beside a light of the ramp's top rungs"));
@@ -2100,7 +2147,7 @@ int main(int argc, char** argv) {
     parser.addOption(glowSourceOpt);
     const QCommandLineOption lightOpt(
         QStringLiteral("light"),
-        QStringLiteral("shade --form, --rim, --bevel: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: a "
+        QStringLiteral("shade --form, --rim, --bevel, --crease: where the light comes from, N, NE, E, SE, S, SW, W or NW (default: a "
                        "project's own, else NW)"),
         QStringLiteral("point"));
     parser.addOption(lightOpt);
@@ -2252,7 +2299,7 @@ int main(int argc, char** argv) {
                   << "         [--allow-over-budget] <in> <out>\n"
                   << "       | export --micron [--centre] [--cache S] <in> <out.mu>\n"
                   << "       | shade --ramp R [--darken] [--steps N] [--box x0,y0,x1,y1] [--mask <mask>] [--ice] [--allow-lossy] <in> <out>\n"
-                  << "       | shade --form dome|cylinder|plane [--glint] [--back-light] [--open-edge] | --despeckle | --rim | --bevel [--bevel-width 1|2] | --glow [--reach N] [--glow-source N]\n"
+                  << "       | shade --form dome|cylinder|plane [--glint] [--back-light] [--open-edge] | --despeckle | --rim | --bevel [--bevel-width 1|2] | --glow [--reach N] [--glow-source N] | --crease --path x1,y1:x2,y2[:...] [--crease-strength 1|2] [--ink-trough]\n"
                   << "         --ramp R [--light N|NE|...|NW]\n"
                   << "         --box x0,y0,x1,y1 and/or --mask <mask> [--ice] [--allow-lossy] <in> <out>\n"
                   << "       | lint [--ramp R]... [--box x0,y0,x1,y1] [--target ansi|irc|micron] [--colours 16|99] [--json] <in>\n"
@@ -2293,7 +2340,8 @@ int main(int argc, char** argv) {
         {&boxOpt, {"shade", "lint"}},      {&iceOpt, {"shade"}},     {&jsonOpt, {"lint"}},
         {&formOpt, {"shade"}},             {&glintOpt, {"shade"}},   {&despeckleOpt, {"shade"}},
         {&backLightOpt, {"shade"}},        {&openEdgeOpt, {"shade"}},
-        {&rimOpt, {"shade"}}, {&bevelOpt, {"shade"}}, {&bevelWidthOpt, {"shade"}}, {&glowOpt, {"shade"}}, {&reachOpt, {"shade"}}, {&glowSourceOpt, {"shade"}},              {&lightOpt, {"shade"}},   {&maskOpt, {"shade"}},
+        {&rimOpt, {"shade"}}, {&bevelOpt, {"shade"}}, {&bevelWidthOpt, {"shade"}}, {&glowOpt, {"shade"}}, {&reachOpt, {"shade"}}, {&glowSourceOpt, {"shade"}},
+        {&creaseOpt, {"shade"}}, {&pathOpt, {"shade"}}, {&creaseStrengthOpt, {"shade"}}, {&inkTroughOpt, {"shade"}}, {&lightOpt, {"shade"}},   {&maskOpt, {"shade"}},
         {&nameOpt, {"add-generator", "library"}},
         {&dirOpt, {"library"}},            {&yesOpt, {"library"}},     {&permanentOpt, {"library"}},
         {&categoryOpt, {"library"}},       {&tagsOpt, {"library"}},     {&layerOpt, {"run-generators"}},
@@ -2455,17 +2503,24 @@ int main(int argc, char** argv) {
             refuseUtf8Binary(args[2]);
             const bool step = parser.isSet(darkenOpt) || parser.isSet(stepsOpt);
             const bool form = parser.isSet(formOpt), despeckle = parser.isSet(despeckleOpt), rim = parser.isSet(rimOpt);
-            const bool bevel = parser.isSet(bevelOpt), glow = parser.isSet(glowOpt);
-            if (int(step) + int(form) + int(despeckle) + int(rim) + int(bevel) + int(glow) > 1)
-                return usage("shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel or --glow");
+            const bool bevel = parser.isSet(bevelOpt), glow = parser.isSet(glowOpt), crease = parser.isSet(creaseOpt);
+            if (int(step) + int(form) + int(despeckle) + int(rim) + int(bevel) + int(glow) + int(crease) > 1)
+                return usage("shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel, --glow or --crease");
             if (parser.isSet(glintOpt) && !form)
                 return usage("--glint is a shade --form option");
             if (parser.isSet(backLightOpt) && !form)
                 return usage("--back-light is a shade --form option");
             if (parser.isSet(openEdgeOpt) && !form)
                 return usage("--open-edge is a shade --form option");
-            if (parser.isSet(lightOpt) && !form && !rim && !bevel)
-                return usage("--light is a shade --form, --rim or --bevel option");
+            if (parser.isSet(lightOpt) && !form && !rim && !bevel && !crease)
+                return usage("--light is a shade --form, --rim, --bevel or --crease option");
+            for (const auto* opt : {&pathOpt, &creaseStrengthOpt, &inkTroughOpt})
+                if (parser.isSet(*opt) && !crease)
+                    throw Usage{"--" + opt->names().front().toStdString() + " is a shade --crease option"};
+            if (crease && !parser.isSet(pathOpt))
+                return usage("shade --crease needs a --path: x1,y1:x2,y2[:...]");
+            if (parser.values(pathOpt).size() > 1)
+                return usage("--path is given once: join every cell into one x1,y1:x2,y2[:...]");
             if (parser.isSet(bevelWidthOpt) && !bevel)
                 return usage("--bevel-width is a shade --bevel option");
             if (parser.isSet(reachOpt) && !glow)
@@ -2478,6 +2533,7 @@ int main(int argc, char** argv) {
                      : despeckle ? bwcli::ShadeMode::Despeckle
                      : rim ? bwcli::ShadeMode::Rim
                      : bevel ? bwcli::ShadeMode::Bevel
+                     : crease ? bwcli::ShadeMode::Crease
                      : glow ? bwcli::ShadeMode::Glow
                            : bwcli::ShadeMode::Step;
             if (parser.isSet(darkenOpt))
@@ -2496,6 +2552,13 @@ int main(int argc, char** argv) {
             o.openEdge = parser.isSet(openEdgeOpt);
             if (parser.isSet(bevelWidthOpt))
                 o.bevelWidth = intValue(parser.value(bevelWidthOpt), "bevel-width", bw::kMinBevelWidth, bw::kMaxBevelWidth);
+            if (crease) {
+                o.path = pathValue(parser.value(pathOpt));
+                if (parser.isSet(creaseStrengthOpt))
+                    o.creaseStrength = intValue(parser.value(creaseStrengthOpt), "crease-strength", bw::kMinCreaseStrength,
+                                                bw::kMaxCreaseStrength);
+                o.inkTrough = parser.isSet(inkTroughOpt);
+            }
             if (parser.isSet(reachOpt))
                 o.glowReach = intValue(parser.value(reachOpt), "reach", bw::kMinGlowReach, bw::kMaxGlowReach);
             if (parser.isSet(glowSourceOpt))

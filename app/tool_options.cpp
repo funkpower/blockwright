@@ -20,6 +20,7 @@
 #include "whats_this.h"
 
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/glow.h"
 #include "blockwright/frame.h"
 #include "blockwright/palette.h"
@@ -96,6 +97,7 @@ ToolOptions::Options ToolOptions::optionsFor(const QString& toolId, bool* known)
         {QStringLiteral("outline"), brush | O::Ramp | O::OutlineSelection},
         {QStringLiteral("rimLight"), brush | O::Ramp | O::Light | O::RimLint},
         {QStringLiteral("bevel"), brush | O::Ramp | O::Light | O::Bevel},
+        {QStringLiteral("crease"), brush | O::Ramp | O::Light | O::Crease},
         {QStringLiteral("glow"), brush | O::Ramp | O::Glow},
         {QStringLiteral("texture"), brush | O::Ramp | O::Light | O::Texture},
         // The clone stamp copies whole cells: no strength, no ramp.
@@ -135,6 +137,7 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
       frameTool_(qobject_cast<FrameTool*>(tools->find(QStringLiteral("frame")))),
       rimTool_(qobject_cast<RimLightTool*>(tools->find(QStringLiteral("rimLight")))),
       bevelTool_(qobject_cast<BevelTool*>(tools->find(QStringLiteral("bevel")))),
+      creaseTool_(qobject_cast<CreaseTool*>(tools->find(QStringLiteral("crease")))),
       glowTool_(qobject_cast<GlowTool*>(tools->find(QStringLiteral("glow")))) {
     title_ = new QLabel;
     title_->setObjectName(QStringLiteral("toolOptionsTitle"));
@@ -404,6 +407,17 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     bevelLint_->setObjectName(QStringLiteral("bevelLint"));
     bevelLint_->setToolTip(tr("Bevel: leave a cell as it was where changing it would add a ladder-lint finding "
                               "(a rung skip, a speck); off, the bevel is an accent the lint checks"));
+    creaseStrength_ = new QSpinBox;
+    creaseStrength_->setObjectName(QStringLiteral("creaseStrength"));
+    creaseStrength_->setRange(kMinCreaseStrength, kMaxCreaseStrength);
+    creaseStrength_->setToolTip(tr("Crease: how many rungs the trough goes down"));
+    creaseInk_ = new QCheckBox(tr("Ink trough"));
+    creaseInk_->setObjectName(QStringLiteral("creaseInk"));
+    creaseInk_->setToolTip(tr("Crease: the trough goes to the ramp's darkest rung"));
+    creaseLint_ = new QCheckBox(tr("Keep the lint clean"));
+    creaseLint_->setObjectName(QStringLiteral("creaseLint"));
+    creaseLint_->setToolTip(tr("Crease: leave a cell as it was where changing it would add a ladder-lint finding "
+                               "(a rung skip, a speck); off, the crease is an accent the lint checks"));
     glowReach_ = new QSpinBox;
     glowReach_->setObjectName(QStringLiteral("glowReach"));
     glowReach_->setRange(kMinGlowReach, kMaxGlowReach);
@@ -482,6 +496,9 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     form->addRow(rimLint_);
     form->addRow(tr("Width"), bevelWidth_);
     form->addRow(bevelLint_);
+    form->addRow(tr("Trough"), creaseStrength_);
+    form->addRow(creaseInk_);
+    form->addRow(creaseLint_);
     pairRow(tr("Reach"), glowReach_, {{tr("Source"), glowSource_}});
     form->addRow(glowLint_);
     auto* formChecks = new FlowRow;
@@ -592,6 +609,21 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
         connect(bevelLint_, &QCheckBox::toggled, this, [this](bool on) {
             if (!syncing_)
                 bevelTool_->setKeepLint(on);
+        });
+    }
+    if (creaseTool_) {
+        connect(creaseTool_, &Tool::changed, this, &ToolOptions::sync);
+        connect(creaseStrength_, &QSpinBox::valueChanged, this, [this](int n) {
+            if (!syncing_)
+                creaseTool_->setStrength(n);
+        });
+        connect(creaseInk_, &QCheckBox::toggled, this, [this](bool on) {
+            if (!syncing_)
+                creaseTool_->setInkTrough(on);
+        });
+        connect(creaseLint_, &QCheckBox::toggled, this, [this](bool on) {
+            if (!syncing_)
+                creaseTool_->setKeepLint(on);
         });
     }
     if (glowTool_) {
@@ -709,6 +741,9 @@ void ToolOptions::showFor(Tool* tool) {
     show(rimLint_, o.testFlag(O::RimLint));
     show(bevelWidth_, o.testFlag(O::Bevel));
     show(bevelLint_, o.testFlag(O::Bevel));
+    show(creaseStrength_, o.testFlag(O::Crease));
+    show(creaseInk_, o.testFlag(O::Crease));
+    show(creaseLint_, o.testFlag(O::Crease));
     show(glowReach_, o.testFlag(O::Glow));
     show(glowSource_, o.testFlag(O::Glow));
     show(glowLint_, o.testFlag(O::Glow));
@@ -840,6 +875,11 @@ void ToolOptions::sync() {
     if (bevelTool_) {
         bevelWidth_->setValue(bevelTool_->width());
         bevelLint_->setChecked(bevelTool_->keepLint());
+    }
+    if (creaseTool_) {
+        creaseStrength_->setValue(creaseTool_->strength());
+        creaseInk_->setChecked(creaseTool_->inkTrough());
+        creaseLint_->setChecked(creaseTool_->keepLint());
     }
     if (glowTool_) {
         glowReach_->setValue(glowTool_->reach());

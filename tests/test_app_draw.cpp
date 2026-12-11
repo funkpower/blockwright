@@ -160,6 +160,7 @@ TEST_CASE("every drawing tool is in the Tools menu with its shortcut") {
         {"outline", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)},
         {"rimLight", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L)},
         {"bevel", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W)},
+        {"crease", QKeySequence()},  // none by default (PLAN §10)
         {"texture", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P)},
         {"clone", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)},
         {"spray", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y)},

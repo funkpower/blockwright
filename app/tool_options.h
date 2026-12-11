@@ -52,6 +52,7 @@ class GlyphTool;
 class GradientTool;
 class RimLightTool;
 class BevelTool;
+class CreaseTool;
 class GlowTool;
 class SelectTool;
 class Tool;
@@ -88,6 +89,7 @@ public:
         FrameStyle = 1 << 23,    // the Frame tool's style and colours
         Bevel = 1 << 24,         // the bevel's width and lint guard
         Glow = 1 << 25,          // the glow's reach, source rungs and lint guard
+        Crease = 1 << 26,        // the crease's strength, ink trough and lint guard
     };
     Q_DECLARE_FLAGS(Options, Option)
 
@@ -154,6 +156,9 @@ public:
     QCheckBox* rimLintBox() const { return rimLint_; }
     QSpinBox* bevelWidthBox() const { return bevelWidth_; }
     QCheckBox* bevelLintBox() const { return bevelLint_; }
+    QSpinBox* creaseStrengthBox() const { return creaseStrength_; }
+    QCheckBox* creaseInkBox() const { return creaseInk_; }
+    QCheckBox* creaseLintBox() const { return creaseLint_; }
     QSpinBox* glowReachBox() const { return glowReach_; }
     QSpinBox* glowSourceBox() const { return glowSource_; }
     QCheckBox* glowLintBox() const { return glowLint_; }
@@ -201,6 +206,7 @@ private:
     FrameTool* frameTool_;
     RimLightTool* rimTool_;
     BevelTool* bevelTool_;
+    CreaseTool* creaseTool_;
     GlowTool* glowTool_;
     QFormLayout* form_layout_;
     QBoxLayout* titleBlock_;
@@ -258,6 +264,9 @@ private:
     QCheckBox* rimLint_;
     QSpinBox* bevelWidth_;
     QCheckBox* bevelLint_;
+    QSpinBox* creaseStrength_;
+    QCheckBox* creaseInk_;
+    QCheckBox* creaseLint_;
     QSpinBox* glowReach_;
     QSpinBox* glowSource_;
     QCheckBox* glowLint_;

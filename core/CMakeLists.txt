@@ -11,6 +11,7 @@ add_library(blockwright_core STATIC
   src/brushes/distance.cpp
   src/brushes/detail.cpp
   src/brushes/bevel.cpp
+  src/brushes/crease.cpp
   src/brushes/glow.cpp
   src/brushes/drawing.cpp
   src/brushes/form.cpp

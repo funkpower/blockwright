@@ -9,6 +9,7 @@
 #include "blockwright/ansi.h"
 #include "blockwright/brush.h"
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/form.h"
@@ -623,6 +624,48 @@ TEST_CASE("cli shade --bevel raises the edges facing the light and darkens the f
     o.box = lint::Box{0, 0, 4, 13};
     AnsiDocument doc = block;
     CHECK(bwcli::shadeDocument(doc, o).edit.empty());
+}
+
+TEST_CASE("cli shade --crease draws the editor's crease along its path", "[cli][shade][crease]") {
+    const Ramp r = steel();
+    AnsiDocument block = blackDoc(30, 14);
+    for (int y = 3; y <= 10; ++y)
+        for (int x = 5; x <= 24; ++x)
+            block.canvas.at(x, y) = rungCell(r, 6);
+    bwcli::ShadeOptions o;
+    o.ramp = r;
+    o.mode = bwcli::ShadeMode::Crease;
+    o.light = Compass::NW;
+    o.path = {{7, 6}, {20, 6}};
+    for (const int strength : {1, 2}) {
+        for (const bool ink : {false, true}) {
+            INFO("strength " << strength << " ink " << ink);
+            o.creaseStrength = strength;
+            o.inkTrough = ink;
+            AnsiDocument doc = block;
+            const bwcli::Shaded s = bwcli::shadeDocument(doc, o);
+            CHECK(s.edit.changes.size() == 28);
+            for (int x = 7; x <= 20; ++x) {
+                CHECK(rungOf(r, doc.canvas.at(x, 6)) == 7);
+                CHECK(rungOf(r, doc.canvas.at(x, 7)) == (ink ? 0 : 6 - strength));
+            }
+            // the same as one stroke of the editor's Crease Brush
+            Canvas want = block.canvas;
+            const CreaseBrush crease(r, Compass::NW, strength, ink, false);
+            Stroke st(block.canvas, crease, BrushSettings{});
+            st.addDab({7, 6});
+            st.addDab({20, 6});
+            st.edit().apply(want);
+            CHECK(doc.canvas == want);
+        }
+    }
+    // a box keeps it inside
+    o.creaseStrength = 1;
+    o.inkTrough = false;
+    o.box = lint::Box{0, 0, 12, 13};
+    AnsiDocument doc = block;
+    for (const CellChange& ch : bwcli::shadeDocument(doc, o).edit.changes)
+        CHECK(ch.x <= 12);
 }
 
 TEST_CASE("cli shade --glow spills the lamps' light into the dark beside them as the editor's Glow Brush does", "[cli][shade][glow]") {

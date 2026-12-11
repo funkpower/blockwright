@@ -44,6 +44,7 @@ const QHash<QString, QString>& toolAnchors() {
         {QStringLiteral("outline"), QStringLiteral("outline-brush")},
         {QStringLiteral("rimLight"), QStringLiteral("rim-light-brush")},
         {QStringLiteral("bevel"), QStringLiteral("bevel-brush")},
+        {QStringLiteral("crease"), QStringLiteral("crease-brush")},
         {QStringLiteral("glow"), QStringLiteral("glow-brush")},
         {QStringLiteral("texture"), QStringLiteral("texture-stamp")},
         {QStringLiteral("clone"), QStringLiteral("clone-stamp")},

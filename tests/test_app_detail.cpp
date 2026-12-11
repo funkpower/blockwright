@@ -20,6 +20,7 @@
 
 #include "blockwright/brush.h"
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
@@ -833,6 +834,150 @@ TEST_CASE("the bevel's width and Keep the lint clean are kept between runs", "[s
     {
         MainWindow w;
         CHECK(bevelTool(w)->width() == kMaxBevelWidth);
+    }
+}
+
+namespace {
+
+CreaseTool* creaseTool(MainWindow& w) {
+    auto* t = qobject_cast<CreaseTool*>(w.tools()->find(QStringLiteral("crease")));
+    REQUIRE(t);
+    return t;
+}
+
+struct FreshCreaseSettings {
+    static QString dir() { return QFileInfo(bwtest::scratchSettingsFile()).absolutePath(); }
+    FreshCreaseSettings() {
+        REQUIRE(bwtest::settingsInScratch(dir()));
+        appSettings()->remove(QStringLiteral("crease"));
+    }
+    ~FreshCreaseSettings() {
+        if (bwtest::settingsInScratch(dir()))
+            appSettings()->remove(QStringLiteral("crease"));
+    }
+};
+
+} // namespace
+
+TEST_CASE("the crease brush is in the Tools menu and the detail group, with no key, with its rows") {
+    FreshCreaseSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    QAction* a = act(w, QStringLiteral("creaseTool"));
+    // Ctrl+Shift+Q is Cmd+Shift+Q on macOS, the system's Log Out
+    CHECK(a->shortcut().isEmpty());
+    bool inMenu = false;
+    for (QMenu* m : w.findChildren<QMenu*>())
+        if (m->title() == QStringLiteral("&Tools"))
+            inMenu = m->actions().contains(a);
+    CHECK(inMenu);
+    QToolButton* b = w.toolbox()->buttonFor(QStringLiteral("crease"));
+    REQUIRE(b);
+    CHECK(b == w.toolbox()->buttonFor(QStringLiteral("bevel")));
+    CHECK((b->defaultAction() == a || (b->menu() && b->menu()->actions().contains(a))));
+
+    ToolOptions* d = dock(w);
+    QSpinBox* strength = d->creaseStrengthBox();
+    QCheckBox* ink = d->creaseInkBox();
+    QCheckBox* keep = d->creaseLintBox();
+    use(w, "bevel");
+    CHECK_FALSE(strength->isVisibleTo(d));
+    CHECK_FALSE(ink->isVisibleTo(d));
+    CHECK_FALSE(keep->isVisibleTo(d));
+    use(w, "crease");
+    CHECK(a->isChecked());
+    CHECK(d->shown().testFlag(ToolOptions::Option::Crease));
+    for (QWidget* row : {static_cast<QWidget*>(strength), static_cast<QWidget*>(ink), static_cast<QWidget*>(keep),
+                         static_cast<QWidget*>(d->rampBox()), static_cast<QWidget*>(d->lightBox())})
+        CHECK(row->isVisibleTo(d));
+    CHECK_FALSE(d->bevelLintBox()->isVisibleTo(d));
+    CHECK(strength->minimum() == kMinCreaseStrength);
+    CHECK(strength->maximum() == kMaxCreaseStrength);
+    CHECK(strength->value() == 1);
+    CHECK_FALSE(ink->isChecked());
+    CHECK_FALSE(keep->isChecked());
+    CHECK(creaseTool(w)->status().contains(QStringLiteral("trough one rung down")));
+    strength->setValue(2);
+    CHECK(creaseTool(w)->strength() == 2);
+    CHECK(creaseTool(w)->status().contains(QStringLiteral("trough two rungs down")));
+    ink->setChecked(true);
+    CHECK(creaseTool(w)->inkTrough());
+    CHECK(creaseTool(w)->status().contains(QStringLiteral("inked trough")));
+    keep->setChecked(true);
+    CHECK(creaseTool(w)->keepLint());
+    CHECK(creaseTool(w)->status().contains(QStringLiteral("keeping the lint clean")));
+    // and the dock follows the tool
+    creaseTool(w)->setStrength(1);
+    creaseTool(w)->setInkTrough(false);
+    creaseTool(w)->setKeepLint(false);
+    CHECK(strength->value() == 1);
+    CHECK_FALSE(ink->isChecked());
+    CHECK_FALSE(keep->isChecked());
+}
+
+TEST_CASE("a crease drag lights the cells under it and darkens the row turned from the light, one undo step") {
+    FreshCreaseSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    CanvasView* v = w.canvasView();
+    v->setRamp(steel());
+    v->setBrushSettings(BrushSettings{1, Tip::Square, 1.0, PressureTo::Nothing});
+    paintFace(w);
+    const Canvas before = w.document()->canvas();
+    QComboBox* light = dock(w)->lightBox();
+    CHECK(light->currentData().toInt() == int(Compass::NW));
+    use(w, "crease");
+    for (const int strength : {1, 2}) {
+        INFO("strength " << strength);
+        creaseTool(w)->setStrength(strength);
+        const int steps = w.document()->undoStack()->index();
+        // cells (4,4) to (9,4), in half-block pixels
+        const CellEdit shown = drag(w, {{4, 8}, {9, 8}});
+        landed(w, shown, steps);
+        std::set<Point> want;
+        for (int x = 4; x <= 9; ++x) {
+            want.insert({x, 4});
+            want.insert({x, 5});
+            CHECK(rungOf(steel(), at(w, x, 4)) == 7);
+            CHECK(rungOf(steel(), at(w, x, 5)) == 6 - strength);
+        }
+        CHECK(cells(shown) == want);
+        w.document()->undoStack()->undo();
+        CHECK(w.document()->canvas() == before);
+    }
+    // lit from the south the trough moves above the ridge
+    light->setCurrentIndex(light->findData(int(Compass::S)));
+    creaseTool(w)->setStrength(1);
+    const int steps = w.document()->undoStack()->index();
+    landed(w, drag(w, {{4, 8}, {9, 8}}), steps);
+    CHECK(rungOf(steel(), at(w, 6, 4)) == 7);
+    CHECK(rungOf(steel(), at(w, 6, 3)) == 5);
+    CHECK(at(w, 6, 5) == rungCell(steel(), 6));
+}
+
+TEST_CASE("the crease's strength, Ink trough and Keep the lint clean are kept between runs", "[settings]") {
+    FreshCreaseSettings fresh;
+    {
+        MainWindow w;
+        dock(w)->creaseStrengthBox()->setValue(2);
+        dock(w)->creaseInkBox()->setChecked(true);
+        dock(w)->creaseLintBox()->setChecked(true);
+    }
+    REQUIRE(bwtest::settingsInScratch(FreshCreaseSettings::dir()));
+    CHECK(appSettings()->value(QStringLiteral("crease/strength")).toInt() == 2);
+    {
+        MainWindow w;
+        CHECK(creaseTool(w)->strength() == 2);
+        CHECK(creaseTool(w)->inkTrough());
+        CHECK(creaseTool(w)->keepLint());
+        CHECK(dock(w)->creaseStrengthBox()->value() == 2);
+        CHECK(dock(w)->creaseInkBox()->isChecked());
+        CHECK(dock(w)->creaseLintBox()->isChecked());
+    }
+    appSettings()->setValue(QStringLiteral("crease/strength"), 9);
+    {
+        MainWindow w;
+        CHECK(creaseTool(w)->strength() == kMaxCreaseStrength);
     }
 }
 

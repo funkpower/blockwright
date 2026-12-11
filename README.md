@@ -229,7 +229,7 @@ composites it but has no control to set it.
 
 **Tools.** Keyboard typing with the F-key glyph sets, Select, Move/Transform,
 the Half-Block, Shade, Ramp Shade, Form, Soft, Despeckle, Smudge, Glow, Glyph,
-Colorize, Outline, Rim Light and Bevel brushes, Line, Rectangle, Ellipse, Frame,
+Colorize, Outline, Rim Light, Bevel and Crease brushes, Line, Rectangle, Ellipse, Frame,
 Fill, Ramp Gradient, Eyedropper, Texture Stamp, Clone Stamp, Glyph Spray and Text.
 The shading brushes step cells along a colour ramp through `░▒▓`, and mirror
 and radial symmetry repeat any stroke. Each tool's options are in the Tool
@@ -346,7 +346,7 @@ composite) without a display:
 | `render <in> <out.png>` | draw with the IBM VGA font; `--irc` draws the IRC view instead |
 | `export --irc <in> <out.txt>` | write IRC text and report each line's bytes; over budget writes nothing unless `--allow-over-budget` |
 | `export --micron <in> <out.mu>` | write a NomadNet Micron page in the piece's own colours; `--centre`, `--cache S` |
-| `shade` | one pass of the ramp shade, form, despeckle, rim-light, bevel or glow brush over a box or mask |
+| `shade` | one pass of the ramp shade, form, despeckle, rim-light, bevel or glow brush over a box or mask, or a crease along a path |
 | `lint <in>` | shading-ladder, pixel-noise and craft checks, as text or `--json` |
 | `library list [dir]`, `library check <dir>` | list or check stamps and text styles |
 | `pack <in> <out.bwp>`, `unpack <in> <dir>` | write an `.ans` or project as a project zip or directory |

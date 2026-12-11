@@ -4,6 +4,7 @@
 
 #include "blockwright/brush.h"
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/crease.h"
 #include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
@@ -109,6 +110,16 @@ Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o) {
     case ShadeMode::Bevel:
         edit = coverBox(c, bw::BevelBrush(o.ramp, light, o.bevelWidth, false), r.box, light, so);
         break;
+    case ShadeMode::Crease: {
+        const bw::CreaseBrush crease(o.ramp, light, o.creaseStrength, o.inkTrough, false);
+        bw::BrushSettings s;
+        s.lightDirection = light;
+        bw::Stroke stroke(c, crease, s, so);
+        for (const auto& [x, y] : o.path)
+            stroke.addDab(bw::Dab{x, y});
+        edit = stroke.edit();
+        break;
+    }
     case ShadeMode::Glow:
         edit = coverBox(c, bw::GlowBrush(o.ramp, o.glowReach, o.glowSource, false), r.box, light, so);
         break;

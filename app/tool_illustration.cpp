@@ -307,6 +307,18 @@ const std::vector<Script>& scripts() {
                      },
                      {cellDrag(0, 1, 15, 1), cellDrag(0, 3, 15, 3), cellDrag(0, 5, 15, 5)}});
 
+        // A flat face folded: a lit ridge along the stroke, a dark trough beside it.
+        s.push_back({QStringLiteral("crease"), [] { return new CreaseTool; },
+                     [fire](Canvas& c) {
+                         for (int y = 0; y < c.height(); ++y)
+                             for (int x = 0; x < c.width(); ++x)
+                                 c.at(x, y) = rungCell(fire, 5);
+                     },
+                     [fire](Document&, CanvasView& v) {
+                         v.setRamp(fire);
+                         setBrush(v, 1, 1.0);
+                     },
+                     {cellDrag(1, 1, 14, 1), cellDrag(1, 4, 14, 3)}});
         // Two lamps on a dark ground: the stroke lights the dark beside them.
         s.push_back({QStringLiteral("glow"), [] { return new GlowTool; },
                      [fire](Canvas& c) {

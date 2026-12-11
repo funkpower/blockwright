@@ -123,7 +123,7 @@ const QList<QStringList>& Toolbox::groups() {
          QStringLiteral("smudge"), QStringLiteral("glow")},
         // The detail brushes: those that find an edge, the texture stamp, the
         // clone stamp and the glyph spray.
-        {QStringLiteral("outline"), QStringLiteral("rimLight"), QStringLiteral("bevel"),
+        {QStringLiteral("outline"), QStringLiteral("rimLight"), QStringLiteral("bevel"), QStringLiteral("crease"),
          QStringLiteral("texture"), QStringLiteral("clone"), QStringLiteral("spray")},
         {QStringLiteral("line"), QStringLiteral("rectangle"), QStringLiteral("ellipse"),
          QStringLiteral("frame")},

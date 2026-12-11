@@ -15,6 +15,8 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace bwcli {
 
@@ -26,6 +28,7 @@ enum class ShadeMode {
     Rim,        // the rim-light brush over the selection
     Bevel,      // the bevel brush over the selection, an accent as Rim is
     Glow,       // the glow brush over the selection, an accent as Rim is
+    Crease,     // the crease brush along a path, an accent as Rim is
 };
 
 struct ShadeOptions {
@@ -46,7 +49,13 @@ struct ShadeOptions {
     // how many of the ramp's top rungs are a light
     int glowReach = 2;
     int glowSource = 2;
-    // Form, Rim and Bevel: where the light comes from (BrushSettings::lightDirection):
+    // Crease: the stroke's points (joined by 4-connected lines), how many
+    // rungs the trough steps down (bw::kMinCreaseStrength-kMaxCreaseStrength)
+    // and whether it goes to the ramp's darkest instead
+    std::vector<std::pair<int, int>> path;
+    int creaseStrength = 1;
+    bool inkTrough = false;
+    // Form, Rim, Bevel and Crease: where the light comes from (BrushSettings::lightDirection):
     // --light, else a project input's own (takeProjectLight), else
     // north-west (bw::project::kDefaultLight)
     std::optional<bw::Compass> light;
@@ -101,7 +110,10 @@ bw::Mask maskOf(const bw::Canvas& c);
 // light lights the shape's edge cells that face o.light (an accent, not
 // held to the lint, as the editor's default), and the bevel steps the
 // edges facing o.light up a rung and the far ones down (an accent too, as
-// the editor's default). A selection wider or taller
+// the editor's default). Crease is one stroke through o.path's points, the
+// ridge a rung up and the trough on the side away from o.light down (an
+// accent, as the editor's default), kept to the selection. A selection
+// wider or taller
 // than the widest odd tip (255 cells) takes a dab per 255-cell square,
 // rows from the top. Throws Failure when the box is off the canvas or the
 // mask isn't the canvas's size.

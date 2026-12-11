@@ -386,9 +386,9 @@ TEST_CASE("the toolbox has a button for every tool, with the Tools menu's action
         CHECK_FALSE(a->icon().isNull());
         // the tooltip names the tool and its shortcut
         CHECK(a->toolTip().startsWith(QString(t->name()).remove(QLatin1Char('&'))));
-        // every tool but the Glow Brush has a key: it has none by default
-        // (#542, PLAN §10), so its tooltip is its name alone
-        if (t->id() == QStringLiteral("glow")) {
+        // every tool but the Glow and Crease Brushes has a key: they have none
+        // by default (#542, #543, PLAN §10), so their tooltip is the name alone
+        if (t->id() == QStringLiteral("glow") || t->id() == QStringLiteral("crease")) {
             CHECK(a->shortcut().isEmpty());
             CHECK(a->toolTip().section(QLatin1Char('\n'), 0, 0) == QString(t->name()).remove(QLatin1Char('&')));
         } else {

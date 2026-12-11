@@ -717,6 +717,22 @@ expect "--reach without --glow" 2 '--reach is a shade --glow option' -- \
   "$cli" shade --bevel --reach 2 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
 expect "--glow-source without --glow" 2 '--glow-source is a shade --glow option' -- \
   "$cli" shade --rim --glow-source 2 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "shade --crease" 0 '^creased 32 cells from NW' -- \
+  "$cli" shade --crease --path 12,5:27,5 --ramp steel "$tmp/shaded.ans" "$tmp/crease.ans"
+expect "shade --crease from S" 0 '^creased 32 cells from S' -- \
+  "$cli" shade --crease --path 12,5:27,5 --light s --crease-strength 2 --ink-trough --ramp steel "$tmp/shaded.ans" "$tmp/crease-s.ans"
+if cmp -s "$tmp/crease.ans" "$tmp/crease-s.ans"; then bad "shade --crease from NW and S wrote the same"; else ok "shade --crease follows --light"; fi
+expect "shade --crease needs a --path" 2 'shade --crease needs a --path' -- "$cli" shade --crease --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --crease --path of one cell" 2 '--path takes two or more cells' -- \
+  "$cli" shade --crease --path 3,4 --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --crease --path malformed" 2 '--path takes two or more cells' -- \
+  "$cli" shade --crease --path 3,4:x,5 --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --crease --path given twice" 2 '--path is given once' -- \
+  "$cli" shade --crease --path 3,4:5,4 --path 6,7:8,7 --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --crease-strength 3" 2 'crease-strength' -- \
+  "$cli" shade --crease --path 3,4:9,4 --crease-strength 3 --ramp steel "$sphere" "$tmp/x.ans"
+expect "--path without --crease" 2 '--path is a shade --crease option' -- \
+  "$cli" shade --rim --path 3,4:9,4 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
 # a project's light (#545): shade on a project without --light lights it
 # from the project's own; --light still wins
 "$cli" unpack "$tmp/black.ans" "$tmp/lit" > /dev/null
@@ -736,9 +752,9 @@ expect "shade --form on a project without a light is lit from NW" 0 'lit from NW
   "$cli" shade --form dome --ramp steel --mask "$tmp/block.ans" "$tmp/unlit.bwp" "$tmp/unlit.ans"
 expect "shade mask of the wrong size" 2 "--mask .*tux\.ans is 30x17, .*sphere-steel\.ans is 72x34" -- \
   "$cli" shade --form dome --ramp steel --mask "$piece" "$sphere" "$tmp/x.ans"
-expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel or --glow' -- \
+expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel, --glow or --crease' -- \
   "$cli" shade --form dome --rim --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --form with --darken" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel or --glow' -- \
+expect "shade --form with --darken" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel, --glow or --crease' -- \
   "$cli" shade --form dome --darken --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --despeckle with --steps" 2 'shade takes one mode' -- "$cli" shade --despeckle --steps 2 --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --despeckle with --rim" 2 'shade takes one mode' -- "$cli" shade --despeckle --rim --ramp steel "$sphere" "$tmp/x.ans"
@@ -755,9 +771,9 @@ expect "shade bad light" 2 "--light takes a compass point \(N, NE, E, SE, S, SW,
 expect "shade --glint without --form" 2 '--glint is a shade --form option' -- "$cli" shade --rim --glint --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --back-light without --form" 2 '--back-light is a shade --form option' -- "$cli" shade --rim --back-light --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --open-edge without --form" 2 '--open-edge is a shade --form option' -- "$cli" shade --bevel --open-edge --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --light without --form, --rim or --bevel" 2 '--light is a shade --form, --rim or --bevel option' -- \
+expect "shade --light without --form, --rim or --bevel" 2 '--light is a shade --form, --rim, --bevel or --crease option' -- \
   "$cli" shade --despeckle --light N --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --light on the rung step" 2 '--light is a shade --form, --rim or --bevel option' -- "$cli" shade --light N --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --light on the rung step" 2 '--light is a shade --form, --rim, --bevel or --crease option' -- "$cli" shade --light N --ramp steel "$sphere" "$tmp/x.ans"
 expect "--mask is a shade option" 2 '--mask is a shade option, not a lint option' -- "$cli" lint --mask "$sphere" "$sphere"
 expect "shade missing mask" 1 'nope\.ans: No such file' -- "$cli" shade --rim --ramp steel --mask "$tmp/nope.ans" "$sphere" "$tmp/x.ans"
 if [[ -e $tmp/x.ans ]]; then bad "a refused shade mode wrote $tmp/x.ans"; else ok "refused shade modes write nothing"; fi

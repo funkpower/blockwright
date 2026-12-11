@@ -524,6 +524,36 @@ private:
     bool keepLint_ = false;
 };
 
+// Crease brush (PLAN §10, "Detail"): the stroke's path a rung up the view's
+// ramp as a lit ridge, and a trough beside it on the side away from Tool
+// Options' light stepped down Strength rungs, or to the ramp's darkest with
+// Ink trough (CreaseBrush). Keep the lint clean (off by default, kept in the
+// settings, as the bevel's) holds the stroke to its lint guard. Either
+// button.
+class CreaseTool : public BrushTool {
+    Q_OBJECT
+public:
+    explicit CreaseTool(QObject* parent = nullptr);
+
+    int strength() const { return strength_; }
+    void setStrength(int strength);
+    bool inkTrough() const { return inkTrough_; }
+    void setInkTrough(bool ink);
+    bool keepLint() const { return keepLint_; }
+    void setKeepLint(bool keep);
+
+    QString status() const override;
+
+protected:
+    std::unique_ptr<Brush> makeBrush(Qt::MouseButton button) const override;
+    bool paintsShades() const override { return true; }
+
+private:
+    int strength_ = 1;
+    bool inkTrough_ = false;
+    bool keepLint_ = false;
+};
+
 // Glow brush (PLAN §10, "Shading"): the dark cells under it near a light of
 // the view's ramp (its top rungs) take that light's colour, one rung a cell
 // down to the ground, as far as the reach (GlowBrush). Keep the lint clean
