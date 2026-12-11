@@ -20,6 +20,7 @@
 
 #include "blockwright/brush.h"
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
 #include "blockwright/halfblock.h"
@@ -832,6 +833,185 @@ TEST_CASE("the bevel's width and Keep the lint clean are kept between runs", "[s
     {
         MainWindow w;
         CHECK(bevelTool(w)->width() == kMaxBevelWidth);
+    }
+}
+
+namespace {
+
+GlowTool* glowTool(MainWindow& w) {
+    auto* t = qobject_cast<GlowTool*>(w.tools()->find(QStringLiteral("glow")));
+    REQUIRE(t);
+    return t;
+}
+
+struct FreshGlowSettings {
+    static QString dir() { return QFileInfo(bwtest::scratchSettingsFile()).absolutePath(); }
+    FreshGlowSettings() {
+        REQUIRE(bwtest::settingsInScratch(dir()));
+        appSettings()->remove(QStringLiteral("glow"));
+    }
+    ~FreshGlowSettings() {
+        if (bwtest::settingsInScratch(dir()))
+            appSettings()->remove(QStringLiteral("glow"));
+    }
+};
+
+} // namespace
+
+TEST_CASE("the glow brush is in the Tools menu and the shading group, with no shortcut, with its rows") {
+    FreshGlowSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    QAction* a = act(w, QStringLiteral("glowTool"));
+    CHECK(a->shortcut().isEmpty());
+    bool inMenu = false;
+    for (QMenu* m : w.findChildren<QMenu*>())
+        if (m->title() == QStringLiteral("&Tools"))
+            inMenu = m->actions().contains(a);
+    CHECK(inMenu);
+    QToolButton* b = w.toolbox()->buttonFor(QStringLiteral("glow"));
+    REQUIRE(b);
+    CHECK(b == w.toolbox()->buttonFor(QStringLiteral("rampShade")));
+    CHECK((b->defaultAction() == a || (b->menu() && b->menu()->actions().contains(a))));
+
+    ToolOptions* d = dock(w);
+    QSpinBox* reach = d->glowReachBox();
+    QSpinBox* source = d->glowSourceBox();
+    QCheckBox* keep = d->glowLintBox();
+    use(w, "bevel");
+    for (QWidget* row : {static_cast<QWidget*>(reach), static_cast<QWidget*>(source), static_cast<QWidget*>(keep)})
+        CHECK_FALSE(row->isVisibleTo(d));
+    use(w, "glow");
+    CHECK(a->isChecked());
+    CHECK(d->shown().testFlag(ToolOptions::Option::Glow));
+    for (QWidget* row : {static_cast<QWidget*>(reach), static_cast<QWidget*>(source), static_cast<QWidget*>(keep),
+                         static_cast<QWidget*>(d->rampBox())})
+        CHECK(row->isVisibleTo(d));
+    CHECK_FALSE(d->lightBox()->isVisibleTo(d));
+    CHECK_FALSE(d->bevelLintBox()->isVisibleTo(d));
+    CHECK(reach->minimum() == kMinGlowReach);
+    CHECK(reach->maximum() == kMaxGlowReach);
+    CHECK(reach->value() == kDefaultGlowReach);
+    CHECK(source->minimum() == kMinGlowSource);
+    CHECK(source->maximum() == kMaxGlowSource);
+    CHECK(source->value() == kDefaultGlowSource);
+    CHECK_FALSE(keep->isChecked());
+    CHECK(glowTool(w)->status().contains(QStringLiteral("reach 2")));
+    reach->setValue(5);
+    source->setValue(3);
+    CHECK(glowTool(w)->reach() == 5);
+    CHECK(glowTool(w)->sourceRungs() == 3);
+    CHECK(glowTool(w)->status().contains(QStringLiteral("reach 5")));
+    keep->setChecked(true);
+    CHECK(glowTool(w)->keepLint());
+    CHECK(glowTool(w)->status().contains(QStringLiteral("keeping the lint clean")));
+    // and the dock follows the tool
+    glowTool(w)->setReach(2);
+    glowTool(w)->setSourceRungs(2);
+    glowTool(w)->setKeepLint(false);
+    CHECK(reach->value() == 2);
+    CHECK(source->value() == 2);
+    CHECK_FALSE(keep->isChecked());
+}
+
+TEST_CASE("a glow drag lights the dark beside a lamp as the brush does, one undo step") {
+    FreshGlowSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    CanvasView* v = w.canvasView();
+    v->setRamp(steel());
+    v->setBrushSettings(BrushSettings{16, Tip::Square, 1.0, PressureTo::Nothing});
+    {
+        CellEdit e;
+        e.changes.push_back({6, 4, at(w, 6, 4), rungCell(steel(), 12)});
+        e.changes.push_back({7, 4, at(w, 7, 4), rungCell(steel(), 12)});
+        REQUIRE(v->applyEdit(e));
+    }
+    const Canvas before = w.document()->canvas();
+    use(w, "glow");
+    for (const int reach : {2, 4}) {
+        INFO("reach " << reach);
+        glowTool(w)->setReach(reach);
+        const int steps = w.document()->undoStack()->index();
+        const CellEdit shown = drag(w, {{6, 8}, {8, 8}});
+        landed(w, shown, steps);
+        // every cell it wrote is the cell the glow gives it, and every cell
+        // the glow lights was written
+        const GlowBrush glow(steel(), reach, kDefaultGlowSource, false);
+        const Stroke probe(before, glow, BrushSettings{}, StrokeOptions{});
+        std::set<Point> lit;
+        for (int y = 0; y < before.height(); ++y)
+            for (int x = 0; x < before.width(); ++x)
+                if (glow.paintCell(probe, x, y, 1.0))
+                    lit.insert({x, y});
+        CHECK(cells(shown) == lit);
+        for (const auto& [p, cell] : written(shown))
+            CHECK(cell == *glow.paintCell(probe, p.first, p.second, 1.0));
+        CHECK(rungOf(steel(), at(w, 5, 4)) == 11);
+        CHECK(rungOf(steel(), at(w, 4, 4)) == 10);
+        w.document()->undoStack()->undo();
+        CHECK(w.document()->canvas() == before);
+    }
+}
+
+TEST_CASE("a glow drag never darkens a cell of another ramp, iCE on or off") {
+    // a Yellow sunset lamp (rung 20) with White beside it: the brightest
+    // colour there is stays White
+    FreshGlowSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    CanvasView* v = w.canvasView();
+    const Ramp sunset = *findRamp("sunset");
+    v->setRamp(sunset);
+    v->setBrushSettings(BrushSettings{16, Tip::Square, 1.0, PressureTo::Nothing});
+    {
+        CellEdit e;
+        e.changes.push_back({6, 4, at(w, 6, 4), rungCell(sunset, 20)});
+        e.changes.push_back({7, 4, at(w, 7, 4), rungCell(steel(), 12)});
+        e.changes.push_back({8, 4, at(w, 8, 4), rungCell(steel(), 12)});
+        REQUIRE(v->applyEdit(e));
+    }
+    use(w, "glow");
+    for (const bool ice : {false, true}) {
+        INFO("ice " << ice);
+        w.document()->setIce(ice);
+        REQUIRE(w.document()->format().ice == ice);
+        const Canvas before = w.document()->canvas();
+        const CellEdit shown = drag(w, {{7, 4}, {8, 4}});
+        CHECK(at(w, 7, 4) == before.at(7, 4));
+        CHECK(at(w, 8, 4) == before.at(8, 4));
+        CHECK_FALSE(at(w, 5, 4) == before.at(5, 4));  // the dark beside it still lights
+        if (!shown.empty())
+            w.document()->undoStack()->undo();
+        REQUIRE(w.document()->canvas() == before);
+    }
+}
+
+TEST_CASE("the glow's reach, source and Keep the lint clean are kept between runs", "[settings]") {
+    FreshGlowSettings fresh;
+    {
+        MainWindow w;
+        CHECK(glowTool(w)->reach() == kDefaultGlowReach);
+        CHECK_FALSE(glowTool(w)->keepLint());
+        dock(w)->glowReachBox()->setValue(3);
+        dock(w)->glowSourceBox()->setValue(4);
+        dock(w)->glowLintBox()->setChecked(true);
+    }
+    REQUIRE(bwtest::settingsInScratch(FreshGlowSettings::dir()));
+    CHECK(appSettings()->value(QStringLiteral("glow/reach")).toInt() == 3);
+    CHECK(appSettings()->value(QStringLiteral("glow/source")).toInt() == 4);
+    CHECK(appSettings()->value(QStringLiteral("glow/keepLint")).toBool());
+    {
+        MainWindow w;
+        CHECK(glowTool(w)->reach() == 3);
+        CHECK(glowTool(w)->sourceRungs() == 4);
+        CHECK(glowTool(w)->keepLint());
+        CHECK(dock(w)->glowReachBox()->value() == 3);
+    }
+    appSettings()->setValue(QStringLiteral("glow/reach"), 40);
+    {
+        MainWindow w;
+        CHECK(glowTool(w)->reach() == kMaxGlowReach);
     }
 }
 

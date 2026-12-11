@@ -6,6 +6,7 @@
 #include "settings.h"
 
 #include "blockwright/brushes/bevel.h"
+#include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/clone.h"
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
@@ -812,6 +813,66 @@ QString BevelTool::status() const {
 
 std::unique_ptr<Brush> BevelTool::makeBrush(Qt::MouseButton) const {
     return std::make_unique<BevelBrush>(view()->ramp(), brushSettings().lightDirection, width_, keepLint_);
+}
+
+namespace {
+
+const QString kGlowReachKey = QStringLiteral("glow/reach");
+const QString kGlowSourceKey = QStringLiteral("glow/source");
+const QString kGlowKeepLintKey = QStringLiteral("glow/keepLint");
+
+} // namespace
+
+GlowTool::GlowTool(QObject* parent) : BrushTool(QStringLiteral("glow"), tr("Glo&w Brush"), parent) {
+    reach_ = std::clamp(appSettings()->value(kGlowReachKey, kDefaultGlowReach).toInt(), kMinGlowReach, kMaxGlowReach);
+    source_ =
+        std::clamp(appSettings()->value(kGlowSourceKey, kDefaultGlowSource).toInt(), kMinGlowSource, kMaxGlowSource);
+    keepLint_ = appSettings()->value(kGlowKeepLintKey, false).toBool();
+}
+
+void GlowTool::setReach(int reach) {
+    reach = std::clamp(reach, kMinGlowReach, kMaxGlowReach);
+    if (reach == reach_)
+        return;
+    reach_ = reach;
+    appSettings()->setValue(kGlowReachKey, reach);
+    settingsChanged();
+    emit changed();
+}
+
+void GlowTool::setSourceRungs(int rungs) {
+    rungs = std::clamp(rungs, kMinGlowSource, kMaxGlowSource);
+    if (rungs == source_)
+        return;
+    source_ = rungs;
+    appSettings()->setValue(kGlowSourceKey, rungs);
+    settingsChanged();
+    emit changed();
+}
+
+void GlowTool::setKeepLint(bool keep) {
+    if (keep == keepLint_)
+        return;
+    keepLint_ = keep;
+    appSettings()->setValue(kGlowKeepLintKey, keep);
+    settingsChanged();
+    emit changed();
+}
+
+QString GlowTool::status() const {
+    if (!view())
+        return QString();
+    if (refusesLayer())
+        return pixelRefusal();
+    const QString s = plural(source_, tr("Ramp %1, reach %2, light from the top rung"),
+                             tr("Ramp %1, reach %2, light from the top %n rungs"))
+                          .arg(QString::fromStdString(view()->ramp().name))
+                          .arg(reach_);
+    return keepLint_ ? tr("%1, keeping the lint clean").arg(s) : s;
+}
+
+std::unique_ptr<Brush> GlowTool::makeBrush(Qt::MouseButton) const {
+    return std::make_unique<GlowBrush>(view()->ramp(), reach_, source_, keepLint_);
 }
 
 QString textureKindName(TextureKind kind) {

@@ -42,6 +42,7 @@ const std::vector<ActionKeys>& actionKeys() {
         {"colorize", {"points", "button"}},
         {"outline", {"points", "button"}},
         {"rimLight", {"points", "button"}},
+        {"glow", {"points", "button"}},
         {"texture", {"points", "button"}},
         {"spray", {"points", "button"}},
         // the clone stamp: its source (Ctrl+click) and Tool Options' Aligned,
@@ -110,7 +111,7 @@ const std::vector<ActionKeys>& actionKeys() {
 const std::set<std::string_view> kOptionKeys = {
     "fg",       "bg",      "size",   "tip",    "strength", "pressure", "light",  "ramp",
     "symmetry", "form",    "hardness", "outline", "keepLint", "glyph", "filled", "pencil",
-    "gradient", "texture", "spray",   "pasteMode",
+    "gradient", "texture", "spray",   "glow",     "pasteMode",
 };
 
 const std::set<std::string_view> kStepKeys = {"name", "action", "capture", "screenshot"};
@@ -456,6 +457,15 @@ void readOptions(const std::string& where, const QJsonObject& o, Options& opt) {
         if (s.contains("seed"))
             so.seed = intOf(where, "spray seed", s["seed"], 0, kMaxSpraySeed);
         opt.spray = so;
+    }
+    if (o.contains("glow")) {
+        const QJsonObject g = objectOf(where, "glow", o["glow"], {"reach", "source"});
+        GlowOptions go;
+        if (g.contains("reach"))
+            go.reach = intOf(where, "glow reach", g["reach"], kMinGlowReach, kMaxGlowReach);
+        if (g.contains("source"))
+            go.source = intOf(where, "glow source", g["source"], kMinGlowSource, kMaxGlowSource);
+        opt.glow = go;
     }
     if (o.contains("aligned"))
         opt.aligned = boolOf(where, "aligned", o["aligned"]);

@@ -12,6 +12,7 @@
 #include "blockwright/brushes/despeckle.h"
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/form.h"
+#include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/shading.h"
 #include "blockwright/lint.h"
 #include "blockwright/project.h"
@@ -622,6 +623,99 @@ TEST_CASE("cli shade --bevel raises the edges facing the light and darkens the f
     o.box = lint::Box{0, 0, 4, 13};
     AnsiDocument doc = block;
     CHECK(bwcli::shadeDocument(doc, o).edit.empty());
+}
+
+TEST_CASE("cli shade --glow spills the lamps' light into the dark beside them as the editor's Glow Brush does", "[cli][shade][glow]") {
+    // two W lamps and a w lamp on black, with a K cell beside one: the glow
+    // lifts the dark around them and leaves the lamps alone
+    const Ramp r = steel();
+    AnsiDocument block = blackDoc(30, 12);
+    block.canvas.at(8, 5) = rungCell(r, 12);
+    block.canvas.at(9, 5) = rungCell(r, 12);
+    block.canvas.at(20, 6) = rungCell(r, 11);
+    block.canvas.at(11, 5) = rungCell(r, 4);
+    bwcli::ShadeOptions o;
+    o.ramp = r;
+    o.mode = bwcli::ShadeMode::Glow;
+    o.box = lint::Box{0, 0, 29, 11};
+    for (const int reach : {1, 2, 6}) {
+        for (const int source : {1, 2}) {
+            INFO("reach " << reach << " source " << source);
+            o.glowReach = reach;
+            o.glowSource = source;
+            AnsiDocument doc = block;
+            const bwcli::Shaded s = bwcli::shadeDocument(doc, o);
+            CHECK_FALSE(s.edit.empty());
+            CHECK(doc.canvas.at(8, 5) == block.canvas.at(8, 5));
+            CHECK(doc.canvas.at(9, 5) == block.canvas.at(9, 5));
+            // each change lifts a cell to the glow's rung, never darkens
+            for (const CellChange& ch : s.edit.changes) {
+                INFO(ch.x << "," << ch.y);
+                const auto g = glowRung(block.canvas, r, ch.x, ch.y, reach, source);
+                REQUIRE(g.has_value());
+                CHECK(rungOf(r, doc.canvas.at(ch.x, ch.y)) == *g);
+                CHECK(*g > *rungOf(r, block.canvas.at(ch.x, ch.y)));
+            }
+            // the same as the editor's Glow Brush with its default settings
+            Canvas want = block.canvas;
+            paintRegion(block.canvas, GlowBrush(r, reach, source, false), {}).apply(want);
+            CHECK(doc.canvas == want);
+        }
+    }
+    // outside the box it stays
+    o.glowReach = 2;
+    o.glowSource = 2;
+    o.box = lint::Box{0, 0, 4, 11};
+    AnsiDocument doc = block;
+    CHECK(bwcli::shadeDocument(doc, o).edit.empty());
+}
+
+TEST_CASE("cli shade --glow never darkens a cell of another ramp, iCE on or off", "[cli][shade][glow]") {
+    // a Yellow sunset lamp (rung 20) beside White, and a Yellow skin lamp
+    // (rung 16) beside light cyan, the top of sea: both stay as they are
+    for (const bool ice : {false, true}) {
+        INFO("ice " << ice);
+        AnsiDocument block = blackDoc(12, 3);
+        block.ice = ice;
+        block.canvas.at(1, 0) = rungCell(*findRamp("sunset"), 20);
+        block.canvas.at(2, 0) = rungCell(steel(), 12);
+        block.canvas.at(3, 0) = rungCell(steel(), 12);
+        block.canvas.at(1, 2) = rungCell(*findRamp("skin"), 16);
+        block.canvas.at(2, 2) = rungCell(*findRamp("sea"), 12);
+        for (const char* ramp : {"sunset", "skin"}) {
+            INFO(ramp);
+            bwcli::ShadeOptions o;
+            o.ramp = *findRamp(ramp);
+            o.mode = bwcli::ShadeMode::Glow;
+            o.box = lint::Box{0, 0, 11, 2};
+            AnsiDocument doc = block;
+            bwcli::shadeDocument(doc, o);
+            CHECK(doc.ice == ice);
+            CHECK(doc.canvas.at(2, 0) == block.canvas.at(2, 0));
+            CHECK(doc.canvas.at(3, 0) == block.canvas.at(3, 0));
+            CHECK(doc.canvas.at(2, 2) == block.canvas.at(2, 2));
+        }
+    }
+}
+
+TEST_CASE("cli shade --glow runs without the lint guard, as the editor's default does", "[cli][shade][glow]") {
+    // a W lamp with a dim grey cell (rung 6) a column past its reach: the
+    // glow's ladder meeting it adds a finding the guard refuses
+    const Ramp r = steel();
+    AnsiDocument block = blackDoc(12, 3);
+    block.canvas.at(3, 1) = rungCell(r, 12);
+    block.canvas.at(6, 1) = rungCell(r, 6);
+    bwcli::ShadeOptions o;
+    o.ramp = r;
+    o.mode = bwcli::ShadeMode::Glow;
+    o.box = lint::Box{0, 0, 11, 2};
+    AnsiDocument doc = block;
+    REQUIRE_FALSE(bwcli::shadeDocument(doc, o).edit.empty());
+    Canvas plain = block.canvas, guarded = block.canvas;
+    paintRegion(block.canvas, GlowBrush(r, 2, 2, false), {}).apply(plain);
+    paintRegion(block.canvas, GlowBrush(r, 2, 2, true), {}).apply(guarded);
+    REQUIRE_FALSE(plain == guarded);
+    CHECK(doc.canvas == plain);
 }
 
 TEST_CASE("cli shade --rim over a selection wider and taller than one dab reaches every cell", "[cli][shade][rim]") {

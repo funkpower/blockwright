@@ -209,6 +209,11 @@ void showSettings(MainWindow& w, const bwcli::replay::ToolSettings& s) {
         t->setBanding(s.gradientBanding);
         t->setRungs(s.gradientFrom, s.gradientTo);
     }
+    if (auto* t = toolNamed<GlowTool>(w, "glow")) {
+        t->setReach(s.glow.reach);
+        t->setSourceRungs(s.glow.source);
+        t->setKeepLint(s.keepLint);
+    }
     if (auto* t = toolNamed<SprayTool>(w, "spray")) {
         t->setKind(s.spray.kind);
         t->setDensity(s.spray.density);

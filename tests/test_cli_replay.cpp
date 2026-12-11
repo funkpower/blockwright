@@ -13,6 +13,7 @@
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/drawing.h"
 #include "blockwright/brushes/form.h"
+#include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/shading.h"
 #include "blockwright/brushes/smudge.h"
 #include "blockwright/brushes/soft.h"
@@ -361,6 +362,83 @@ int changedCells(const bwcli::replay::Outcome& out) {
 // One stroke on a blank start, captured before and after.
 bwcli::replay::Outcome stroke(const std::string& options, const std::string& points) {
     return blank(R"({"name": "s", "capture": "before-after", )" + options + R"(, "points": )" + points + "}");
+}
+
+TEST_CASE("a glow step takes its reach, source rungs and the lint guard, and paints what the core brush paints",
+          "[replay][glow]") {
+    // a W block two columns by two rows, glowing into the black round it
+    const std::string lamp = R"({"name": "lamp", "action": "rectangle", "filled": true, "fg": 15, "from": [8, 8],
+                                "to": [9, 11]},)";
+    const std::vector<Dab> dabs{{5, 5, 1.0}, {13, 5, 1.0}};
+    const std::string points = R"("points": [[5, 5], [13, 5]], "capture": "before-after"})";
+    for (const bool keep : {false, true}) {
+        for (const auto& [reach, source] : {std::pair{1, 1}, std::pair{4, 1}, std::pair{6, 3}}) {
+            INFO("keepLint " << keep << " reach " << reach << " source " << source);
+            const auto out = blank(lamp + R"({"name": "glow", "action": "glow", "ramp": "steel", "size": 5,
+                                   "keepLint": )" + (keep ? "true" : "false") + R"(, "glow": {"reach": )" +
+                                   std::to_string(reach) + R"(, "source": )" + std::to_string(source) + "}, " +
+                                   points);
+            // the lamp step's capture, then the glow's before and after
+            REQUIRE(out.captures.size() == 3);
+            BrushSettings settings;
+            settings.size = 5;
+            Canvas want = cellsOf(out.captures[1]);
+            const CellEdit edit =
+                paintStroke(want, GlowBrush(*findRamp("steel"), reach, source, keep), settings, dabs, {});
+            CHECK_FALSE(edit.empty());
+            edit.apply(want);
+            CHECK(cellsOf(out.captures[2]) == want);
+        }
+    }
+    // the options hold for the steps after, and a wider reach lights more
+    const auto narrow = blank(lamp + R"({"name": "set", "action": "glow", "ramp": "steel", "size": 5,
+                                 "glow": {"reach": 1}}, {"name": "glow", "action": "glow", )" + points);
+    const auto wide = blank(lamp + R"({"name": "glow", "action": "glow", "ramp": "steel", "size": 5,
+                               "glow": {"reach": 6}, )" + points);
+    const auto lit = [](const bwcli::replay::Outcome& out) {
+        REQUIRE(out.captures.size() >= 2);
+        const Canvas& before = cellsOf(out.captures[out.captures.size() - 2]);
+        const Canvas& after = cellsOf(out.captures.back());
+        int n = 0;
+        for (int y = 0; y < before.height(); ++y)
+            for (int x = 0; x < before.width(); ++x)
+                n += !(before.at(x, y) == after.at(x, y));
+        return n;
+    };
+    CHECK(lit(narrow) > 0);
+    CHECK(lit(narrow) < lit(wide));
+    CHECK_THROWS_WITH(blank(R"({"name": "g", "action": "glow", "glow": {"reach": 7}})"),
+                      "step 1 (g): \"glow reach\" must be a whole number 1 to 6");
+    CHECK_THROWS_WITH(blank(R"({"name": "g", "action": "glow", "glow": {"source": 0}})"),
+                      "step 1 (g): \"glow source\" must be a whole number 1 to 8");
+    CHECK_THROWS_WITH(blank(R"({"name": "g", "action": "glow", "glow": {"spread": 2}})"),
+                      "step 1 (g): \"glow\" has no \"spread\"");
+}
+
+TEST_CASE("a glow step never darkens a cell of another ramp, iCE on or off", "[replay][glow]") {
+    // a Yellow lamp (the top of sunset and of skin) with White beside it on
+    // the top row and light cyan, the top of sea, on the bottom row
+    for (const bool ice : {false, true})
+        for (const char* ramp : {"sunset", "skin"}) {
+            INFO("ice " << ice << " " << ramp);
+            const auto out = replayed(std::string(R"({"version": 1, "start": {"blank": [8, 3]}, "ice": )") +
+                                      (ice ? "true" : "false") + R"(, "steps": [
+                {"name": "lamp", "action": "glyph", "glyph": "█", "fg": 14, "size": 1, "points": [[1, 0], [1, 1], [1, 2]]},
+                {"name": "white", "action": "glyph", "glyph": "█", "fg": 15, "size": 1, "points": [[2, 0], [3, 0]]},
+                {"name": "cyan", "action": "glyph", "glyph": "█", "fg": 11, "size": 1, "points": [[2, 2], [3, 2]]},
+                {"name": "glow", "action": "glow", "ramp": ")" + ramp + R"(", "size": 8,
+                 "points": [[3, 1]], "capture": "before-after"}]})");
+            REQUIRE(out.captures.size() >= 2);
+            const Canvas& before = cellsOf(out.captures[out.captures.size() - 2]);
+            const Canvas& after = cellsOf(out.captures.back());
+            REQUIRE(solidColour(before.at(1, 0)) == Yellow);
+            REQUIRE(solidColour(before.at(2, 0)) == White);
+            REQUIRE(solidColour(before.at(2, 2)) == LightCyan);
+            for (const auto& [x, y] : {std::pair{2, 0}, std::pair{3, 0}, std::pair{2, 2}, std::pair{3, 2}}) {
+                INFO(x << "," << y);
+                CHECK(after.at(x, y) == before.at(x, y));
+            }
+        }
 }
 
 TEST_CASE("pressure to size scales a stroke's footprint by its points' pressure, as a stylus's (#382)",

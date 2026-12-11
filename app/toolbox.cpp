@@ -120,7 +120,7 @@ const QList<QStringList>& Toolbox::groups() {
         {QStringLiteral("halfBlock"), QStringLiteral("shade"), QStringLiteral("glyph"), QStringLiteral("colorize")},
         // The brushes that walk a ramp.
         {QStringLiteral("rampShade"), QStringLiteral("form"), QStringLiteral("soft"), QStringLiteral("despeckle"),
-         QStringLiteral("smudge")},
+         QStringLiteral("smudge"), QStringLiteral("glow")},
         // The detail brushes: those that find an edge, the texture stamp, the
         // clone stamp and the glyph spray.
         {QStringLiteral("outline"), QStringLiteral("rimLight"), QStringLiteral("bevel"),

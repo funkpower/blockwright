@@ -704,6 +704,19 @@ expect "shade --bevel with --rim" 2 'shade takes one mode' -- "$cli" shade --bev
 expect "shade --bevel-width 3" 2 'bevel-width' -- "$cli" shade --bevel --bevel-width 3 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
 expect "--bevel-width without --bevel" 2 '--bevel-width is a shade --bevel option' -- \
   "$cli" shade --rim --bevel-width 2 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+# the glow brush (#542): the dark beside a light takes its colour
+expect "shade --glow" 0 '^glowed [0-9][0-9]* cells reaching 2 along steel in 10,2-29,9$' -- \
+  "$cli" shade --glow --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/glow.ans"
+expect "shade --glow --reach 6 --glow-source 3" 0 '^glowed [0-9][0-9]* cells reaching 6 along steel in 10,2-29,9$' -- \
+  "$cli" shade --glow --reach 6 --glow-source 3 --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/glow6.ans"
+expect "shade --glow needs a selection" 2 'shade --glow needs a selection' -- "$cli" shade --glow --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --glow with --bevel" 2 'shade takes one mode' -- "$cli" shade --glow --bevel --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "shade --reach 7" 2 'reach' -- "$cli" shade --glow --reach 7 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "shade --glow-source 0" 2 'glow-source' -- "$cli" shade --glow --glow-source 0 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "--reach without --glow" 2 '--reach is a shade --glow option' -- \
+  "$cli" shade --bevel --reach 2 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
+expect "--glow-source without --glow" 2 '--glow-source is a shade --glow option' -- \
+  "$cli" shade --rim --glow-source 2 --ramp steel --box 0,0,9,9 "$sphere" "$tmp/x.ans"
 # a project's light (#545): shade on a project without --light lights it
 # from the project's own; --light still wins
 "$cli" unpack "$tmp/black.ans" "$tmp/lit" > /dev/null
@@ -723,9 +736,9 @@ expect "shade --form on a project without a light is lit from NW" 0 'lit from NW
   "$cli" shade --form dome --ramp steel --mask "$tmp/block.ans" "$tmp/unlit.bwp" "$tmp/unlit.ans"
 expect "shade mask of the wrong size" 2 "--mask .*tux\.ans is 30x17, .*sphere-steel\.ans is 72x34" -- \
   "$cli" shade --form dome --ramp steel --mask "$piece" "$sphere" "$tmp/x.ans"
-expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim or --bevel' -- \
+expect "shade two modes" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel or --glow' -- \
   "$cli" shade --form dome --rim --ramp steel "$sphere" "$tmp/x.ans"
-expect "shade --form with --darken" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim or --bevel' -- \
+expect "shade --form with --darken" 2 'shade takes one mode: the rung step, --form, --despeckle, --rim, --bevel or --glow' -- \
   "$cli" shade --form dome --darken --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --despeckle with --steps" 2 'shade takes one mode' -- "$cli" shade --despeckle --steps 2 --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --despeckle with --rim" 2 'shade takes one mode' -- "$cli" shade --despeckle --rim --ramp steel "$sphere" "$tmp/x.ans"

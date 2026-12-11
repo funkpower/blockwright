@@ -155,6 +155,7 @@ struct ToolSettings {
     int gradientFrom = 0, gradientTo = longestTopRung();
     bw::TextureOptions texture;
     bw::SprayOptions spray;
+    bw::GlowOptions glow;
     bw::PasteMode pasteMode = bw::PasteMode::Normal;
     // The clone stamp's (#418): Tool Options' Aligned (on), and the source
     // the clone steps so far set with the distance their strokes set, which

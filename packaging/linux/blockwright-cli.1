@@ -115,7 +115,7 @@ is refused.
 .TP
 .BI shade " in out"
 Lighten or darken cells along a ramp's shading ladder, or run the form,
-despeckle, rim-light or bevel brush over a box or a mask; a .bwp
+despeckle, rim-light, bevel or glow brush over a box or a mask; a .bwp
 .I out
 is refused, and
 .B \-\-output\-encoding
@@ -126,6 +126,12 @@ With
 lights the form from behind and
 .B \-\-open\-edge
 carries it on past the canvas's edges.
+With
+.BR \-\-glow ,
+.BI \-\-reach " N"
+(1\(en6, 2 by default) is how far the light spills, in columns, and
+.BI \-\-glow\-source " N"
+(1\(en8, 2 by default) how many of the ramp's top rungs give light.
 .TP
 .BI lint " in"
 Check the shading ladders, pixel noise and the craft rules; exits 4 when

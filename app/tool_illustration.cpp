@@ -307,6 +307,19 @@ const std::vector<Script>& scripts() {
                      },
                      {cellDrag(0, 1, 15, 1), cellDrag(0, 3, 15, 3), cellDrag(0, 5, 15, 5)}});
 
+        // Two lamps on a dark ground: the stroke lights the dark beside them.
+        s.push_back({QStringLiteral("glow"), [] { return new GlowTool; },
+                     [fire](Canvas& c) {
+                         c.at(4, 3) = rungCell(fire, fire.topRung());
+                         c.at(5, 3) = rungCell(fire, fire.topRung());
+                         c.at(11, 3) = rungCell(fire, fire.topRung() - 1);
+                     },
+                     [fire](Document&, CanvasView& v) {
+                         v.setRamp(fire);
+                         setBrush(v, 6, 1.0);
+                     },
+                     {cellDrag(0, 2, 15, 2), cellDrag(0, 4, 15, 4)}});
+
         s.push_back({QStringLiteral("texture"), [] { return new TextureTool; }, {},
                      [](Document&, CanvasView& v) {
                          v.setRamp(ramp("wood"));

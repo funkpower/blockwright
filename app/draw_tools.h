@@ -524,6 +524,35 @@ private:
     bool keepLint_ = false;
 };
 
+// Glow brush (PLAN §10, "Shading"): the dark cells under it near a light of
+// the view's ramp (its top rungs) take that light's colour, one rung a cell
+// down to the ground, as far as the reach (GlowBrush). Keep the lint clean
+// (off by default, kept in the settings, as the bevel's) holds each stamp
+// to the stroke's lint guard. Either button.
+class GlowTool : public BrushTool {
+    Q_OBJECT
+public:
+    explicit GlowTool(QObject* parent = nullptr);
+
+    int reach() const { return reach_; }
+    void setReach(int reach);
+    int sourceRungs() const { return source_; }
+    void setSourceRungs(int rungs);
+    bool keepLint() const { return keepLint_; }
+    void setKeepLint(bool keep);
+
+    QString status() const override;
+
+protected:
+    std::unique_ptr<Brush> makeBrush(Qt::MouseButton button) const override;
+    bool paintsShades() const override { return true; }
+
+private:
+    int reach_ = 2;
+    int source_ = 2;
+    bool keepLint_ = false;
+};
+
 // The name a texture kind goes by in Tool Options and the status bar.
 QString textureKindName(TextureKind kind);
 

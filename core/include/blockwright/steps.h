@@ -214,6 +214,7 @@
 #include "blockwright/brushes/detail.h"
 #include "blockwright/brushes/form.h"
 #include "blockwright/brushes/gradient.h"
+#include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
 #include "blockwright/canvas_size.h"
@@ -289,7 +290,7 @@ struct Options {
     std::optional<FormOptions> form;      // the form brush's shape, rim, glint, back light and open edge
     std::optional<double> hardness;       // the soft brush's, 0-1; default 0
     std::optional<OutlineShape> outline;  // the outline brush's shape; default ramp
-    std::optional<bool> keepLint;         // the rim light brush's; default off
+    std::optional<bool> keepLint;         // the rim light and glow brushes'; default off
     std::optional<char32_t> glyph;        // the glyph brush's; default █
     std::optional<bool> filled;           // rectangle and ellipse; default outline
     std::optional<Connectivity> pencil;   // the half-block brush's joins; default 4
@@ -298,6 +299,7 @@ struct Options {
     std::optional<int> gradientFrom, gradientTo;  // rungs; default 0 to the ramp's top
     std::optional<TextureOptions> texture;
     std::optional<SprayOptions> spray;
+    std::optional<GlowOptions> glow;      // the glow brush's reach and source rungs; default 2 and 2
     std::optional<PasteMode> pasteMode;   // paste and moveSelection; default normal
     // The clone stamp's Aligned (CloneSource::aligned); default on. Only a
     // clone step sets it, as only that tool shows it.

@@ -386,8 +386,15 @@ TEST_CASE("the toolbox has a button for every tool, with the Tools menu's action
         CHECK_FALSE(a->icon().isNull());
         // the tooltip names the tool and its shortcut
         CHECK(a->toolTip().startsWith(QString(t->name()).remove(QLatin1Char('&'))));
-        REQUIRE_FALSE(a->shortcut().isEmpty());
-        CHECK(a->toolTip().contains(keyText(a->shortcut())));
+        // every tool but the Glow Brush has a key: it has none by default
+        // (#542, PLAN §10), so its tooltip is its name alone
+        if (t->id() == QStringLiteral("glow")) {
+            CHECK(a->shortcut().isEmpty());
+            CHECK(a->toolTip().section(QLatin1Char('\n'), 0, 0) == QString(t->name()).remove(QLatin1Char('&')));
+        } else {
+            REQUIRE_FALSE(a->shortcut().isEmpty());
+            CHECK(a->toolTip().contains(keyText(a->shortcut())));
+        }
         CHECK(b->focusPolicy() == Qt::NoFocus);
     }
     // a single tool's button has no menu; a group's has its tools, in order

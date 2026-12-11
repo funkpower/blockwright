@@ -52,6 +52,7 @@ class GlyphTool;
 class GradientTool;
 class RimLightTool;
 class BevelTool;
+class GlowTool;
 class SelectTool;
 class Tool;
 class ToolRegistry;
@@ -86,6 +87,7 @@ public:
         Transform = 1 << 22,     // the Move/Transform tool's place, size and scale of a reference layer
         FrameStyle = 1 << 23,    // the Frame tool's style and colours
         Bevel = 1 << 24,         // the bevel's width and lint guard
+        Glow = 1 << 25,          // the glow's reach, source rungs and lint guard
     };
     Q_DECLARE_FLAGS(Options, Option)
 
@@ -152,6 +154,9 @@ public:
     QCheckBox* rimLintBox() const { return rimLint_; }
     QSpinBox* bevelWidthBox() const { return bevelWidth_; }
     QCheckBox* bevelLintBox() const { return bevelLint_; }
+    QSpinBox* glowReachBox() const { return glowReach_; }
+    QSpinBox* glowSourceBox() const { return glowSource_; }
+    QCheckBox* glowLintBox() const { return glowLint_; }
     TextOptions* textOptions() const { return text_; }
     TransformOptions* transformOptions() const { return transform_; }
 
@@ -196,6 +201,7 @@ private:
     FrameTool* frameTool_;
     RimLightTool* rimTool_;
     BevelTool* bevelTool_;
+    GlowTool* glowTool_;
     QFormLayout* form_layout_;
     QBoxLayout* titleBlock_;
     // Each setting that shares a form row with another: its label, if it
@@ -252,6 +258,9 @@ private:
     QCheckBox* rimLint_;
     QSpinBox* bevelWidth_;
     QCheckBox* bevelLint_;
+    QSpinBox* glowReach_;
+    QSpinBox* glowSource_;
+    QCheckBox* glowLint_;
     Options shown_;
     QString shownTool_;  // the id of the tool shown, for the manual link
     bool syncing_ = false;

@@ -269,6 +269,20 @@ void drawBevel(QPainter& p, const Tones& t) {
     p.drawRect(face);
 }
 
+void drawGlow(QPainter& p, const Tones& t) {
+    // a lamp with its light falling off in steps around it
+    p.setPen(Qt::NoPen);
+    p.setBrush(t.ramp(0.25));
+    p.drawEllipse(QPointF(12, 12), 10, 7);
+    p.setBrush(t.ramp(0.6));
+    p.drawEllipse(QPointF(12, 12), 6.5, 4.5);
+    p.setBrush(t.light);
+    p.drawEllipse(QPointF(12, 12), 3, 3);
+    p.setPen(t.pen(1.5));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(12, 12), 3, 3);
+}
+
 void drawTexture(QPainter& p, const Tones& t) {
     // overlapping scales in a box
     const QRectF box(3, 3, 18, 18);
@@ -308,6 +322,7 @@ const QHash<QString, Draw>& drawn() {
         {QStringLiteral("rimLight"), drawRimLight},   {QStringLiteral("texture"), drawTexture},
         {QStringLiteral("gradient"), drawGradient},  {QStringLiteral("frame"), drawFrameTool},
         {QStringLiteral("bevel"), drawBevel},
+        {QStringLiteral("glow"), drawGlow},
     };
     return d;
 }

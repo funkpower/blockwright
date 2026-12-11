@@ -11,6 +11,7 @@
 #include "blockwright/brushes/shading.h"
 #include "blockwright/brushes/smudge.h"
 #include "blockwright/brushes/soft.h"
+#include "blockwright/brushes/glow.h"
 #include "blockwright/brushes/spray.h"
 #include "blockwright/brushes/texture.h"
 #include "blockwright/canvas_size.h"
@@ -113,6 +114,8 @@ void take(ToolSettings& s, const steps::Options& o) {
         s.texture = *o.texture;
     if (o.spray)
         s.spray = *o.spray;
+    if (o.glow)
+        s.glow = *o.glow;
     if (o.pasteMode)
         s.pasteMode = *o.pasteMode;
     if (o.aligned)
@@ -237,7 +240,7 @@ void pixelsHold(State& s, const Step& st) {
     if (a == "spray")
         what = s.spray.kind == SprayKind::Stars ? "stars" : "shades";
     else if (a == "shade" || a == "rampShade" || a == "form" || a == "soft" || a == "smudge" || a == "gradient" ||
-             a == "rimLight" || a == "texture")
+             a == "rimLight" || a == "texture" || a == "glow")
         what = "shades";
     else if (a == "glyph" && st.button == Button::Left) {
         const std::vector<char32_t> unheld = pixelsUnheldGlyphs(s.glyph, s.symmetry, s.width(), s.height());
@@ -327,6 +330,8 @@ std::unique_ptr<Brush> brushFor(State& s, const Step& step) {
         return std::make_unique<RimLightBrush>(s.ramp, s.brush.lightDirection, s.keepLint);
     if (a == "texture")
         return std::make_unique<TextureBrush>(s.ramp, s.texture, s.brush.lightDirection);
+    if (a == "glow")
+        return std::make_unique<GlowBrush>(s.ramp, s.glow.reach, s.glow.source, s.keepLint);
     if (a == "spray")
         return std::make_unique<SprayBrush>(s.ramp, s.spray, s.pen.fg, dir);
     return nullptr;
