@@ -15,11 +15,14 @@ stop() { "$server" -k >/dev/null 2>&1; "$server" -w >/dev/null 2>&1; }
 trap stop EXIT
 fails=0
 
-# probe <name>: runs `cmd /c echo <name>` with its output and errors on a pipe
-# (which ends only when every process holding its write end has exited), in
-# the background; check <name> then checks what it wrote.
+# probe <name> [command...]: runs the command, `cmd /c echo <name>` if none is
+# given, with its output and errors on a pipe (which ends only when every
+# process holding its write end has exited), in the background; check <name>
+# then checks what it wrote.
 probe() {
-  (timeout 240 "$run" cmd /c echo "$1" 2>&1 | tr -d '\r' >"$tmp/out-$1"; echo "${PIPESTATUS[0]}" >"$tmp/status-$1") &
+  local name=$1; shift
+  [ $# -gt 0 ] || set -- cmd /c echo "$name"
+  (timeout 240 "$run" "$@" 2>&1 | tr -d '\r' >"$tmp/out-$name"; echo "${PIPESTATUS[0]}" >"$tmp/status-$name") &
 }
 # The server outlives the programs by 60 s: had a service held a pipe, that
 # pipe would have ended with the session, and no server would be running.
@@ -57,6 +60,15 @@ for delay in 0 0.01 0.02 0.03 0.04 0.05 0.06 0.08 0.1; do
   up=no; running && up=yes
   check "after-$delay" $up
 done
+
+# one that needs a desktop as the session starts: wine starts its desktop
+# process from the first program that asks for one, with that program's
+# output, and it lasts as long as the session (#553)
+stop
+probe desktop cmd /c "rundll32 user32.dll,GetDesktopWindow & echo desktop"
+wait
+up=no; running && up=yes
+check desktop $up
 
 # one after a server was started by hand with `wineserver -p`, which has no
 # services and stays up until it is killed (#273): the output has to end

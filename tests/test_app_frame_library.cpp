@@ -241,7 +241,8 @@ TEST_CASE("Selection > Save as Frame Style asks for the name and the corners' si
     const FrameStyle s = library::readFrameStyleEntry(fspath(f.file("dash-box.frame.json"))).style;
     CHECK(s.name == "Dash Box");
     CHECK(s.keepsBackground(0, 0));
-    CHECK(frameTool(f.w)->styleId() == libraryId(f.file("dash-box.frame.json")));
+    // (the id is of the path the library saved to, which Windows writes with a \ before the name)
+    CHECK(frameTool(f.w)->styleId() == frameStyleId(fspath(f.user.path()) / "dash-box.frame.json"));
 
     // Without a selection there is nothing to save.
     f.select({});

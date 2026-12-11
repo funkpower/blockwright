@@ -261,10 +261,8 @@ On the dev machine at the tag: `scripts/package-windows --help-bundle ~/.cache/d
 [windows/README.md § The MSI](windows/README.md#the-msi), then check it with
 `QT_WIN=… packaging/windows/check-msi --with-help dist/blockwright-<version>-x86_64.msi`
 (under `xvfb-run -a` without a display) and upload it. The tag's push runs
-the same build and check in CI's `windows` job, without the help bundle.
-Until #553 is fixed that job is red: its last step, the test suite under
-wine, fails. Every step before it (the MSI, check-msi and the build) must
-pass.
+the same build and check in CI's `windows` job, without the help bundle,
+and runs the suite under wine; every step must pass.
 
 ## 8. After publishing
 

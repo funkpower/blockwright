@@ -2049,7 +2049,9 @@ TEST_CASE("the trash is handed absolute paths when the library and stamp are rel
 
 // `..` after a link is taken where the link leads, so `lnk/../lib` is
 // <root>/a/lib, not <root>/lib: the trash must be handed the library's own
-// folder, never the one a lexical `..` would name.
+// folder, never the one a lexical `..` would name. Windows takes `..` from
+// the name before it reaches any link, so there `lnk/../lib` is <root>/lib,
+// and that is the folder the trash must be handed (#553).
 TEST_CASE("the trash is handed the folder .. reaches through a link") {
     const fs::path root = fs::canonical(scratch("coll-dotdot-link-trash"));
     fs::create_directories(root / "a" / "real");
@@ -2064,13 +2066,18 @@ TEST_CASE("the trash is handed the folder .. reaches through a link") {
         return false;
     });
     const fs::path viaLink = root / "lnk" / ".." / "lib";
+#ifdef _WIN32
+    const fs::path reached = root / "lib" / "trees";
+#else
+    const fs::path reached = root / "a" / "lib" / "trees";
+#endif
     CHECK_THROWS_AS(deleteCollection(viaLink, "Trees"), TrashUnavailable);
     REQUIRE(asked.size() == 1);
-    CHECK(asked[0] == root / "a" / "lib" / "trees");
+    CHECK(asked[0] == reached);
     asked.clear();
     CHECK_THROWS_AS(removeStamp(viaLink, viaLink / "trees" / "pine.ans"), TrashUnavailable);
     REQUIRE_FALSE(asked.empty());
-    CHECK(asked[0].parent_path() == root / "a" / "lib" / "trees");
+    CHECK(asked[0].parent_path() == reached);
 }
 
 // A library reached through a link is handed to the trash by its resolved

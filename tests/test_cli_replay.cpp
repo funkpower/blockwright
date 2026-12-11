@@ -901,7 +901,8 @@ TEST_CASE("a start file is found from the steps file's directory, never from an 
 
     // an absolute path is refused even when the file is there: the parser
     // refuses it, and start() refuses one in a Script made in code
-    const std::string abs = fs::absolute(kReplay / "layered.bwp").string();
+    // (with / between directories: a Windows path's \ is refused for itself)
+    const std::string abs = fs::absolute(kReplay / "layered.bwp").generic_string();
     REQUIRE(fs::exists(abs));
     const std::string says =
         "start: \"file\" \"" + abs + "\" is absolute; a steps file names its files relative to its own directory";
@@ -1011,7 +1012,7 @@ TEST_CASE("the load pass reads every file a step names before the replay runs (#
               "step 2 (trace): " + (dir / "refs/sketch.png").string() + ": no such file");
     }
     SECTION("an absolute path, or one pathProblem refuses, names the step and the key") {
-        const std::string abs = (dir / "fonts/a.tdf").string();
+        const std::string abs = (dir / "fonts/a.tdf").generic_string();
         CHECK(refusal(script({{"tdf", abs, 64}})) ==
               "step 1 (title): \"tdf\" \"" + abs + "\" is absolute; a steps file names its files relative to its own "
               "directory");
