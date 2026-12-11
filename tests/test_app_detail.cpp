@@ -36,6 +36,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QFileInfo>
+#include <QKeyEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QMenu>
@@ -1438,7 +1439,7 @@ TEST_CASE("the texture stamp is in the Tools menu and the toolbox, with its key 
     CHECK_FALSE(d->strengthBox()->isVisibleTo(d));
 
     CHECK(v->textureOptions() == TextureOptions{});
-    REQUIRE(kind->count() == 5);
+    REQUIRE(kind->count() == 6);
     CHECK(kind->currentData().toInt() == int(TextureKind::Scales));
     kind->setCurrentIndex(kind->findData(int(TextureKind::Hoard)));
     density->setValue(0.8);
@@ -1457,7 +1458,7 @@ TEST_CASE("the texture stamp is in the Tools menu and the toolbox, with its key 
     CHECK(v->textureOptions() == TextureOptions{TextureKind::Scales, kMaxTextureDensity, 0});
 }
 
-TEST_CASE("the texture picker offers every kind by name, brick and noise last") {
+TEST_CASE("the texture picker offers every kind by name, brick, noise and strands last") {
     FreshTextureSettings fresh;
     MainWindow w;
     CanvasView* v = w.canvasView();
@@ -1467,9 +1468,10 @@ TEST_CASE("the texture picker offers every kind by name, brick and noise last") 
                                                      {TextureKind::Foliage, "Foliage"},
                                                      {TextureKind::Hoard, "Hoard"},
                                                      {TextureKind::Brick, "Brick"},
-                                                     {TextureKind::Noise, "Noise"}};
-    REQUIRE(kind->count() == 5);
-    for (int i = 0; i < 5; ++i) {
+                                                     {TextureKind::Noise, "Noise"},
+                                                     {TextureKind::Strands, "Strands"}};
+    REQUIRE(kind->count() == 6);
+    for (int i = 0; i < 6; ++i) {
         INFO(i);
         CHECK(kind->itemData(i).toInt() == int(kinds[i].first));
         CHECK(kind->itemText(i) == kinds[i].second);
@@ -1523,6 +1525,156 @@ TEST_CASE("the texture stamp's kind, density and seed are kept between runs", "[
         CHECK(w.canvasView()->textureOptions() == want);
         CHECK(dock(w)->textureKindBox()->currentData().toInt() == int(want.kind));
     }
+}
+
+TEST_CASE("the strands' direction and length show for strands only, follow the view and are kept",
+          "[settings]") {
+    FreshTextureSettings fresh;
+    {
+        MainWindow w;
+        REQUIRE(bwtest::showExposed(&w));
+        CanvasView* v = w.canvasView();
+        ToolOptions* d = dock(w);
+        QComboBox* kind = d->textureKindBox();
+        QComboBox* dir = d->strandDirectionBox();
+        QSpinBox* shortest = d->strandMinLengthBox();
+        QSpinBox* longest = d->strandMaxLengthBox();
+        use(w, "texture");
+        for (const TextureKind k : {TextureKind::Scales, TextureKind::Foliage, TextureKind::Hoard, TextureKind::Brick,
+                                    TextureKind::Noise}) {
+            kind->setCurrentIndex(kind->findData(int(k)));
+            for (QWidget* row : {static_cast<QWidget*>(dir), static_cast<QWidget*>(shortest),
+                                 static_cast<QWidget*>(longest)})
+                CHECK_FALSE(row->isVisibleTo(d));
+        }
+        kind->setCurrentIndex(kind->findData(int(TextureKind::Strands)));
+        for (QWidget* row :
+             {static_cast<QWidget*>(dir), static_cast<QWidget*>(shortest), static_cast<QWidget*>(longest)})
+            CHECK(row->isVisibleTo(d));
+        // not for another tool, even with strands picked
+        use(w, "rimLight");
+        CHECK_FALSE(dir->isVisibleTo(d));
+        use(w, "texture");
+        CHECK(dir->isVisibleTo(d));
+
+        // eight directions and along the stroke, south first picked
+        REQUIRE(dir->count() == 9);
+        CHECK(dir->currentData().toInt() == int(Compass::S));
+        CHECK(dir->findData(-1) >= 0);
+        CHECK(shortest->minimum() == kMinStrandLength);
+        CHECK(longest->maximum() == kMaxStrandLength);
+        dir->setCurrentIndex(dir->findData(int(Compass::NE)));
+        shortest->setValue(7);
+        longest->setValue(20);
+        TextureOptions want{TextureKind::Strands, TextureOptions{}.density, TextureOptions{}.seed};
+        want.direction = Compass::NE;
+        want.minLength = 7;
+        want.maxLength = 20;
+        CHECK(v->textureOptions() == want);
+        CHECK(w.tools()->active()->status().contains(QStringLiteral("strands")));
+        // the longest is never shorter than the shortest
+        longest->setValue(4);
+        CHECK(v->textureOptions().maxLength >= v->textureOptions().minLength);
+        longest->setValue(20);
+        dir->setCurrentIndex(dir->findData(-1));
+        want.direction = std::nullopt;
+        CHECK(v->textureOptions() == want);
+        // and follows the view, which keeps them in range
+        TextureOptions set = want;
+        set.direction = Compass::W;
+        set.minLength = 1;
+        set.maxLength = 99;
+        v->setTextureOptions(set);
+        CHECK(dir->currentData().toInt() == int(Compass::W));
+        CHECK(v->textureOptions().minLength == kMinStrandLength);
+        CHECK(v->textureOptions().maxLength == kMaxStrandLength);
+        CHECK(shortest->value() == kMinStrandLength);
+        CHECK(longest->value() == kMaxStrandLength);
+        set.direction = std::nullopt;
+        set.minLength = 6;
+        set.maxLength = 15;
+        v->setTextureOptions(set);
+    }
+    REQUIRE(bwtest::settingsInScratch(FreshTextureSettings::dir()));
+    CHECK(appSettings()->value(QStringLiteral("texture/kind")).toString() == QLatin1String("strands"));
+    {
+        MainWindow w;
+        const TextureOptions t = w.canvasView()->textureOptions();
+        CHECK(t.kind == TextureKind::Strands);
+        CHECK_FALSE(t.direction);
+        CHECK(t.minLength == 6);
+        CHECK(t.maxLength == 15);
+        CHECK(dock(w)->strandDirectionBox()->currentData().toInt() == -1);
+    }
+    // a direction not known reads as south; a kind not known as scales
+    appSettings()->setValue(QStringLiteral("texture/strandDirection"), QStringLiteral("up"));
+    {
+        MainWindow w;
+        CHECK(w.canvasView()->textureOptions().direction == Compass::S);
+    }
+    appSettings()->setValue(QStringLiteral("texture/kind"), QStringLiteral("hair"));
+    {
+        MainWindow w;
+        CHECK(w.canvasView()->textureOptions().kind == TextureKind::Scales);
+    }
+}
+
+TEST_CASE("strands longest below shortest shows what paints", "[settings]") {
+    FreshTextureSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    ToolOptions* d = dock(w);
+    use(w, "texture");
+    d->textureKindBox()->setCurrentIndex(d->textureKindBox()->findData(int(TextureKind::Strands)));
+    d->strandMinLengthBox()->setValue(20);
+    d->strandMaxLengthBox()->setValue(15);
+    CHECK(w.canvasView()->textureOptions().maxLength == d->strandMaxLengthBox()->value());
+}
+
+TEST_CASE("typing a longest above the shortest keeps every digit", "[settings]") {
+    FreshTextureSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    ToolOptions* d = dock(w);
+    use(w, "texture");
+    d->textureKindBox()->setCurrentIndex(d->textureKindBox()->findData(int(TextureKind::Strands)));
+    d->strandMinLengthBox()->setValue(20);
+    QSpinBox* mx = d->strandMaxLengthBox();
+    mx->setFocus();
+    mx->selectAll();
+    for (const auto& [key, k] : {std::pair{Qt::Key_3, QStringLiteral("3")}, std::pair{Qt::Key_5, QStringLiteral("5")}}) {
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, k);
+        QApplication::sendEvent(mx, &press);
+    }
+    CHECK(mx->value() == 35);
+    CHECK(w.canvasView()->textureOptions().maxLength == 35);
+}
+
+TEST_CASE("a strands drag along the stroke is one undo step and runs the way it was drawn") {
+    FreshTextureSettings fresh;
+    MainWindow w;
+    REQUIRE(bwtest::showExposed(&w));
+    CanvasView* v = w.canvasView();
+    v->setRamp(steel());
+    v->setBrushSettings(BrushSettings{9, Tip::Square, 1.0, PressureTo::Nothing, Compass::NW});
+    TextureOptions t{TextureKind::Strands, 1.6, 9};
+    t.direction = std::nullopt;
+    v->setTextureOptions(t);
+    const int steps = w.document()->undoStack()->index();
+    use(w, "texture");
+    const CellEdit shown = drag(w, {{10, 10}, {20, 10}, {30, 11}});
+    landed(w, shown, steps);
+    const Canvas& c = w.document()->canvas();
+    TextureOptions east = t;
+    east.direction = Compass::E;
+    int n = 0;
+    for (const auto& [p, cell] : written(shown)) {
+        INFO(p.first << "," << p.second);
+        CHECK(cell == rungCell(steel(), textureRung(steel(), east, Compass::NW, p.first, p.second, true, c.width(),
+                                                    c.height())));
+        ++n;
+    }
+    CHECK(n > 50);
 }
 
 TEST_CASE("a texture stamp drag paints the dock's texture, one undo step") {

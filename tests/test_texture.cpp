@@ -730,7 +730,8 @@ TEST_CASE("every texture is lint-clean and mirror-exact on small and odd canvase
                                    {13, 9}, {20, 11}, {33, 17}, {41, 6}, {79, 37}};
     int n = 0;
     for (const TextureKind k :
-         {TextureKind::Scales, TextureKind::Foliage, TextureKind::Hoard, TextureKind::Brick, TextureKind::Noise})
+         {TextureKind::Scales, TextureKind::Foliage, TextureKind::Hoard, TextureKind::Brick, TextureKind::Noise,
+          TextureKind::Strands})
         for (const auto [w, h] : sizes)
             for (const SymmetryMode mode :
                  {SymmetryMode::None, SymmetryMode::MirrorX, SymmetryMode::MirrorY, SymmetryMode::MirrorXY})
@@ -756,4 +757,275 @@ TEST_CASE("every texture is lint-clean and mirror-exact on small and odd canvase
                                     unlike += !(c.at(q.first, q.second) == c.at(x, y));
                         CHECK(unlike == 0);
                     }
+}
+
+namespace {
+
+// The canvas as rungs, a blank cell rung 0.
+std::vector<std::vector<int>> rungsOf(const Canvas& c, const Ramp& r) {
+    std::vector<std::vector<int>> out(c.height(), std::vector<int>(c.width(), 0));
+    for (int y = 0; y < c.height(); ++y)
+        for (int x = 0; x < c.width(); ++x)
+            out[y][x] = rungOf(r, c.at(x, y)).value_or(0);
+    return out;
+}
+
+// The strands as drawn: the cells lighter than both their left and right
+// neighbours, grouped 4-connected. Each group's columns.
+std::vector<std::set<int>> ridgeColumns(const std::vector<std::vector<int>>& f) {
+    const int h = int(f.size()), w = int(f[0].size());
+    std::vector<std::vector<int>> seen(h, std::vector<int>(w, 0));
+    const auto ridge = [&](int x, int y) { return x > 0 && x + 1 < w && f[y][x] > f[y][x - 1] && f[y][x] > f[y][x + 1]; };
+    std::vector<std::set<int>> out;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            if (!ridge(x, y) || seen[y][x])
+                continue;
+            std::set<int> cols;
+            std::vector<Point> todo{{x, y}};
+            seen[y][x] = 1;
+            while (!todo.empty()) {
+                const auto [px, py] = todo.back();
+                todo.pop_back();
+                cols.insert(px);
+                for (const auto [dx, dy] : {Point{1, 0}, Point{-1, 0}, Point{0, 1}, Point{0, -1}}) {
+                    const int qx = px + dx, qy = py + dy;
+                    if (qx >= 0 && qy >= 0 && qx < w && qy < h && !seen[qy][qx] && ridge(qx, qy)) {
+                        seen[qy][qx] = 1;
+                        todo.push_back({qx, qy});
+                    }
+                }
+            }
+            out.push_back(cols);
+        }
+    return out;
+}
+
+TextureOptions strands(double density, int seed, std::optional<Compass> direction = Compass::S, int shortest = 5,
+                       int longest = 12) {
+    TextureOptions t{TextureKind::Strands, density, seed};
+    t.direction = direction;
+    t.minLength = shortest;
+    t.maxLength = longest;
+    return t;
+}
+
+} // namespace
+
+TEST_CASE("strands running south are vertical runs with no skip, speck or broken shade on any ramp",
+          "[texture][brush][lint][symmetry][strands]") {
+    int n = 0;
+    for (const Ramp& r : namedRamps())
+        for (const double d : {kMinTextureDensity, 1.0, kMaxTextureDensity})
+            for (const SymmetryMode mode :
+                 {SymmetryMode::None, SymmetryMode::MirrorX, SymmetryMode::MirrorY, SymmetryMode::MirrorXY})
+                for (const int seed : {1, 6}) {
+                    const Compass light = Compass((seed + int(mode) + n++) % 8);
+                    const bool ice = n % 3 != 0;
+                    INFO(r.name << " density " << d << " mode " << int(mode) << " seed " << seed << " light "
+                                << int(light) << " iCE " << ice);
+                    const Canvas c = stamped(r, strands(d, seed), light, 81, 41, mode, ice, 40, 20, 83);
+                    CHECK(ladderFaults(c, r) == std::vector<std::string>{});
+                    const auto f = rungsOf(c, r);
+                    const auto runs = ridgeColumns(f);
+                    CHECK(runs.size() >= 4);
+                    for (const auto& cols : runs)
+                        CHECK(cols.size() == 1);
+                }
+}
+
+TEST_CASE("strands are one field: overlapping dabs and a drag agree, and the seed fixes it", "[texture][brush][strands]") {
+    for (const Compass dir : {Compass::S, Compass::E, Compass::NE, Compass::SW}) {
+        INFO("direction " << int(dir));
+        const Canvas c(81, 41);
+        const TextureOptions t = strands(1.6, 7, dir, 4, 10);
+        const TextureBrush b(steel(), t, Compass::NW);
+        const auto one = written(stamp(c, b, 30, 18, 17));
+        const auto two = written(stamp(c, b, 38, 22, 17));
+        int shared = 0;
+        for (const auto& [p, cell] : one)
+            if (two.count(p)) {
+                ++shared;
+                CHECK(two.at(p) == cell);
+            }
+        CHECK(shared > 50);
+        Canvas d(81, 41);
+        const std::vector<Dab> path{{8, 6}, {20, 10}, {34, 18}, {50, 22}, {70, 30}};
+        const CellEdit drag = paintStroke(d, b, BrushSettings{9, Tip::Round}, path);
+        REQUIRE(drag.changes.size() > 200);
+        for (const auto& [p, cell] : written(drag))
+            CHECK(cell == rungCell(steel(), textureRung(steel(), t, Compass::NW, p.first, p.second, true, 81, 41)));
+        for (const auto& [p, cell] : one)
+            CHECK(cell == rungCell(steel(), textureRung(steel(), t, Compass::NW, p.first, p.second, true, 81, 41)));
+        CHECK(written(stamp(c, b, 30, 18, 17)) == one);
+        const TextureBrush other(steel(), strands(1.6, 8, dir, 4, 10), Compass::NW);
+        CHECK(written(stamp(c, other, 30, 18, 17)) != one);
+    }
+}
+
+TEST_CASE("strands of every direction and length are lint-clean, and rooted within a step of the top",
+          "[texture][brush][lint][strands]") {
+    const Ramp fire = *findRamp("fire");
+    int n = 0;
+    for (int dir = 0; dir < 8; ++dir)
+        for (const auto [shortest, longest] : {Point{kMinStrandLength, kMinStrandLength}, Point{5, 12},
+                                               Point{20, kMaxStrandLength}})
+            for (const double d : {kMinTextureDensity, 1.6, kMaxTextureDensity}) {
+                const Ramp& r = n % 2 ? fire : steel();
+                const Compass light = Compass(n % 8);
+                const bool ice = n % 3 != 0;
+                ++n;
+                INFO("direction " << dir << " length " << shortest << "-" << longest << " density " << d << " "
+                                  << r.name << " light " << int(light) << " iCE " << ice);
+                const TextureOptions t = strands(d, n, Compass(dir), shortest, longest);
+                const Canvas c = stamped(r, t, light, 81, 41, SymmetryMode::None, ice, 40, 20, 83);
+                CHECK(ladderFaults(c, r) == std::vector<std::string>{});
+                // the strand cells: rooted at the top rung or one under it,
+                // falling no further than the body's rung
+                int cells = 0;
+                std::set<int> roots;
+                for (int y = 0; y < 41; ++y)
+                    for (int x = 0; x < 81; ++x)
+                        if (const auto s = strandRung(r, t, light, x, y, ice)) {
+                            ++cells;
+                            roots.insert(*s);
+                            CHECK(rungOf(r, c.at(x, y)).value_or(0) >= *s - 1);
+                        }
+                CHECK(cells > 81 * 41 / 80);
+                CHECK(*roots.rbegin() - *roots.begin() <= kRungsPerStep);
+            }
+    // a kind that isn't strands has no strand cells
+    CHECK_FALSE(strandRung(steel(), TextureOptions{}, Compass::NW, 3, 3));
+}
+
+TEST_CASE("strands run the length asked for, along their lane", "[texture][brush][strands]") {
+    for (const auto [shortest, longest] : {Point{3, 3}, Point{4, 9}, Point{12, 12}, Point{25, 40}}) {
+        INFO(shortest << "-" << longest);
+        const TextureOptions t = strands(1.0, 4, Compass::S, shortest, longest);
+        // a column's strands: maximal runs of strand cells down it
+        std::set<int> lengths;
+        for (int x = 0; x < 200; ++x) {
+            int run = 0;
+            for (int y = -200; y <= 200; ++y) {
+                if (strandRung(steel(), t, Compass::NW, x, y)) {
+                    ++run;
+                    continue;
+                }
+                if (run)
+                    lengths.insert(run);
+                run = 0;
+            }
+        }
+        REQUIRE_FALSE(lengths.empty());
+        // the first and last runs of a column can be cut by the window
+        CHECK(*lengths.rbegin() <= longest);
+        int inRange = 0;
+        for (const int l : lengths)
+            inRange += l >= shortest;
+        CHECK(inRange >= 1);
+        CHECK(lengths.count(longest) == 1);
+        if (shortest != longest)
+            CHECK(lengths.count(shortest) == 1);
+    }
+}
+
+TEST_CASE("strands toward the light average a rung lighter than strands away from it", "[texture][brush][strands]") {
+    // a dome's two halves under a north-west light: strands combed from its
+    // middle out to the north-west, and out to the south-east
+    for (const Ramp& r : {steel(), *findRamp("fire")})
+        for (const int seed : {0, 5}) {
+            INFO(r.name << " seed " << seed);
+            const auto mean = [&](const std::vector<Dab>& path, Compass want) {
+                Canvas c(81, 41);
+                const TextureOptions t = strands(1.6, seed, std::nullopt);
+                const auto cells = written(paintStroke(c, TextureBrush(r, t, Compass::NW), BrushSettings{11, Tip::Round}, path));
+                TextureOptions along = t;
+                along.direction = want;
+                double sum = 0;
+                int count = 0;
+                for (const auto& [p, cell] : cells) {
+                    CHECK(cell == rungCell(r, textureRung(r, along, Compass::NW, p.first, p.second, true, 81, 41)));
+                    if (strandRung(r, along, Compass::NW, p.first, p.second)) {
+                        sum += rungOf(r, cell).value_or(0);
+                        ++count;
+                    }
+                }
+                REQUIRE(count > 20);
+                return sum / count;
+            };
+            const double lit = mean({{40, 20}, {30, 15}, {20, 10}, {10, 5}}, Compass::NW);
+            const double away = mean({{40, 20}, {50, 25}, {60, 30}, {70, 35}}, Compass::SE);
+            CHECK(lit - away >= 0.5);
+            CHECK(lit - away <= 1.5);
+        }
+}
+
+TEST_CASE("strands along the stroke take the heading of its farthest reach", "[texture][brush][strands]") {
+    CHECK(strandHeading(0, 0) == Compass::S);
+    CHECK(strandHeading(5, 0) == Compass::E);
+    CHECK(strandHeading(-5, 0) == Compass::W);
+    CHECK(strandHeading(0, -3) == Compass::N);
+    CHECK(strandHeading(0, 3) == Compass::S);
+    // a row is two columns tall on screen
+    CHECK(strandHeading(4, -2) == Compass::NE);
+    CHECK(strandHeading(-4, 2) == Compass::SW);
+    CHECK(strandHeading(10, 1) == Compass::E);
+    CHECK(strandHeading(2, 4) == Compass::S);
+
+    const TextureOptions t = strands(1.6, 3, std::nullopt);
+    const auto rung = [&](Compass dir, int x, int y, int w, int h, bool foldX = false) {
+        TextureOptions o = t;
+        o.direction = dir;
+        return rungCell(steel(), textureRung(steel(), o, Compass::NW, x, y, true, w, h, foldX));
+    };
+    {
+        // down a little, then far to the east: the whole stroke runs east,
+        // the cells it painted heading south repainted
+        Canvas c(81, 41);
+        const CellEdit e =
+            paintStroke(c, TextureBrush(steel(), t, Compass::NW), BrushSettings{7, Tip::Square}, {{10, 10}, {10, 13}, {40, 14}, {70, 15}});
+        int n = 0;
+        for (const auto& [p, cell] : written(e)) {
+            CHECK(cell == rung(Compass::E, p.first, p.second, 81, 41));
+            ++n;
+        }
+        CHECK(n > 100);
+        // a dab alone runs south
+        for (const auto& [p, cell] : written(stamp(c, TextureBrush(steel(), t, Compass::NW), 20, 20, 9)))
+            CHECK(cell == rung(Compass::S, p.first, p.second, 81, 41));
+    }
+    {
+        // mirrored, a stroke begun right of the axis runs as drawn there,
+        // and its image the mirrored way
+        Canvas c(61, 31);
+        StrokeOptions o;
+        o.symmetry.mode = SymmetryMode::MirrorX;
+        const CellEdit e = paintStroke(c, TextureBrush(steel(), t, Compass::NW), BrushSettings{7, Tip::Square},
+                                       {{40, 15}, {50, 15}, {58, 16}}, o);
+        e.apply(c);
+        int right = 0;
+        for (const auto& [p, cell] : written(e)) {
+            CHECK(cell == rung(Compass::W, p.first, p.second, 61, 31, true));
+            right += p.first > 30;
+        }
+        CHECK(right > 50);
+        for (int y = 0; y < 31; ++y)
+            for (int x = 0; x < 61; ++x)
+                CHECK(c.at(x, y) == c.at(60 - x, y));
+    }
+}
+
+TEST_CASE("strands root a rung lighter pointing toward the light, whichever way the light comes", "[texture][strands]") {
+    const auto root = [](Compass dir, Compass light) {
+        TextureOptions t{TextureKind::Strands, 1.6, 2};
+        t.direction = dir;
+        int best = -1;
+        for (int y = 0; y < 41; ++y)
+            for (int x = 0; x < 81; ++x)
+                if (const auto s = strandRung(steel(), t, light, x, y))
+                    best = std::max(best, *s);
+        return best;
+    };
+    CHECK(root(Compass::SE, Compass::SE) == root(Compass::NW, Compass::NW));
+    CHECK(root(Compass::SE, Compass::SE) == root(Compass::NW, Compass::SE) + 1);
 }

@@ -4,6 +4,7 @@
 #include "blockwright/glyph_sets.h"
 
 #include "canvas_view.h"
+#include "blockwright/brushes/texture.h"
 #include "device_grid.h"
 #include "document.h"
 #include "draw_tools.h"
@@ -2433,6 +2434,9 @@ TEST_CASE("Tool Options shows each tool's settings and help without scrolling wh
     // Every panel fits from 1080 up, the longest help included (#236).
     for (Tool* t : w.tools()->tools())
         check(t);
+    // The texture stamp with strands, whose direction and length take a row.
+    w.canvasView()->setTextureOptions(TextureOptions{TextureKind::Strands});
+    check(w.tools()->find(QStringLiteral("texture")));
     // From the Text tool's tall settings to the Gradient's long help.
     check(w.tools()->find(QStringLiteral("text")));
     check(w.tools()->find(QStringLiteral("gradient")));

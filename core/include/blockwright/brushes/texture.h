@@ -68,6 +68,27 @@
 //    with no right one beside it, at an odd canvas's last column or, under a
 //    fold, its centre column, joins the block to its left). There is no seam.
 //
+// And one is neither, for hair, fur, grass and bark:
+//  - Strands: thin runs of the top rungs along a direction (a compass
+//    point, the way they grow from root to tip) over a body one colour
+//    under the top (four rungs). Strands lie on lanes, columns for north and
+//    south, rows for east and west, and for a diagonal 4-connected
+//    staircases of three cells a row stepping two columns a row (45 degrees
+//    on screen); lanes are at least two cells apart (a staircase five
+//    columns), jittered, and closer at a higher density (6.4 columns over
+//    the density apart, half that in rows). Along a lane the strands are
+//    seeded runs of the length range's cells, a cell or more apart. A
+//    strand steps down toward its tip from its root rung by two rungs at
+//    most; a strand pointing toward the light (its direction and the
+//    light's less than a right angle apart, or at one) roots at the top
+//    rung, one pointing away a rung under it. Round the strands every cell
+//    takes the highest of the body rung and each strand cell's rung less
+//    its 4-connected distance from it, so the shades between body and
+//    strand (the ladder's light, medium and dark shades) fill between
+//    strands, and no two neighbouring cells are more than a rung apart: no
+//    skip, mirrored or not. The speck rule then clears what the strands'
+//    roots and the body leave.
+//
 // With iCE off a rung that needs a bright background can't be written, so
 // the texture's top is the highest rung with every rung under it writable
 // (fire stops at light red). The light is BrushSettings::lightDirection, as
@@ -94,15 +115,22 @@
 namespace bw {
 
 // New kinds go on the end: a kind's number is what Tool Options holds.
-enum class TextureKind { Scales, Foliage, Hoard, Brick, Noise };
+enum class TextureKind { Scales, Foliage, Hoard, Brick, Noise, Strands };
 
 constexpr double kMinTextureDensity = 0.3, kMaxTextureDensity = 2.5;
 constexpr int kMaxTextureSeed = 99999;
+constexpr int kMinStrandLength = 3, kMaxStrandLength = 40;
 
 struct TextureOptions {
     TextureKind kind = TextureKind::Scales;
     double density = 1.6;  // kMinTextureDensity to kMaxTextureDensity
     int seed = 1;          // 0 to kMaxTextureSeed
+    // Strands only: the way they grow, root to tip; empty for along the
+    // stroke (TextureBrush), which a field read alone takes as south.
+    std::optional<Compass> direction = Compass::S;
+    // Strands only: their length in cells, kMinStrandLength to
+    // kMaxStrandLength (a shorter longest is taken as the shortest).
+    int minLength = 5, maxLength = 12;
 
     bool operator==(const TextureOptions&) const = default;
 };
@@ -115,14 +143,33 @@ struct TextureOptions {
 int textureRung(const Ramp& ramp, const TextureOptions& options, Compass light, int x, int y, bool ice = true,
                 int width = 0, int height = 0, bool foldX = false, bool foldY = false);
 
+// Strands: the rung of the strand at (x, y), unfolded and before the cells
+// round it are filled; empty where no strand passes, or for another kind.
+std::optional<int> strandRung(const Ramp& ramp, const TextureOptions& options, Compass light, int x, int y,
+                              bool ice = true);
+
+// The compass point nearest the way from (0, 0) to (dx, dy) in cells, on
+// screen (a row two columns tall); south for no move.
+Compass strandHeading(int dx, int dy);
+
 class TextureBrush : public Brush {
 public:
     TextureBrush(Ramp ramp, TextureOptions options, Compass light);
 
     std::string_view name() const override { return "texture"; }
+    // Strands along the stroke (no direction set) run from the stroke's
+    // first dab toward the farthest of its own dabs from it (strandHeading),
+    // south until it moves; when that heading turns, every cell the stroke
+    // has painted is painted again with the new one, so the stroke is one
+    // field. A mirror's fold reads the field in the left (top) half, so a
+    // stroke begun right of (below) the axis takes the heading mirrored and
+    // its strands follow the drag. Every other texture paints as Brush::dab.
+    void dab(Stroke& stroke, const Dab& d, int size, double strength) const override;
     std::optional<Cell> paintCell(const Stroke& stroke, int x, int y, double strength) const override;
 
 private:
+    Cell cellAt(const Stroke& stroke, int x, int y, Compass heading) const;
+
     Ramp ramp_;
     TextureOptions options_;
     Compass light_;

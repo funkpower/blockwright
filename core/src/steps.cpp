@@ -431,7 +431,8 @@ void readOptions(const std::string& where, const QJsonObject& o, Options& opt) {
             where, "pasteMode", o["pasteMode"],
             {{"normal", PasteMode::Normal}, {"transparent", PasteMode::Transparent}, {"under", PasteMode::Under}});
     if (o.contains("texture")) {
-        const QJsonObject t = objectOf(where, "texture", o["texture"], {"kind", "density", "seed"});
+        const QJsonObject t =
+            objectOf(where, "texture", o["texture"], {"kind", "density", "seed", "direction", "length"});
         TextureOptions to;
         if (t.contains("kind"))
             to.kind = choiceOf<TextureKind>(where, "texture kind", t["kind"],
@@ -439,11 +440,35 @@ void readOptions(const std::string& where, const QJsonObject& o, Options& opt) {
                                              {"foliage", TextureKind::Foliage},
                                              {"hoard", TextureKind::Hoard},
                                              {"brick", TextureKind::Brick},
-                                             {"noise", TextureKind::Noise}});
+                                             {"noise", TextureKind::Noise},
+                                             {"strands", TextureKind::Strands}});
         if (t.contains("density"))
             to.density = numberOf(where, "texture density", t["density"], kMinTextureDensity, kMaxTextureDensity);
         if (t.contains("seed"))
             to.seed = intOf(where, "texture seed", t["seed"], 0, kMaxTextureSeed);
+        if (t.contains("direction"))
+            to.direction = choiceOf<std::optional<Compass>>(
+                where, "texture direction", t["direction"],
+                {{"N", Compass::N},
+                 {"NE", Compass::NE},
+                 {"E", Compass::E},
+                 {"SE", Compass::SE},
+                 {"S", Compass::S},
+                 {"SW", Compass::SW},
+                 {"W", Compass::W},
+                 {"NW", Compass::NW},
+                 {"stroke", std::nullopt}});
+        if (t.contains("length")) {
+            // [shortest, longest], in cells
+            const QJsonValue v = t["length"];
+            if (!v.isArray())
+                fail(where, std::string("\"texture length\" must be [shortest, longest], not ") + kindOf(v));
+            if (v.toArray().size() != 2)
+                fail(where, "\"texture length\" needs exactly two numbers, [shortest, longest], not " +
+                                std::to_string(v.toArray().size()));
+            to.minLength = intOf(where, "texture length", v.toArray()[0], kMinStrandLength, kMaxStrandLength);
+            to.maxLength = intOf(where, "texture length", v.toArray()[1], to.minLength, kMaxStrandLength);
+        }
         opt.texture = to;
     }
     if (o.contains("spray")) {

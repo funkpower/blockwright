@@ -127,6 +127,11 @@ public:
     QComboBox* textureKindBox() const { return textureKind_; }
     QDoubleSpinBox* textureDensityBox() const { return textureDensity_; }
     QSpinBox* textureSeedBox() const { return textureSeed_; }
+    // Strands only: the direction (a Compass, or -1 along the stroke) and
+    // the length range.
+    QComboBox* strandDirectionBox() const { return strandDirection_; }
+    QSpinBox* strandMinLengthBox() const { return strandMinLength_; }
+    QSpinBox* strandMaxLengthBox() const { return strandMaxLength_; }
     QComboBox* symmetryBox() const { return symmetry_; }
     QSpinBox* foldsBox() const { return folds_; }
     QCheckBox* centreBox() const { return centre_; }
@@ -196,6 +201,10 @@ private:
     void applyGradientTo(int to);
     // Shows the rows the active tool reads.
     void showFor(Tool* tool);
+    // The strands' settings show only while the texture stamp is shown
+    // with the Strands kind.
+    bool strandsShown() const;
+    void showStrands();
 
     CanvasView* view_;
     SelectTool* select_;
@@ -242,6 +251,9 @@ private:
     QComboBox* textureKind_;
     QDoubleSpinBox* textureDensity_;
     QSpinBox* textureSeed_;
+    QComboBox* strandDirection_;
+    QSpinBox* strandMinLength_;
+    QSpinBox* strandMaxLength_;
     QComboBox* symmetry_;
     QSpinBox* folds_;
     QCheckBox* centre_;

@@ -1304,7 +1304,9 @@ eyedropper take, and "textOptions", which only text takes):
   "pencil" 4|8 (halfBlock)   "pasteMode" normal|transparent|under
   "gradient" {"shape": linear|radial, "banding": cells|bayer,
               "from": rung, "to": rung}
-  "texture" {"kind": scales|foliage|hoard|brick|noise, "density", "seed"}
+  "texture" {"kind": scales|foliage|hoard|brick|noise|strands, "density",
+             "seed", "direction": N|NE|E|SE|S|SW|W|NW|stroke (S),
+             "length": [shortest, longest] (strands; [5, 12], 3-40)}
   "spray" {"kind": stars|haze|smoke, "density", "seed"}
   "aligned" bool (on): the clone stamp's Aligned, which only a clone step
              takes. On, the first stroke after a "source" sets the

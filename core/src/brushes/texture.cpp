@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <memory>
 #include <numbers>
 #include <tuple>
 
@@ -24,7 +25,8 @@ Shape shapeOf(TextureKind kind) {
     case TextureKind::Hoard: return {6.0, 0.6};
     case TextureKind::Scales:
     case TextureKind::Brick:
-    case TextureKind::Noise: break;
+    case TextureKind::Noise:
+    case TextureKind::Strands: break;
     }
     return {5.0, 0.7};
 }
@@ -136,6 +138,8 @@ public:
         mottleAmp_ = cut * amp(kMottle);
         grain_ = cut * amp(kGrain);
         relief_ = cut * amp(kRelief);
+        if (kind_ == TextureKind::Strands)
+            strands(o, density);
     }
 
     // The rung at (x, y), before specks are cleared.
@@ -144,6 +148,8 @@ public:
             return brick(x, y);
         if (kind_ == TextureKind::Noise)
             return noise(x, y);
+        if (kind_ == TextureKind::Strands)
+            return strandField(x, y);
         const auto lump = owner(x, y);
         if (!lump)
             return 0;
@@ -234,7 +240,87 @@ public:
         return clear(r, [&](int dx, int dy) { return base(dx, dy) < 0 ? -1 : unlit(dx, dy); }, false);
     }
 
+    // The rung of the strand at (x, y), or -1 where none passes. A cell's
+    // lane is the column (north, south), row (east, west) or staircase
+    // (diagonals: in the south-east frame, X - 2Y, three cells a row) it
+    // lies on; lane m starts m spacings along, jittered by up to the
+    // spacing less the gap, so lanes don't touch. Along a lane, slots of the
+    // longest strand and two cells each hold one strand of a seeded length
+    // at a seeded place in the slot, so a cell or more lies between two.
+    int strand(int x, int y) const {
+        const long long X = (long long)(sx_) * x, Y = (long long)(sy_) * y;
+        long long across = 0, along = 0;
+        int width = 1;
+        if (diagonal_) {
+            across = X - 2 * Y;
+            width = 3;
+        } else {
+            across = rows_ ? Y : X;
+            along = rows_ ? X : Y;
+        }
+        const long long m = floorDiv(across, spacing_);
+        const long long k = across - (m * spacing_ + static_cast<long long>(cellHash(seed_, 3, m, 0) % std::uint64_t(spacing_ - gap_ + 1)));
+        if (k < 0 || k >= width)
+            return -1;
+        if (diagonal_)
+            along = 3 * Y + k;
+        const int slot = maxLength_ + 2;
+        const long long p = along + static_cast<long long>(cellHash(seed_, 4, m, 0) % std::uint64_t(slot));
+        const long long n = floorDiv(p, slot);
+        const std::uint64_t h = cellHash(seed_, 5, m, n);
+        const int length = minLength_ + int(h % std::uint64_t(maxLength_ - minLength_ + 1));
+        const int start = int((h >> 32) % std::uint64_t(slot - length));
+        const long long i = p - n * slot - start;
+        if (i < 0 || i >= length)
+            return -1;
+        return root_ - int(i * (drop_ + 1) / length);
+    }
+
 private:
+    void strands(const TextureOptions& o, double density) {
+        const Compass d = o.direction.value_or(Compass::S);
+        const auto [dx, dy] = compassVector(d);
+        // pointing toward the light (a right angle or less): the top rung
+        root_ = dx * lx_ + dy * ly_ < -1e-9 ? top_ - 1 : top_;
+        body_ = std::max(0, top_ - kRungsPerStep);
+        drop_ = std::max(0, top_ - body_ - 2);
+        diagonal_ = dx != 0 && dy != 0;
+        rows_ = dy == 0;
+        sx_ = dx < 0 ? -1 : 1;
+        sy_ = dy < 0 ? -1 : 1;
+        if (!diagonal_ && !rows_)
+            sx_ = 1;  // a column lane: its side doesn't matter
+        if (rows_)
+            sy_ = 1;
+        const double columns = 6.4 / density;
+        if (diagonal_) {
+            gap_ = 5;
+            spacing_ = std::max(gap_, int(std::lround(columns * std::numbers::sqrt2)));
+        } else {
+            gap_ = 2;
+            spacing_ = std::max(gap_, int(std::lround(rows_ ? columns / 2 : columns)));
+        }
+        minLength_ = std::clamp(o.minLength, kMinStrandLength, kMaxStrandLength);
+        maxLength_ = std::clamp(o.maxLength, minLength_, kMaxStrandLength);
+    }
+
+    // Each cell the highest of the body and every strand cell's rung less
+    // its 4-connected distance: each term climbs at most a rung a step, so
+    // the field does too, and no two neighbours are a skip apart.
+    int strandField(int x, int y) const {
+        const int reach = top_ - body_;
+        int best = body_;
+        for (int dy = -reach; dy <= reach; ++dy) {
+            const int span = reach - std::abs(dy);
+            for (int dx = -span; dx <= span; ++dx) {
+                const int r = strand(x + dx, y + dy);
+                if (r >= 0)
+                    best = std::max(best, r - std::abs(dx) - std::abs(dy));
+            }
+        }
+        return best;
+    }
+
     // Running-bond courses: a mortar row (rung 0) over each course, a
     // mortar column (rung 0) between bricks, every other course shifted half
     // a brick, each joint moved a column either way or not by the seed.
@@ -358,6 +444,10 @@ private:
     int brickRows_ = 3, brickCols_ = 16;
     double mottle_ = kNoiseSpan, mean_ = 0, drift_ = 0, mottleAmp_ = 0, grain_ = 0, relief_ = 0;
     int low_ = 0;
+    // strands
+    int root_ = 0, body_ = 0, drop_ = 0, sx_ = 1, sy_ = 1, spacing_ = 4, gap_ = 2;
+    int minLength_ = 5, maxLength_ = 12;
+    bool diagonal_ = false, rows_ = false;
 };
 
 } // namespace
@@ -367,19 +457,115 @@ int textureRung(const Ramp& ramp, const TextureOptions& options, Compass light, 
     return Field(ramp, options, light, ice).at(x, y, width, height, foldX, foldY);
 }
 
+std::optional<int> strandRung(const Ramp& ramp, const TextureOptions& options, Compass light, int x, int y,
+                              bool ice) {
+    if (options.kind != TextureKind::Strands)
+        return std::nullopt;
+    const int r = Field(ramp, options, light, ice).strand(x, y);
+    return r < 0 ? std::nullopt : std::optional<int>(r);
+}
+
+Compass strandHeading(int dx, int dy) {
+    if (dx == 0 && dy == 0)
+        return Compass::S;
+    const double sx = dx, sy = 2.0 * dy;
+    Compass best = Compass::S;
+    double most = -2;
+    for (int c = 0; c < 8; ++c) {
+        const auto [vx, vy] = compassVector(Compass(c));
+        const double dot = (sx * vx + sy * vy) / std::hypot(sx, sy);
+        if (dot > most + 1e-12) {
+            most = dot;
+            best = Compass(c);
+        }
+    }
+    return best;
+}
+
+namespace {
+
+bool foldsX(const Stroke& s) {
+    const SymmetryMode mode = s.options().symmetry.mode;
+    return mode == SymmetryMode::MirrorX || mode == SymmetryMode::MirrorXY;
+}
+
+bool foldsY(const Stroke& s) {
+    const SymmetryMode mode = s.options().symmetry.mode;
+    return mode == SymmetryMode::MirrorY || mode == SymmetryMode::MirrorXY;
+}
+
+// Strands along the stroke: where it began, how far it has reached and the
+// heading toward that farthest dab.
+struct Heading {
+    int x0 = 0, y0 = 0;
+    long long far = 0;
+    Compass heading = Compass::S;
+};
+
+} // namespace
+
 TextureBrush::TextureBrush(Ramp ramp, TextureOptions options, Compass light)
     : ramp_(std::move(ramp)), options_(options), light_(light) {}
 
-std::optional<Cell> TextureBrush::paintCell(const Stroke& stroke, int x, int y, double) const {
+Cell TextureBrush::cellAt(const Stroke& stroke, int x, int y, Compass heading) const {
     // with a mirror on, every cell reads the field folded about the mirror
     // axes, whichever image paints it, so overlapping images agree; a
     // radial image reads the field at its own cell
     const Canvas& c = stroke.canvas();
-    const SymmetryMode mode = stroke.options().symmetry.mode;
-    const bool foldX = mode == SymmetryMode::MirrorX || mode == SymmetryMode::MirrorXY;
-    const bool foldY = mode == SymmetryMode::MirrorY || mode == SymmetryMode::MirrorXY;
-    const bool ice = stroke.options().ice;
-    return rungCell(ramp_, textureRung(ramp_, options_, light_, x, y, ice, c.width(), c.height(), foldX, foldY));
+    TextureOptions o = options_;
+    o.direction = options_.direction.value_or(heading);
+    return rungCell(ramp_, textureRung(ramp_, o, light_, x, y, stroke.options().ice, c.width(), c.height(),
+                                       foldsX(stroke), foldsY(stroke)));
+}
+
+std::optional<Cell> TextureBrush::paintCell(const Stroke& stroke, int x, int y, double) const {
+    return cellAt(stroke, x, y, Compass::S);
+}
+
+void TextureBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) const {
+    if (options_.kind != TextureKind::Strands || options_.direction) {
+        Brush::dab(stroke, d, size, strength);
+        return;
+    }
+    auto& slot = stroke.brushState();
+    if (!slot) {
+        auto h = std::make_shared<Heading>();
+        h->x0 = d.x;
+        h->y0 = d.y;
+        slot = h;
+    }
+    auto& h = *std::static_pointer_cast<Heading>(slot);
+    if (d.image == 0) {
+        const long long dx = (long long)(d.x) - h.x0, dy = (long long)(d.y) - h.y0;
+        const long long far = dx * dx + 4 * dy * dy;
+        if (far > h.far) {
+            h.far = far;
+            // a fold reads the left (top) half: a stroke begun right of
+            // (below) the axis heads the mirrored way there
+            const Canvas& c = stroke.canvas();
+            const int mx = foldsX(stroke) && 2 * h.x0 > c.width() - 1 ? -1 : 1;
+            const int my = foldsY(stroke) && 2 * h.y0 > c.height() - 1 ? -1 : 1;
+            const Compass heading = strandHeading(int(std::clamp(mx * dx, -(1LL << 20), 1LL << 20)),
+                                                  int(std::clamp(my * dy, -(1LL << 20), 1LL << 20)));
+            if (heading != h.heading) {
+                h.heading = heading;
+                for (const auto& [x, y] : stroke.paintedCells())
+                    stroke.set(x, y, cellAt(stroke, x, y, heading), *stroke.paintedStrength(x, y),
+                               *stroke.paintedImage(x, y));
+            }
+        }
+    }
+    // as Brush::dab, with the heading
+    const Canvas& c = stroke.canvas();
+    for (const auto& [x, y] :
+         footprint(d.x, d.y, size, stroke.settings().tip, c.width(), c.height(), d.flipX, d.flipY)) {
+        if (!stroke.paintable(x, y))
+            continue;
+        if (const auto done = stroke.paintedStrength(x, y);
+            done && (*done > strength || (*done == strength && *stroke.paintedImage(x, y) <= d.image)))
+            continue;
+        stroke.set(x, y, cellAt(stroke, x, y, h.heading), strength);
+    }
 }
 
 } // namespace bw

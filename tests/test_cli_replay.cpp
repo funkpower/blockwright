@@ -3675,6 +3675,52 @@ TEST_CASE("replay lights from the start project's light, and a step's light is t
     CHECK(e[3].second == Compass::W);
 }
 
+TEST_CASE("a texture step takes strands with their direction and length", "[replay][texture]") {
+    const auto run = [](const std::string& texture) {
+        return stroke(R"("action": "texture", "ramp": "steel", "size": 9, "texture": )" + texture,
+                      "[[4, 5], [15, 5]]");
+    };
+    const auto core = [](const bwcli::replay::Outcome& out, const TextureOptions& t) {
+        REQUIRE(out.captures.size() == 2);
+        const project::Project& p = out.captures[0].project;
+        StrokeOptions opts = layerStrokeOptions(p.layers.layers()[0]);
+        opts.ice = p.ice;
+        Canvas c = cellsOf(out.captures[0]);
+        paintStroke(c, TextureBrush(*findRamp("steel"), t, BrushSettings{}.lightDirection), BrushSettings{9},
+                    {{4, 5}, {15, 5}}, opts)
+            .apply(c);
+        return c;
+    };
+    TextureOptions t{TextureKind::Strands, 1.6, 3};
+    t.direction = Compass::E;
+    t.minLength = 4;
+    t.maxLength = 8;
+    const auto east = run(R"({"kind": "strands", "seed": 3, "direction": "E", "length": [4, 8]})");
+    CHECK(cellsOf(east.captures[1]) == core(east, t));
+    CHECK(changedCells(east) > 20);
+    // along the stroke, and the defaults
+    t.direction = std::nullopt;
+    const auto along = run(R"({"kind": "strands", "seed": 3, "direction": "stroke", "length": [4, 8]})");
+    CHECK(cellsOf(along.captures[1]) == core(along, t));
+    const auto plain = run(R"({"kind": "strands"})");
+    CHECK(cellsOf(plain.captures[1]) == core(plain, TextureOptions{TextureKind::Strands}));
+    // a length is [shortest, longest], in range and in order
+    CHECK_THROWS(run(R"({"kind": "strands", "length": 5})"));
+    for (const char* bad : {R"({"kind": "strands", "length": [5]})", R"({"kind": "strands", "length": [5, 8, 9]})"}) {
+        try {
+            run(bad);
+            FAIL("expected an error");
+        } catch (const std::exception& e) {
+            CHECK(std::string(e.what()).find("exactly two numbers") != std::string::npos);
+            CHECK(std::string(e.what()).find("not an array") == std::string::npos);
+        }
+    }
+    CHECK_THROWS(run(R"({"kind": "strands", "length": [2, 8]})"));
+    CHECK_THROWS(run(R"({"kind": "strands", "length": [9, 8]})"));
+    CHECK_THROWS(run(R"({"kind": "strands", "length": [5, 41]})"));
+    CHECK_THROWS(run(R"({"kind": "strands", "direction": "up"})"));
+}
+
 TEST_CASE("the Windows write probe retries a taken name and counts only a probe it made itself (#582)",
           "[cli][replay]") {
     namespace fs = std::filesystem;

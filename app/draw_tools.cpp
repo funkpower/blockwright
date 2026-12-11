@@ -948,6 +948,8 @@ QString textureKindName(TextureKind kind) {
         return TextureTool::tr("Brick");
     case TextureKind::Noise:
         return TextureTool::tr("Noise");
+    case TextureKind::Strands:
+        return TextureTool::tr("Strands");
     case TextureKind::Scales:
         break;
     }
@@ -962,8 +964,13 @@ QString TextureTool::status() const {
     if (refusesLayer())
         return pixelRefusal();
     const TextureOptions& t = view()->textureOptions();
+    QString kind = textureKindName(t.kind).toLower();
+    if (t.kind == TextureKind::Strands)
+        kind = (t.direction ? tr("strands running %1").arg(compassName(*t.direction))
+                            : tr("strands along the stroke")) +
+               tr(" %1-%2 cells long").arg(t.minLength).arg(t.maxLength);
     return tr("Ramp %1, %2, density %3, seed %4, light from %5")
-        .arg(QString::fromStdString(view()->ramp().name), textureKindName(t.kind).toLower())
+        .arg(QString::fromStdString(view()->ramp().name), kind)
         .arg(t.density, 0, 'f', 1)
         .arg(t.seed)
         .arg(compassName(view()->brushSettings().lightDirection));

@@ -263,7 +263,7 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     textureKind_ = new QComboBox;
     textureKind_->setObjectName(QStringLiteral("brushTextureKind"));
     for (const TextureKind k : {TextureKind::Scales, TextureKind::Foliage, TextureKind::Hoard, TextureKind::Brick,
-                                TextureKind::Noise})
+                                TextureKind::Noise, TextureKind::Strands})
         textureKind_->addItem(textureKindName(k), int(k));
     textureKind_->setToolTip(tr("Texture stamp: the lit forms it stamps"));
 
@@ -279,6 +279,21 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     textureSeed_->setObjectName(QStringLiteral("brushTextureSeed"));
     textureSeed_->setRange(0, kMaxTextureSeed);
     textureSeed_->setToolTip(tr("Texture stamp: which texture; the same seed paints the same one"));
+
+    strandDirection_ = new QComboBox;
+    strandDirection_->setObjectName(QStringLiteral("brushStrandDirection"));
+    for (int c = 0; c < 8; ++c)
+        strandDirection_->addItem(compass[c], c);
+    strandDirection_->addItem(tr("Stroke"), -1);
+    strandDirection_->setToolTip(tr("Strands: the way they grow, root to tip; Stroke: the way the stroke is drawn"));
+    strandMinLength_ = new QSpinBox;
+    strandMinLength_->setObjectName(QStringLiteral("brushStrandMinLength"));
+    strandMinLength_->setRange(kMinStrandLength, kMaxStrandLength);
+    strandMinLength_->setToolTip(tr("Strands: the shortest, in cells"));
+    strandMaxLength_ = new QSpinBox;
+    strandMaxLength_->setObjectName(QStringLiteral("brushStrandMaxLength"));
+    strandMaxLength_->setRange(kMinStrandLength, kMaxStrandLength);
+    strandMaxLength_->setToolTip(tr("Strands: the longest, in cells"));
 
     symmetry_ = new QComboBox;
     symmetry_->setObjectName(QStringLiteral("brushSymmetry"));
@@ -514,6 +529,7 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     form->addRow(tr("Hardness"), hardness_);
     form->addRow(tr("Texture"), textureKind_);
     pairRow(tr("Density"), textureDensity_, {{tr("Seed"), textureSeed_}});
+    pairRow(tr("Strands"), strandDirection_, {{tr("Length"), strandMinLength_}, {tr("–"), strandMaxLength_}});
     form->addRow(cloneAligned_);
     form->addRow(tr("Frame"), frameStyle_);
     form->addRow(tr("Colours"), frameColours_);
@@ -661,6 +677,10 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     connect(hardness_, &QSpinBox::valueChanged, this, &ToolOptions::apply);
     connect(outlineSelection_, &QCheckBox::toggled, this, &ToolOptions::apply);
     connect(textureKind_, &QComboBox::currentIndexChanged, this, &ToolOptions::apply);
+    connect(textureKind_, &QComboBox::currentIndexChanged, this, &ToolOptions::showStrands);
+    connect(strandDirection_, &QComboBox::currentIndexChanged, this, &ToolOptions::apply);
+    connect(strandMinLength_, &QSpinBox::valueChanged, this, &ToolOptions::apply);
+    connect(strandMaxLength_, &QSpinBox::valueChanged, this, &ToolOptions::apply);
     connect(textureDensity_, &QDoubleSpinBox::valueChanged, this, &ToolOptions::apply);
     connect(textureSeed_, &QSpinBox::valueChanged, this, &ToolOptions::apply);
     connect(light_, &QComboBox::currentIndexChanged, this, &ToolOptions::apply);
@@ -732,6 +752,9 @@ void ToolOptions::showFor(Tool* tool) {
     show(textureKind_, o.testFlag(O::Texture));
     show(textureDensity_, o.testFlag(O::Texture));
     show(textureSeed_, o.testFlag(O::Texture));
+    show(strandDirection_, strandsShown());
+    show(strandMinLength_, strandsShown());
+    show(strandMaxLength_, strandsShown());
     show(cloneAligned_, o.testFlag(O::CloneAligned));
     show(frameStyle_, o.testFlag(O::FrameStyle));
     show(frameColours_, o.testFlag(O::FrameStyle));
@@ -765,6 +788,22 @@ void ToolOptions::showFor(Tool* tool) {
         if (QLabel* label = shared_.value(field).label)
             label->setVisible(on);
     }
+}
+
+bool ToolOptions::strandsShown() const {
+    return shown_.testFlag(Option::Texture) && TextureKind(textureKind_->currentData().toInt()) == TextureKind::Strands;
+}
+
+void ToolOptions::showStrands() {
+    const bool on = strandsShown();
+    for (QWidget* field : {static_cast<QWidget*>(strandDirection_), static_cast<QWidget*>(strandMinLength_),
+                           static_cast<QWidget*>(strandMaxLength_)}) {
+        const Shared sh = shared_.value(field);
+        field->setVisible(on);
+        if (sh.label)
+            sh.label->setVisible(on);
+    }
+    form_layout_->setRowVisible(shared_.value(strandDirection_).row, on);
 }
 
 void ToolOptions::showHelp(bool shown) {
@@ -829,6 +868,10 @@ void ToolOptions::sync() {
     textureKind_->setCurrentIndex(textureKind_->findData(int(t.kind)));
     textureDensity_->setValue(t.density);
     textureSeed_->setValue(t.seed);
+    strandDirection_->setCurrentIndex(strandDirection_->findData(t.direction ? int(*t.direction) : -1));
+    strandMinLength_->setValue(t.minLength);
+    strandMaxLength_->setMinimum(t.minLength);
+    strandMaxLength_->setValue(t.maxLength);
     const Symmetry& choice = view_->symmetryChoice();
     symmetry_->setCurrentIndex(symmetry_->findData(int(view_->symmetry().mode)));
     folds_->setValue(choice.folds);
@@ -936,8 +979,20 @@ void ToolOptions::apply() {
     f.openCanvasEdge = openEdge_->isChecked();
     const double hardness = hardness_->value() / 100.0;
     const OutlineShape outline = outlineSelection_->isChecked() ? OutlineShape::Selection : OutlineShape::Ramp;
-    const TextureOptions texture{TextureKind(textureKind_->currentData().toInt()), textureDensity_->value(),
-                                 textureSeed_->value()};
+    TextureOptions texture{TextureKind(textureKind_->currentData().toInt()), textureDensity_->value(),
+                           textureSeed_->value()};
+    const int direction = strandDirection_->currentData().toInt();
+    texture.direction = direction < 0 ? std::nullopt : std::optional<Compass>(Compass(direction));
+    texture.minLength = strandMinLength_->value();
+    // the longest is at least the shortest: its box starts at the shortest,
+    // so raising the shortest past it carries it along and the box shows what
+    // paints, while a first digit below the shortest is held as unfinished
+    // input rather than snapped up
+    {
+        const QSignalBlocker block(strandMaxLength_);
+        strandMaxLength_->setMinimum(texture.minLength);
+    }
+    texture.maxLength = strandMaxLength_->value();
     Symmetry sym{SymmetryMode(symmetry_->currentData().toInt()), folds_->value(), std::nullopt};
     if (centre_->isChecked())
         sym.centre = std::pair{centreX_->value(), centreY_->value()};

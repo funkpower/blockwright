@@ -97,7 +97,7 @@ public:
     // The texture stamp's kind, density and seed (brushes/texture.h), kept
     // in the settings between runs.
     const TextureOptions& textureOptions() const { return texture_; }
-    void setTextureOptions(const TextureOptions& options);  // density and seed clamped
+    void setTextureOptions(const TextureOptions& options);  // density, seed and lengths clamped
 
     // The F-key glyph set (glyph_sets.h), wrapping round at either end of
     // the sets the typing policy offers; kept in the settings between runs

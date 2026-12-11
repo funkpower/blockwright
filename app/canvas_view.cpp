@@ -105,9 +105,17 @@ int clampInt(long long v) { return int(std::clamp(v, (long long)INT_MIN, (long l
 const QString kTextureKindKey = QStringLiteral("texture/kind");
 const QString kTextureDensityKey = QStringLiteral("texture/density");
 const QString kTextureSeedKey = QStringLiteral("texture/seed");
+const QString kStrandDirectionKey = QStringLiteral("texture/strandDirection");
+const QString kStrandMinLengthKey = QStringLiteral("texture/strandMinLength");
+const QString kStrandMaxLengthKey = QStringLiteral("texture/strandMaxLength");
 constexpr std::pair<TextureKind, const char*> kTextureKindNames[] = {
     {TextureKind::Scales, "scales"}, {TextureKind::Foliage, "foliage"}, {TextureKind::Hoard, "hoard"},
-    {TextureKind::Brick, "brick"},   {TextureKind::Noise, "noise"},
+    {TextureKind::Brick, "brick"},   {TextureKind::Noise, "noise"},     {TextureKind::Strands, "strands"},
+};
+// The strands' direction by name too; "stroke" is along the stroke.
+constexpr std::pair<Compass, const char*> kStrandDirectionNames[] = {
+    {Compass::N, "N"},   {Compass::NE, "NE"}, {Compass::E, "E"}, {Compass::SE, "SE"},
+    {Compass::S, "S"},   {Compass::SW, "SW"}, {Compass::W, "W"}, {Compass::NW, "NW"},
 };
 
 TextureOptions savedTextureOptions() {
@@ -124,6 +132,19 @@ TextureOptions savedTextureOptions() {
     const int seed = s->value(kTextureSeedKey).toInt(&ok);
     if (ok)
         t.seed = std::clamp(seed, 0, kMaxTextureSeed);
+    const QString direction = s->value(kStrandDirectionKey).toString();
+    if (direction == QLatin1String("stroke"))
+        t.direction.reset();
+    for (const auto& [c, name] : kStrandDirectionNames)
+        if (direction == QLatin1String(name))
+            t.direction = c;
+    const int shortest = s->value(kStrandMinLengthKey).toInt(&ok);
+    if (ok)
+        t.minLength = std::clamp(shortest, kMinStrandLength, kMaxStrandLength);
+    const int longest = s->value(kStrandMaxLengthKey).toInt(&ok);
+    if (ok)
+        t.maxLength = std::clamp(longest, t.minLength, kMaxStrandLength);
+    t.maxLength = std::max(t.maxLength, t.minLength);
     return t;
 }
 
@@ -134,6 +155,13 @@ void saveTextureOptions(const TextureOptions& t) {
             s->setValue(kTextureKindKey, QLatin1String(name));
     s->setValue(kTextureDensityKey, t.density);
     s->setValue(kTextureSeedKey, t.seed);
+    QString direction = QStringLiteral("stroke");
+    for (const auto& [c, name] : kStrandDirectionNames)
+        if (t.direction == c)
+            direction = QLatin1String(name);
+    s->setValue(kStrandDirectionKey, direction);
+    s->setValue(kStrandMinLengthKey, t.minLength);
+    s->setValue(kStrandMaxLengthKey, t.maxLength);
 }
 
 // The form brush's back light and open canvas edge, kept between runs.
@@ -415,6 +443,8 @@ void CanvasView::setTextureOptions(const TextureOptions& options) {
     TextureOptions t = options;
     t.density = std::clamp(t.density, kMinTextureDensity, kMaxTextureDensity);
     t.seed = std::clamp(t.seed, 0, kMaxTextureSeed);
+    t.minLength = std::clamp(t.minLength, kMinStrandLength, kMaxStrandLength);
+    t.maxLength = std::clamp(t.maxLength, t.minLength, kMaxStrandLength);
     if (t == texture_)
         return;
     texture_ = t;
