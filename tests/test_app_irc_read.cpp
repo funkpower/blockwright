@@ -301,3 +301,10 @@ TEST_CASE("Reopen with Encoding reads an IRC .txt again as an .ans, and Auto as 
     act(w, "newFile")->trigger();
     CHECK_FALSE(menu->isEnabled());
 }
+
+TEST_CASE("an untitled IRC document is titled untitled.bwp, as Save writes a project", "[irc][read]") {
+    MainWindow w;
+    w.openInteractive(QString::fromStdString((bwtest::dataDir() / "irc-read" / "mixed.txt").string()));
+    REQUIRE(w.document()->path().isEmpty());
+    CHECK(w.windowTitle() == QStringLiteral("untitled.bwp[*] - Blockwright"));
+}

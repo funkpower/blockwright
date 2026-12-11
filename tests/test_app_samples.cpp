@@ -539,3 +539,13 @@ TEST_CASE("the start screen with many samples, a long title and a full recent li
         }
     }
 }
+
+TEST_CASE("an untitled sample is titled untitled.bwp", "[samples]") {
+    clearRecent();
+    SamplesAt env(qpath(kSource));
+    MainWindow w;
+    QString error;
+    REQUIRE(w.openSampleFile(qpath(kSource / kShowcase.toStdString()), &error));
+    REQUIRE(w.document()->path().isEmpty());
+    CHECK(w.windowTitle() == QStringLiteral("untitled.bwp[*] - Blockwright"));
+}

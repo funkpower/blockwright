@@ -1317,7 +1317,10 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 }
 
 void MainWindow::updateTitle() {
-    const QString name = doc_.path().isEmpty() ? tr("untitled.ans") : QFileInfo(doc_.path()).fileName();
+    // An untitled document is named as Save would write it: a project asks
+    // for a .bwp, a flat art file for an .ans.
+    const QString untitled = doc_.form() == FileForm::Ansi ? tr("untitled.ans") : tr("untitled.bwp");
+    const QString name = doc_.path().isEmpty() ? untitled : QFileInfo(doc_.path()).fileName();
     setWindowTitle(name + QStringLiteral("[*] - Blockwright"));
     setWindowFilePath(doc_.path());
     setWindowModified(doc_.isModified());

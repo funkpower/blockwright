@@ -461,3 +461,12 @@ TEST_CASE("the New from Scene warning follows the meter's Fit, as Export does", 
     CHECK(w.exportIrcText(dir.filePath(QStringLiteral("a.txt")), &error, false));
     CHECK_FALSE(w.statusBar()->currentMessage().contains(QStringLiteral("over the")));
 }
+
+TEST_CASE("an untitled new scene is titled untitled.bwp", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    runScene(w, [](NewSceneDialog*) {});
+    REQUIRE(w.document()->path().isEmpty());
+    CHECK(w.windowTitle() == QStringLiteral("untitled.bwp[*] - Blockwright"));
+}

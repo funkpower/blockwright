@@ -319,3 +319,13 @@ TEST_CASE("File > Open opens a Micron page as an untitled Micron document", "[mi
     CHECK(recentFiles() == QStringList{QDir::cleanPath(QFileInfo(page).absoluteFilePath())});
     CHECK(readAll(page) == bytes);
 }
+
+TEST_CASE("an untitled Micron page is titled untitled.bwp, and File > New untitled.ans", "[micron]") {
+    MainWindow w;
+    w.openInteractive(QString::fromStdString((bwtest::dataDir() / "micron" / "colours.mu").string()));
+    REQUIRE(w.document()->path().isEmpty());
+    CHECK(w.windowTitle() == QStringLiteral("untitled.bwp[*] - Blockwright"));
+    w.newFile();
+    REQUIRE(w.document()->path().isEmpty());
+    CHECK(w.windowTitle() == QStringLiteral("untitled.ans[*] - Blockwright"));
+}
