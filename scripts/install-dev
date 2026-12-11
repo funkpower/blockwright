@@ -123,10 +123,14 @@ build_dir=$(below --build-dir "$build_dir" "$HOME/.cache/dw") || exit 2
 prefix=$(below --prefix "$prefix" "$HOME/.local/opt") || exit 2
 bin_dir=$(below --bin-dir "$bin_dir" "$HOME") || exit 2
 apps_dir=$(below --apps-dir "$apps_dir" "$HOME") || exit 2
-# The launcher entry's Exec line can't hold a line break
-if [[ $bin_dir == *$'\n'* ]]; then
-  echo "install-dev: refusing --bin-dir $bin_dir: it has a line break" >&2; exit 2
-fi
+# The launcher entry holds --bin-dir on its Exec line and --prefix on its Icon
+# line, and neither can hold a line break
+for v in bin-dir prefix; do
+  n=${v//-/_}
+  if [[ ${!n} == *$'\n'* ]]; then
+    echo "install-dev: refusing --$v ${!n}: it has a line break" >&2; exit 2
+  fi
+done
 if [[ $check_only ]]; then
   printf 'build-dir: %s\nprefix:    %s\nbin-dir:   %s\napps-dir:  %s\n' \
     "$build_dir" "$prefix" "$bin_dir" "$apps_dir"

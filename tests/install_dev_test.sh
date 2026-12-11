@@ -73,6 +73,10 @@ refused "--apps-dir climbing out with .." --apps-dir "$home/.local/share/applica
 refused "--apps-dir through a symlink to /" --apps-dir "$home/.cache/dw/root-link/apps"
 refused "--bin-dir with a line break" --bin-dir "$home/a
 b"
+refused "--prefix with a line break" --prefix "$home/.local/opt/a
+b"
+refused "--prefix with a line break, then a key" --prefix "$home/.local/opt/a
+Exec=/bin/true"
 accepted "default paths" 
 accepted "build dir and prefix inside their roots" --build-dir "$home/.cache/dw/x-build" --prefix "$home/.local/opt/x"
 accepted "bin dir below \$HOME" --bin-dir "$home/.local/bin"
