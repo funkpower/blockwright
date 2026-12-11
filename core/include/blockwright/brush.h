@@ -277,6 +277,7 @@ public:
     // (the soft brush's rungs and limits, the outline brush's plan): the
     // brush's own, and dropped with the stroke.
     std::shared_ptr<void>& brushState() { return brushState_; }
+    const std::shared_ptr<void>& brushState() const { return brushState_; }
 
 private:
     void stamp(const Dab& d);

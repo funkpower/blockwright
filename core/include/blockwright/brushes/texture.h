@@ -166,6 +166,14 @@ public:
     // its strands follow the drag. Every other texture paints as Brush::dab.
     void dab(Stroke& stroke, const Dab& d, int size, double strength) const override;
     std::optional<Cell> paintCell(const Stroke& stroke, int x, int y, double strength) const override;
+    // For tests. How many cells the stroke's heading turns have painted
+    // again so far (only the cells the new heading draws differently); 0 for
+    // any stroke that isn't strands along the stroke.
+    long long repaintedCells(const Stroke& stroke) const;
+    // For tests. How many times the stroke has worked out a strand field
+    // value (the costly read of a cell); 0 for any stroke that isn't strands
+    // along the stroke. A heading's value at a cell is worked out once.
+    long long strandEvaluations(const Stroke& stroke) const;
 
 private:
     Cell cellAt(const Stroke& stroke, int x, int y, Compass heading) const;

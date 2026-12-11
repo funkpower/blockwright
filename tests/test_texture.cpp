@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -1028,4 +1029,56 @@ TEST_CASE("strands root a rung lighter pointing toward the light, whichever way 
     };
     CHECK(root(Compass::SE, Compass::SE) == root(Compass::NW, Compass::NW));
     CHECK(root(Compass::SE, Compass::SE) == root(Compass::NW, Compass::SE) + 1);
+}
+
+TEST_CASE("strands along the stroke work out each cell's strand field once per heading", "[texture][brush][strands]") {
+    // a spiral out from the middle: the heading turns again and again
+    const TextureOptions t = strands(1.6, 5, std::nullopt);
+    const int w = 81, h = 41;
+    std::vector<Dab> dabs;
+    for (int i = 0; i < 60; ++i) {
+        const double a = 0.35 * i, r = 0.55 * i;
+        Dab d;
+        d.x = 40 + int(std::lround(r * std::cos(a)));
+        d.y = 20 + int(std::lround(r * std::sin(a) / 2));
+        dabs.push_back(d);
+    }
+    const TextureBrush brush(steel(), t, Compass::NW);
+    Canvas c(w, h);
+    Stroke stroke(c, brush, BrushSettings{5, Tip::Square}, StrokeOptions{});
+    int turns = 0;
+    for (const Dab& d : dabs) {
+        const long long was = brush.repaintedCells(stroke);
+        stroke.addDab(d);
+        if (brush.repaintedCells(stroke) != was)
+            ++turns;
+    }
+    REQUIRE(turns >= 3);
+    // a turn reads every painted cell, but no heading works out a canvas
+    // cell's strand field more than once (at most eight headings), so the
+    // work is bounded by the canvas however many times the stroke turns
+    const long long evals = brush.strandEvaluations(stroke);
+    CHECK(evals > 0);
+    CHECK(evals <= 8LL * w * h);
+
+    // and the stroke is the field of the heading toward its farthest dab,
+    // as when every cell was painted again
+    long long far = 0;
+    int fx = 0, fy = 0;
+    for (const Dab& d : dabs) {
+        const long long dx = d.x - dabs[0].x, dy = d.y - dabs[0].y;
+        if (dx * dx + 4 * dy * dy > far) {
+            far = dx * dx + 4 * dy * dy;
+            fx = int(dx);
+            fy = int(dy);
+        }
+    }
+    TextureOptions o = t;
+    o.direction = strandHeading(fx, fy);
+    int n = 0;
+    for (const auto& [x, y] : stroke.paintedCells()) {
+        CHECK(*stroke.cellAt(x, y) == rungCell(steel(), textureRung(steel(), o, Compass::NW, x, y, true, w, h)));
+        ++n;
+    }
+    CHECK(n > 300);
 }

@@ -1,11 +1,14 @@
 #include "blockwright/brushes/texture.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <tuple>
+#include <vector>
 
 namespace bw {
 
@@ -142,8 +145,31 @@ public:
             strands(o, density);
     }
 
+    // Keep each strand field value read on a canvas `width` x `height`, so a
+    // cell's value is worked out once however often it is read.
+    void memoize(int width, int height) {
+        if (kind_ != TextureKind::Strands || width <= 0 || height <= 0)
+            return;
+        memoW_ = width;
+        memoH_ = height;
+        memo_.assign(std::size_t(width) * std::size_t(height), kUnread);
+    }
+
+    // How many strand field values have been worked out.
+    long long evaluations() const { return evals_; }
+
     // The rung at (x, y), before specks are cleared.
     int raw(int x, int y) const {
+        if (!memo_.empty() && x >= 0 && x < memoW_ && y >= 0 && y < memoH_) {
+            int& m = memo_[std::size_t(y) * std::size_t(memoW_) + std::size_t(x)];
+            if (m == kUnread) {
+                ++evals_;
+                m = strandField(x, y);
+            }
+            return m;
+        }
+        if (kind_ == TextureKind::Strands)
+            ++evals_;
         if (kind_ == TextureKind::Brick)
             return brick(x, y);
         if (kind_ == TextureKind::Noise)
@@ -436,6 +462,11 @@ private:
         return best;
     }
 
+    static constexpr int kUnread = -2;
+    mutable std::vector<int> memo_;
+    mutable long long evals_ = 0;
+    int memoW_ = 0, memoH_ = 0;
+
     Shape shape_;
     TextureKind kind_;
     int seed_;
@@ -500,6 +531,12 @@ struct Heading {
     int x0 = 0, y0 = 0;
     long long far = 0;
     Compass heading = Compass::S;
+    // One field per heading, built when first read: a stroke turns among at
+    // most eight. Each keeps the values it has worked out, so a turn reads
+    // a cell the heading has drawn before without working it out again.
+    std::array<std::optional<Field>, 8> fields;
+    // The cells the turns have painted again.
+    long long repainted = 0;
 };
 
 } // namespace
@@ -518,6 +555,22 @@ Cell TextureBrush::cellAt(const Stroke& stroke, int x, int y, Compass heading) c
                                        foldsX(stroke), foldsY(stroke)));
 }
 
+long long TextureBrush::repaintedCells(const Stroke& stroke) const {
+    const auto& slot = stroke.brushState();
+    return slot ? std::static_pointer_cast<Heading>(slot)->repainted : 0;
+}
+
+long long TextureBrush::strandEvaluations(const Stroke& stroke) const {
+    const auto& slot = stroke.brushState();
+    if (!slot)
+        return 0;
+    long long n = 0;
+    for (const auto& f : std::static_pointer_cast<Heading>(slot)->fields)
+        if (f)
+            n += f->evaluations();
+    return n;
+}
+
 std::optional<Cell> TextureBrush::paintCell(const Stroke& stroke, int x, int y, double) const {
     return cellAt(stroke, x, y, Compass::S);
 }
@@ -528,6 +581,17 @@ void TextureBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) 
         return;
     }
     auto& slot = stroke.brushState();
+    const Canvas& canvas = stroke.canvas();
+    const auto cellWith = [&](Heading& hd, Compass heading, int x, int y) {
+        auto& field = hd.fields[std::size_t(heading)];
+        if (!field) {
+            TextureOptions o = options_;
+            o.direction = heading;
+            field.emplace(ramp_, o, light_, stroke.options().ice);
+            field->memoize(canvas.width(), canvas.height());
+        }
+        return rungCell(ramp_, field->at(x, y, canvas.width(), canvas.height(), foldsX(stroke), foldsY(stroke)));
+    };
     if (!slot) {
         auto h = std::make_shared<Heading>();
         h->x0 = d.x;
@@ -549,9 +613,15 @@ void TextureBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) 
                                                   int(std::clamp(my * dy, -(1LL << 20), 1LL << 20)));
             if (heading != h.heading) {
                 h.heading = heading;
-                for (const auto& [x, y] : stroke.paintedCells())
-                    stroke.set(x, y, cellAt(stroke, x, y, heading), *stroke.paintedStrength(x, y),
-                               *stroke.paintedImage(x, y));
+                // only a cell the new heading draws differently is set
+                // again; the rest already read as the new field does
+                for (const auto& [x, y] : stroke.paintedCells()) {
+                    const Cell cell = cellWith(h, heading, x, y);
+                    if (const auto now = stroke.cellAt(x, y); now && identical(*now, cell))
+                        continue;
+                    stroke.set(x, y, cell, *stroke.paintedStrength(x, y), *stroke.paintedImage(x, y));
+                    ++h.repainted;
+                }
             }
         }
     }
@@ -564,7 +634,7 @@ void TextureBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) 
         if (const auto done = stroke.paintedStrength(x, y);
             done && (*done > strength || (*done == strength && *stroke.paintedImage(x, y) <= d.image)))
             continue;
-        stroke.set(x, y, cellAt(stroke, x, y, h.heading), strength);
+        stroke.set(x, y, cellWith(h, h.heading, x, y), strength);
     }
 }
 
