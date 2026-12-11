@@ -13,8 +13,8 @@ LICENSE_FILE_CC-BY-SA-4.0=	${WRKSRC}/third_party/oldschool-pc-fonts/LICENSE
 LICENSE_FILE_MIT=	${WRKSRC}/third_party/tabler-icons/LICENSE
 LICENSE_FILE_OFL11=	${WRKSRC}/third_party/unifont/OFL-1.1.txt
 
-BUILD_DEPENDS=	zstd>0:archivers/zstd
-LIB_DEPENDS=	libzip.so:archivers/libzip
+LIB_DEPENDS=	libzip.so:archivers/libzip \
+		libzstd.so:archivers/zstd
 TEST_DEPENDS=	catch2>=3:devel/catch2 \
 		noto-basic>0:x11-fonts/noto-basic
 

@@ -346,8 +346,8 @@ SIGTERM and SIGHUP remove the container and the temporary directory.
 
 `packaging/freebsd/` is a port of the release tarball: `Makefile`,
 `pkg-descr`, `pkg-plist` and `distinfo`. It builds with the system's clang,
-packaged Qt 6 and libzip, and zstd (linked statically, so a build dependency
-only), and `make test` runs the suite offscreen with `BW_FETCH_CATCH2=OFF`
+packaged Qt 6, libzip and zstd (library dependencies, since the binaries link
+`libzstd.so`), and `make test` runs the suite offscreen with `BW_FETCH_CATCH2=OFF`
 against `devel/catch2`; `x11-fonts/noto-basic` is a test dependency for the
 same reason as `noto-fonts` on Arch. The install block that
 serves Linux (desktop entry, metainfo, icons, man pages) applies unchanged,
