@@ -11,8 +11,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+#include <algorithm>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 using namespace bw;
 using namespace bwtest;
@@ -42,6 +48,29 @@ std::u32string trimmed(const Canvas& c, int y) {
 Rgb shown(const Color& c) { return c.isIndexed() ? kPalette[c.index] : c.rgb; }
 
 constexpr Rgb rgb(std::uint32_t v) { return Rgb{std::uint8_t(v >> 16), std::uint8_t(v >> 8), std::uint8_t(v)}; }
+
+// A page in tests/data/nomadnet-drawn and the rows NomadNet 1.5.0 draws for
+// it (its .json, which the micron_nomadnet test checks against NomadNet's
+// own parser): the page's held rows read as those, the blanks at their end
+// left off.
+void drawnAsNomadNet(const char* name, const AnsiDocument& d) {
+    const std::filesystem::path dir = dataDir() / "nomadnet-drawn";
+    const std::string json = readFile(dir / (std::string(name) + ".json"));
+    const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object();
+    const QJsonArray rows = o.value("drawn").toArray();
+    REQUIRE(!rows.isEmpty());
+    if (rows.size() <= kMaxRows)  // else the held rows set the width, not the page's
+        CHECK(d.canvas.width() == o.value("width").toInt());
+    REQUIRE(d.canvas.height() == std::min<int>(int(rows.size()), kMaxRows));
+    for (int y = 0; y < d.canvas.height(); ++y) {
+        CAPTURE(y);
+        CHECK(trimmed(d.canvas, y) == rows.at(y).toString().toStdU32String());
+    }
+}
+
+AnsiDocument drawnPage(const char* name) {
+    return micron::parse(readFile(dataDir() / "nomadnet-drawn" / (std::string(name) + ".mu")));
+}
 
 void withinLimits(const AnsiDocument& d) {
     CHECK(d.canvas.width() >= 1);
@@ -243,6 +272,108 @@ TEST_CASE("A Micron table never closed is not drawn, as in NomadNet") {
     CHECK(micron::parse("x\n`t\n|a|\n|b|\n`t").canvas.height() == 3);
 }
 
+TEST_CASE("A Micron field's text takes the alignment its line ends in, as in NomadNet") {
+    const AnsiDocument d = drawnPage("field-align");
+    drawnAsNomadNet("field-align", d);
+    const Canvas& c = d.canvas;
+    // urwid puts the odd column on the left
+    CHECK(rowText(c, 0).substr(7, 10) == U"    abc   ");
+    CHECK(rowText(c, 0).substr(17, 11) == U"     ab    ");
+    CHECK(rowText(c, 1).substr(0, 10) == U"       ***");
+    CHECK(rowText(c, 2).substr(0, 10) == U"   left   ");  // `c at the line's end centres it
+    // the row itself is packed from the left, and not noted as aligned
+    CHECK(d.readLoss.micron.aligned.count == 0);
+    CHECK(d.readLoss.micron.fields.count == 5);
+    // a table's line is text to NomadNet: no field in it moves
+    const AnsiDocument t = micron::parse("`c\n`t\n`<6|a`ab>\n`<6|b`cd>\n`t");
+    CHECK(rowText(t.canvas, 0).substr(0, 6) == U"ab    ");
+}
+
+TEST_CASE("Micron radio buttons of one group: only the last prechecked one is checked") {
+    const AnsiDocument d = drawnPage("radio-group");
+    drawnAsNomadNet("radio-group", d);
+    SECTION("a group is its name across the page, a heading line's too, not a table's") {
+        const AnsiDocument e = micron::parse("`<^|g|1|*`one>\n`t\n`<^|g|9|*`t1>\n`<^|g|8`t2>\n`t\n>`<^|g|2|*`two>\n`<^|g|3`three>");
+        CHECK(trimmed(e.canvas, 0) == U"( ) one");
+        CHECK(trimmed(e.canvas, 1) == U"(X) t1");
+        CHECK(trimmed(e.canvas, 3) == U"(X) two");
+        CHECK(trimmed(e.canvas, 4) == U"( ) three");
+    }
+    SECTION("one prechecked past the row limit still unsets a held one") {
+        std::string p = "`<^|g|1|*`one>\n";
+        for (int i = 0; i < kMaxRows; ++i)
+            p += "r\n";
+        p += "`<^|g|2|*`two>\n";
+        const AnsiDocument e = micron::parse(p);
+        CHECK(trimmed(e.canvas, 0) == U"( ) one");
+    }
+    SECTION("one prechecked past column 400 still unsets its group") {
+        // NomadNet 1.5.0 draws row 0 as "( ) one"
+        const std::string p = "`<^|g|1|*`one>\n" + std::string(410, 'x') + "`<^|g|2|*`two>\n";
+        CHECK(trimmed(micron::parse(p).canvas, 0) == U"( ) one");
+    }
+    SECTION("an undrawn prechecked button leaves no group behind") {
+        // two..: past column 400, so not drawn; each unsets what is drawn in
+        // its group, and a later drawn button of that group is the checked one
+        std::string p = "`<^|g|1|*`one>\n" + std::string(410, 'x') + "`<^|g|2|*`two>\n`<^|g|3|*`three>\n";
+        // many undrawn buttons, each with a group of its own: none is checked
+        // or drawn, and only the first row's button stays checked
+        p += std::string(410, 'x');
+        for (int i = 0; i < 200; ++i)
+            p += "`<^|h" + std::to_string(i) + "|1|*`b>";
+        p += "\n`<^|h5|1|*`five>\n";
+        const AnsiDocument e = micron::parse(p);
+        CHECK(trimmed(e.canvas, 0) == U"( ) one");
+        CHECK(trimmed(e.canvas, 2) == U"(X) three");
+        CHECK(trimmed(e.canvas, 4) == U"(X) five");
+    }
+}
+
+TEST_CASE("Micron loss notes count only what the held rows lose") {
+    const AnsiDocument d = drawnPage("long-page");
+    drawnAsNomadNet("long-page", d);
+    const MicronReadLoss& m = d.readLoss.micron;
+    CHECK(m.links.count == 0);
+    CHECK(m.fields.count == 0);
+    CHECK(m.aligned.count == 0);
+    CHECK(micron::readNotes(d.readLoss) ==
+          std::vector<std::string>{"10 lines past row 5000 left out, the first on line 5001"});
+    SECTION("nor a section, a heading, a table or a bad byte past the cut") {
+        std::string p;
+        for (int i = 0; i < kMaxRows; ++i)
+            p += "r\n";
+        // the partial is a row NomadNet draws, so its line is one left out
+        p += ">h\nin a section\n`t\na\nb\n`t\n`{f.mu}\n\xff\n";
+        const AnsiDocument e = micron::parse(p);
+        CHECK(micron::readNotes(e.readLoss) ==
+              std::vector<std::string>{"6 lines past row 5000 left out, the first on line 5001"});
+    }
+    SECTION("a partial or image on the first line past the cut is a line left out") {
+        // NomadNet draws the partial as row 5001, its placeholder, and the image from row 5001
+        for (const char* last : {"`{f.mu}\n", "`(alt`f.png)\n"}) {
+            std::string p;
+            for (int i = 0; i < kMaxRows; ++i)
+                p += "r\n";
+            p += last;
+            const AnsiDocument e = micron::parse(p);
+            CHECK(e.readLoss.micron.lossy());
+            CHECK(micron::readNotes(e.readLoss) ==
+                  std::vector<std::string>{"1 line past row 5000 left out, on line 5001"});
+        }
+    }
+    SECTION("bad bytes are counted on the held lines only") {
+        std::string p = "\xff\xffa\n";
+        for (int i = 1; i < kMaxRows; ++i)
+            p += i == 7 ? "\xfe\n" : "r\n";
+        p += "\xff\xff\xff\n";
+        const MicronReadLoss& m = micron::parse(p).readLoss.micron;
+        CHECK(m.rows.count == 1);
+        CHECK(m.rows.line == kMaxRows + 1);
+        CHECK(m.badUtf8.count == 3);
+        CHECK(m.badUtf8.line == 1);
+    }
+}
+
 TEST_CASE("Micron partials and images are counted when NomadNet draws one") {
     // NomadNet draws one partial (line 3) and one image (line 4); the other lines draw nothing
     const AnsiDocument d = micron::parse("`{nope\n`{url`abc}\n`{url}\n`(alt`url)\n`(nope");
@@ -291,7 +422,7 @@ TEST_CASE("A Micron page far past the limits holds no more than one at them") {
         CHECK(d.canvas.width() == 1);
         CHECK(trimmed(d.canvas, kMaxRows - 1) == U"r");
         CHECK(micron::readNotes(d.readLoss) ==
-              std::vector<std::string>{"200 links drawn as their labels, the first on line 1",
+              std::vector<std::string>{"5 links drawn as their labels, the first on line 1",
                                        "195000 lines past row 5000 left out, the first on line 5001"});
     }
     SECTION("so do 200,000 lines of a table") {

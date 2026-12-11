@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <map>
 
 namespace bw::micron {
 
@@ -391,6 +392,12 @@ enum class Align { Left, Centre, Right };
 struct Seg {
     Text text;
     Style style;
+    // A text field's spaces after its text, and the field's length: they
+    // move before the text when the line ends centred or right-aligned.
+    int fieldPad = 0;
+    std::size_t fieldLen = 0;
+    // A radio button drawn checked: its place in State::radioOn.
+    int radio = -1;
 };
 
 struct Row {
@@ -450,18 +457,24 @@ struct Rows {
 struct State {
     bool literal = false;
     bool table = false;
+    bool tableHeld = false;  // the open table began while rows were still held
     int tableLine = 0;
     int depth = 0;
     Style style;
     Text defaultFg, defaultBg;
     Align align = Align::Left;  // default_align is always left
+    // Radio buttons drawn checked, in page order: urwid's RadioButton
+    // unsets the group's earlier one when a later one is prechecked. A
+    // group is its name, across the whole page.
+    std::vector<bool> radioOn;
+    std::map<Text, int> radioGroups;
     Text foldOpen = kFoldOpen, foldClosed = kFoldClosed;
 };
 
 class Reader {
 public:
     // `page` is the page's text the lines passed to line() are views of.
-    Reader(State& st, MicronReadLoss& loss, View page) : st_(st), loss_(loss), page_(page) {}
+    Reader(State& st, MicronReadLoss& loss, View page) : st_(st), held_(loss), page_(page) {}
 
     // MicronParser.make_output: the line's parts, each in the style it was
     // drawn in, or none for a line that draws nothing. `field` is set if a
@@ -579,7 +592,7 @@ public:
                 }
                 if (!url.empty()) {
                     putPart(out, label.empty() ? url : label);
-                    loss_.links.add(lineNo);
+                    loss_->links.add(lineNo);
                 }
                 break;
             }
@@ -589,6 +602,16 @@ public:
             formatting = false;
         }
         flush();
+        // parse_line makes each field with the alignment the line ends in
+        if (st_.align != Align::Left && !inTable_) {
+            for (Seg& s : out) {
+                if (s.fieldPad <= 0 || s.text.size() != s.fieldLen)
+                    continue;
+                const std::size_t pad = std::size_t(s.fieldPad);
+                const std::size_t left = st_.align == Align::Right ? pad : (pad + 1) / 2;
+                s.text = Text(left, U' ') + s.text.substr(0, s.text.size() - left);
+            }
+        }
         return out;
     }
 
@@ -597,6 +620,7 @@ public:
     void line(View line, int lineNo, Rows& rows) {
         // where the line is in the page, before any prefix comes off it
         const std::size_t start = std::size_t(line.data() - page_.data()), end = start + line.size();
+        noteFor(rows);
         bool preEscape = false;
         bool collapsible = false, collapsed = false;
         for (;;) {
@@ -616,6 +640,7 @@ public:
                         endTable(rows, start);
                     } else {
                         st_.table = true;
+                        st_.tableHeld = loss_ == &held_;
                         st_.tableLine = lineNo;
                         tableFrom_ = end + 1;
                         tableLines_ = 0;
@@ -627,14 +652,16 @@ public:
                     ++tableLines_;
                     return;
                 }
+                // NomadNet draws a partial or image as rows of its own:
+                // past the held rows, its line is one left out
                 if (startsWith(line, U"`{")) {
                     if (isPartial(line.substr(2)))
-                        loss_.partials.add(lineNo);
+                        (loss_ == &held_ ? held_.partials : rows.past).add(lineNo);
                     return;
                 }
                 if (startsWith(line, U"`(")) {
                     if (isImage(line.substr(2)))
-                        loss_.images.add(lineNo);
+                        (loss_ == &held_ ? held_.images : rows.past).add(lineNo);
                     return;
                 }
                 // an escaped line is never a reset, a heading or a divider
@@ -658,9 +685,9 @@ public:
                     r.fill = st_.style;
                     r.indent = st_.depth > 0 ? (st_.depth - 1) * kSectionIndent : 0;
                     r.line = lineNo;
-                    loss_.dividers.add(lineNo);
+                    loss_->dividers.add(lineNo);
                     if (r.indent > 0)
-                        loss_.sections.add(lineNo);
+                        loss_->sections.add(lineNo);
                     rows.push(std::move(r));
                     return;
                 }
@@ -679,9 +706,9 @@ public:
             r.indent = st_.depth > 0 ? (st_.depth - 1) * kSectionIndent : 0;
             r.line = lineNo;
             if (r.align != Align::Left)
-                loss_.aligned.add(lineNo);
+                loss_->aligned.add(lineNo);
             if (r.indent > 0)
-                loss_.sections.add(lineNo);
+                loss_->sections.add(lineNo);
             rows.push(std::move(r));
             return;
         }
@@ -693,8 +720,8 @@ public:
         if (!st_.table)
             return;
         st_.table = false;
-        if (tableLines_ >= 2)
-            loss_.unclosedTables.add(st_.tableLine);
+        if (tableLines_ >= 2 && st_.tableHeld)
+            held_.unclosedTables.add(st_.tableLine);
     }
 
 private:
@@ -756,10 +783,12 @@ private:
         const View content = line.substr(i + 1, tick - i - 1);
         enum class Type { Field, Check, Radio } type = Type::Field;
         bool masked = false, prechecked = false;
+        View name;
         long width = 24;
         if (content.find(U'|') != npos) {
             const std::vector<View> comps = split(content, U'|');
             Text flags(comps[0]);
+            name = comps[1];
             const auto take = [&](char32_t f) {
                 if (flags.find(f) == npos)
                     return false;
@@ -785,6 +814,7 @@ private:
         const View data = line.substr(tick + 1, end - tick - 1);
         Text shown;
         bool zeroWidth = false;  // a zero-width code point within the width, not kept
+        int pad = 0;
         if (type == Type::Field) {
             const int w = int(std::max(0L, width));
             int used = 0;
@@ -801,17 +831,42 @@ private:
                     zeroWidth = true;
                 used += cw;
             }
-            shown.append(std::size_t(w - used), U' ');
+            pad = w - used;
+            shown.append(std::size_t(pad), U' ');
         } else {
             // the label is a Text of its own beside the "[ ] "
             int col = 0;
             shown = type == Type::Check ? (prechecked ? U"[X] " : U"[ ] ") : (prechecked ? U"(X) " : U"( ) ");
             shown += detab(data, col);
         }
+        const std::size_t before = out.size();
         if (!shown.empty() || zeroWidth)
             putPart(out, shown);
+        const bool kept = out.size() > before;
+        if (kept) {
+            out.back().fieldPad = pad;
+            out.back().fieldLen = shown.size();
+        }
+        // a table's lines are text to NomadNet, never buttons; a button past
+        // kMaxColumns, or on a row past the held ones, still unsets its group's
+        // earlier one but is not tracked itself, so the map holds one entry per
+        // drawn button
+        if (type == Type::Radio && prechecked && !inTable_) {
+            const Text group(name);
+            const bool held = kept && loss_ == &held_;
+            if (const auto it = st_.radioGroups.find(group); it != st_.radioGroups.end()) {
+                st_.radioOn[std::size_t(it->second)] = false;
+                if (!held)
+                    st_.radioGroups.erase(it);
+            }
+            if (held) {
+                st_.radioGroups[group] = int(st_.radioOn.size());
+                out.back().radio = int(st_.radioOn.size());
+                st_.radioOn.push_back(true);
+            }
+        }
         skip = end - i;
-        loss_.fields.add(lineNo);
+        loss_->fields.add(lineNo);
         return true;
     }
 
@@ -844,9 +899,9 @@ private:
         expandTabs(r.segs, false);
         r.align = st_.align;
         r.line = lineNo;
-        loss_.headings.add(lineNo);
+        loss_->headings.add(lineNo);
         if (r.align != Align::Left)
-            loss_.aligned.add(lineNo);
+            loss_->aligned.add(lineNo);
         rows.push(std::move(r));
     }
 
@@ -885,7 +940,8 @@ private:
         st_.table = false;
         if (tableLines_ < 2)
             return;
-        loss_.tables.add(st_.tableLine);
+        noteFor(rows);
+        loss_->tables.add(st_.tableLine);
         if (tableFrom_ >= to)
             return;
         int at = st_.tableLine + 1;
@@ -901,8 +957,11 @@ private:
             bool collapsible = false, collapsed = false, preEscape = false;
             if (literal || !prefixes(text, collapsible, collapsed, preEscape))
                 return;
+            noteFor(rows);
             bool field = false;
+            inTable_ = true;
             std::vector<Seg> out = output(text, false, lineNo, field);
+            inTable_ = false;
             if (out.empty())
                 return;
             Row r;
@@ -915,12 +974,19 @@ private:
         });
     }
 
+    // Where a line's losses go: the page's notes while its row can still be
+    // held, else nowhere, so a note counts only what the held rows lose.
+    void noteFor(const Rows& rows) { loss_ = rows.kept.size() < std::size_t(kMaxRows) ? &held_ : &unheld_; }
+
     State& st_;
-    MicronReadLoss& loss_;
+    MicronReadLoss& held_;
+    MicronReadLoss unheld_;
+    MicronReadLoss* loss_ = &held_;
     View page_;
     int used_ = 0;                // the columns output() has kept for its row
     std::size_t tableFrom_ = 0;   // where the open table's first line starts
     int tableLines_ = 0;          // the lines the open table has buffered
+    bool inTable_ = false;        // output() is reading a table's line
 };
 
 int rowWidth(const Row& r) {
@@ -1000,13 +1066,14 @@ AnsiDocument parse(std::string_view page, ParseStats* stats) {
     Text raw;
     raw.reserve(page.size());
     int lineNo = 1;
+    MicronLoss bad;  // bytes read as U+FFFD, on any line
     for (std::size_t i = 0; i < page.size();) {
         if (const std::optional<char32_t> cp = nextUtf8(page, i)) {
             raw += *cp;
             lineNo += *cp == U'\n';
         } else {
             raw += U'�';
-            loss.badUtf8.add(lineNo);
+            bad.add(lineNo);
         }
     }
 
@@ -1046,6 +1113,27 @@ AnsiDocument parse(std::string_view page, ParseStats* stats) {
         ++n;
     });
     reader.finish(rows);
+    // a bad byte is noted only on a line before the first one left out:
+    // with lines left out, the bytes before that line are counted again
+    // rather than every bad byte's line kept (PLAN §17, Width)
+    if (loss.rows.count == 0) {
+        loss.badUtf8 = bad;
+    } else if (bad.count > 0 && bad.line < loss.rows.line) {
+        int at = 1;
+        for (std::size_t i = 0; i < page.size() && at < loss.rows.line;) {
+            if (const std::optional<char32_t> cp = nextUtf8(page, i))
+                at += *cp == U'\n';
+            else
+                loss.badUtf8.add(at);
+        }
+    }
+    // a radio button a later prechecked one of its group unset
+    for (Row& r : rows.kept) {
+        for (Seg& s : r.segs) {
+            if (s.radio >= 0 && !st.radioOn[std::size_t(s.radio)] && s.text.size() > 1 && s.text[1] == U'X')
+                s.text[1] = U' ';
+        }
+    }
     if (stats) {
         stats->rowsHeld = rows.kept.size();
         stats->widestRow = rows.widest;
