@@ -478,7 +478,7 @@ TEST_CASE("a Document::moveLayer that moves nothing announces nothing and pushes
     Document* doc = w.document();
     const LayerId bg = doc->activeLayer();
     const LayerId a = doc->addLayer(LayerKind::Cells);
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     const int before = undo->count();
     int pushing = 0, changing = 0;
     QObject::connect(doc, &Document::commandAboutToPush, doc, [&] { ++pushing; });
@@ -493,6 +493,27 @@ TEST_CASE("a Document::moveLayer that moves nothing announces nothing and pushes
     CHECK(pushing == 1);
     CHECK(undo->count() == before + 1);
     (void)bg;
+}
+
+TEST_CASE("a Document::removeLayer that removes nothing announces nothing and pushes no step", "[layers]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const LayerId only = doc->activeLayer();
+    UndoStack* undo = doc->undoStack();
+    const int before = undo->count();
+    int pushing = 0, changing = 0;
+    QObject::connect(doc, &Document::commandAboutToPush, doc, [&] { ++pushing; });
+    QObject::connect(doc, &Document::layersAboutToChange, doc, [&] { ++changing; });
+    CHECK_FALSE(doc->removeLayer(LayerId{999999}));  // no such layer
+    CHECK_FALSE(doc->removeLayer(only));             // the last layer stays
+    CHECK(pushing == 0);
+    CHECK(changing == 0);
+    CHECK(undo->count() == before);
+    const LayerId a = doc->addLayer(LayerKind::Cells);
+    pushing = changing = 0;
+    CHECK(doc->removeLayer(a));
+    CHECK(pushing == 1);
+    CHECK(undo->count() == before + 2);
 }
 
 TEST_CASE("renaming, hiding and alpha-locking a layer in the dock are undo steps", "[layers]") {

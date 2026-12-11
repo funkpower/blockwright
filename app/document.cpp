@@ -1456,7 +1456,10 @@ bool Document::canBake(const Layer* l) {
 }
 
 bool Document::bakeLayer(LayerId id) {
+    if (!canBake(stack_.find(id)))
+        return false;
     emit commandAboutToPush();
+    // ending an edit can drop an empty layer: look again
     const Layer* l = stack_.find(id);
     if (!canBake(l))
         return false;
@@ -1469,7 +1472,10 @@ bool Document::bakeLayer(LayerId id) {
 }
 
 bool Document::removeLayer(LayerId id) {
+    if (!stack_.indexOf(id) || stack_.size() < 2)
+        return false;
     emit commandAboutToPush();
+    // ending an edit can drop an empty layer: look again
     const std::optional<std::size_t> at = stack_.indexOf(id);
     if (!at || stack_.size() < 2)
         return false;
@@ -1482,15 +1488,26 @@ bool Document::removeLayer(LayerId id) {
 }
 
 bool Document::moveLayer(LayerId id, std::size_t index) {
-    const std::optional<std::size_t> at = stack_.indexOf(id);
-    if (!at || stack_.empty())
-        return false;
-    index = std::min(index, stack_.size() - 1);
-    if (index == *at)
+    // The layer's place and where it would go: nothing to announce when they are one.
+    const auto place = [&]() -> std::optional<std::pair<std::size_t, std::size_t>> {
+        const std::optional<std::size_t> at = stack_.indexOf(id);
+        if (!at || stack_.empty())
+            return std::nullopt;
+        const std::size_t to = std::min(index, stack_.size() - 1);
+        if (to == *at)
+            return std::nullopt;
+        return std::pair{*at, to};
+    };
+    if (!place())
         return false;
     emit commandAboutToPush();
+    // ending an edit can drop an empty layer: look again
+    const auto moved = place();
+    if (!moved)
+        return false;
+    const auto [at, to] = *moved;
     emit layersAboutToChange();
-    undo_.push(LayerStackCommand::move(this, id, index, index > *at ? tr("Raise Layer") : tr("Lower Layer")));
+    undo_.push(LayerStackCommand::move(this, id, to, to > at ? tr("Raise Layer") : tr("Lower Layer")));
     return true;
 }
 
