@@ -1490,7 +1490,15 @@ bool Document::moveLayer(LayerId id, std::size_t index) {
         return false;
     emit commandAboutToPush();
     emit layersAboutToChange();
-    undo_.push(LayerStackCommand::move(this, id, index, index > *at ? tr("Raise Layer") : tr("Lower Layer")));
+    // the announcement can take back a layer (an open text edit's empty one):
+    // look again before building the step
+    const std::optional<std::size_t> now = stack_.indexOf(id);
+    if (!now || stack_.empty())
+        return false;
+    index = std::min(index, stack_.size() - 1);
+    if (index == *now)
+        return false;
+    undo_.push(LayerStackCommand::move(this, id, index, index > *now ? tr("Raise Layer") : tr("Lower Layer")));
     return true;
 }
 

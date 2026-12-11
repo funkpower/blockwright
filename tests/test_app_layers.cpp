@@ -478,7 +478,7 @@ TEST_CASE("a Document::moveLayer that moves nothing announces nothing and pushes
     Document* doc = w.document();
     const LayerId bg = doc->activeLayer();
     const LayerId a = doc->addLayer(LayerKind::Cells);
-    QUndoStack* undo = doc->undoStack();
+    UndoStack* undo = doc->undoStack();
     const int before = undo->count();
     int pushing = 0, changing = 0;
     QObject::connect(doc, &Document::commandAboutToPush, doc, [&] { ++pushing; });
