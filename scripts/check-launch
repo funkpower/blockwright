@@ -42,8 +42,11 @@
 # /proc/irq, so the Flatpak's container can write there.
 #
 # Every step in the container has a time limit (timeout from GNU coreutils,
-# which the Ubuntu image has; the host side needs none): a program that hangs
-# fails its check, a setup step that hangs (apt-get, adding Flathub, installing
+# which the Ubuntu image has; the host side needs none; BW_CHECK_TIMEOUT, a
+# positive number of seconds, replaces every limit and is passed into the
+# container): a program that hangs
+# fails its check (reported as timed out, or as killed by signal N when the
+# program was killed before the limit), a setup step that hangs (apt-get, adding Flathub, installing
 # the bundle) ends the run with exit 3. Ctrl-C, SIGTERM and SIGHUP stop the
 # run and remove the container and the temporary directory; SIGKILL can't be
 # caught and leaves them (docker rm -f check-launch-<pid>).
@@ -74,8 +77,13 @@ flathub=https://dl.flathub.org/repo/flathub.flatpakrepo
 # meant to be run by hand (BW_CHECK_DIR and BW_CHECK_TIMEOUT, in seconds, stand
 # in for /check and the time limits in tests).
 
-# timeout's status when it stopped the command: 124, or 137 after SIGKILL
-timed_out() { [ "$1" -eq 124 ] || [ "$1" -eq 137 ]; }
+# timeout's status when it stopped the command: 124, or 137 when -k had to
+# SIGKILL it. A program killed from outside gives 137 too (128 + signal), so
+# 137 counts as a timeout only when the limit had run out.
+#   timed_out STATUS START LIMIT   (START is "date +%s" before the command)
+#   killed STATUS                  a status of 128 + signal, not a timeout
+timed_out() { [ "$1" -eq 124 ] || { [ "$1" -eq 137 ] && [ $(($(date +%s) - $2)) -ge "$3" ]; }; }
+killed() { [ "$1" -gt 128 ] && [ "$1" -lt 192 ]; }
 
 inside() {
   kind=$1 artifact=$2 version=$3 commit=$4
@@ -88,11 +96,12 @@ inside() {
   esac
   echo "== $(. /etc/os-release && echo "$PRETTY_NAME"): apt-get install $pkgs" >&2
   # shellcheck disable=SC2086
+  t0=$(date +%s)
   timeout -k 5 "$t_setup" sh -c 'apt-get update && apt-get install -y --no-install-recommends "$@"' sh $pkgs >"$log" 2>&1
   rc=$?
   if [ "$rc" -ne 0 ]; then
     tail -n 20 "$log" >&2
-    if timed_out "$rc"; then echo "apt-get install $pkgs timed out after ${t_setup}s"; else echo "apt-get install $pkgs failed"; fi
+    if timed_out "$rc" "$t0" "$t_setup"; then echo "apt-get install $pkgs timed out after ${t_setup}s"; else echo "apt-get install $pkgs failed"; fi
     exit 3
   fi
   # Ubuntu's flatpak asks malcontent, over the system bus, for parental
@@ -135,10 +144,14 @@ EOF
   check_version() {  # <label> <program> <command...>
     label=$1 prog=$2
     shift 2
+    t0=$(date +%s)
     out=$(timeout -k 5 "$t_run" "$@" --version 2>&1)
     rc=$?
-    if timed_out "$rc"; then
+    if timed_out "$rc" "$t0" "$t_run"; then
       bad "$label: $prog --version timed out after ${t_run}s"
+      return
+    elif killed "$rc"; then
+      bad "$label: $prog --version killed by signal $((rc - 128))"
       return
     fi
     line=$(printf '%s\n' "$out" | grep "^$prog " | head -n 1)
@@ -164,10 +177,13 @@ EOF
     label=$1 dir=$2
     shift 2
     rm -rf "$dir"
+    t0=$(date +%s)
     out=$(timeout -k 5 "$t_run" "$@" --screenshot "$tmp/steps.json" -o "$dir" 2>&1)
     rc=$?
-    if timed_out "$rc"; then
+    if timed_out "$rc" "$t0" "$t_run"; then
       bad "$label: the editor timed out after ${t_run}s"
+    elif killed "$rc"; then
+      bad "$label: the editor was killed by signal $((rc - 128))"
     elif [ "$rc" -eq 0 ] && is_png "$dir/01-window.png"; then
       ok "$label: the editor opens tux.ans offscreen, takes a picture of its window and exits 0"
     else
@@ -178,10 +194,13 @@ EOF
     label=$1 png=$2
     shift 2
     rm -f "$png"
+    t0=$(date +%s)
     out=$(timeout -k 5 "$t_run" "$@" render "$tmp/tux.ans" "$png" 2>&1)
     rc=$?
-    if timed_out "$rc"; then
+    if timed_out "$rc" "$t0" "$t_run"; then
       bad "$label: blockwright-cli render timed out after ${t_run}s"
+    elif killed "$rc"; then
+      bad "$label: blockwright-cli render was killed by signal $((rc - 128))"
     elif [ "$rc" -eq 0 ] && is_png "$png"; then
       ok "$label: blockwright-cli render tux.ans writes a PNG ($(wc -c <"$png" | tr -d ' ') bytes)"
     else
@@ -193,6 +212,7 @@ EOF
     label=$1 dir=$2
     shift 2
     # shellcheck disable=SC2016
+    t0=$(date +%s)
     out=$(timeout -k 5 "$t_ldd" "$@" -c '
       find "$1" -type f \( -name "*.so*" -o -perm -u+x \) | while IFS= read -r f; do
         [ "$(head -c 4 "$f" | od -An -c | tr -d " ")" = 177ELF ] || continue
@@ -200,8 +220,11 @@ EOF
         ldd "$f" 2>&1 | sed -n "s|^[[:space:]]*\([^ ]*\) => not found.*|MISSING ${f#"$1"/}: \1|p; s|^[[:space:]]*\(.*version .* not found.*\)|MISSING ${f#"$1"/}: \1|p"
       done' sh "$dir" 2>&1)
     rc=$?
-    if timed_out "$rc"; then
+    if timed_out "$rc" "$t0" "$t_ldd"; then
       bad "$label: ldd under $dir timed out after ${t_ldd}s"
+      return
+    elif killed "$rc"; then
+      bad "$label: ldd under $dir was killed by signal $((rc - 128))"
       return
     fi
     elves=$(printf '%s\n' "$out" | grep -c '^ELF ')
@@ -229,7 +252,10 @@ EOF
       check_version "extract-and-run" blockwright-cli "$app" --appimage-extract-and-run --cli
       check_window "extract-and-run" "$tmp/shots" "$app" --appimage-extract-and-run
       check_render "extract-and-run" "$tmp/tux.png" "$app" --appimage-extract-and-run --cli
-      if timeout -k 5 "$t_run" "$app" --appimage-extract >/dev/null 2>&1 && [ -x "$tmp/squashfs-root/AppRun" ]; then
+      t0=$(date +%s)
+      timeout -k 5 "$t_run" "$app" --appimage-extract >/dev/null 2>&1
+      rc=$?
+      if [ "$rc" -eq 0 ] && [ -x "$tmp/squashfs-root/AppRun" ]; then
         ok "--appimage-extract writes squashfs-root/AppRun"
         root=$tmp/squashfs-root
         check_version "extracted" blockwright "$root/AppRun"
@@ -237,22 +263,28 @@ EOF
         check_window "extracted" "$tmp/shots2" "$root/AppRun"
         check_render "extracted" "$tmp/tux2.png" "$root/AppRun" --cli
         check_ldd "extracted" "$root" sh
+      elif timed_out "$rc" "$t0" "$t_run"; then
+        bad "--appimage-extract timed out after ${t_run}s"
+      elif killed "$rc"; then
+        bad "--appimage-extract killed by signal $((rc - 128))"
       else
         bad "--appimage-extract left no squashfs-root/AppRun"
       fi
       ;;
     flatpak)
+      t0=$(date +%s)
       out=$(timeout -k 5 "$t_setup" flatpak --user remote-add --if-not-exists flathub "$flathub" 2>&1)
       rc=$?
       if [ "$rc" -ne 0 ]; then
         echo "flatpak remote-add flathub: $out" >&2
-        if timed_out "$rc"; then echo "adding flathub timed out after ${t_setup}s"; else echo "flathub couldn't be added"; fi
+        if timed_out "$rc" "$t0" "$t_setup"; then echo "adding flathub timed out after ${t_setup}s"; else echo "flathub couldn't be added"; fi
         exit 3
       fi
       echo "== flatpak install --user $(basename "$artifact") (and its runtime from Flathub)" >&2
+      t0=$(date +%s)
       out=$(timeout -k 5 "$t_setup" flatpak --user install -y --noninteractive --bundle "$artifact" 2>&1)
       rc=$?
-      if timed_out "$rc"; then
+      if timed_out "$rc" "$t0" "$t_setup"; then
         echo "flatpak install: $(printf '%s\n' "$out" | tail -n 5)" >&2
         echo "flatpak install --user --bundle timed out after ${t_setup}s"
         exit 3
@@ -369,8 +401,16 @@ mkdir "$work/check" && cp "$artifact" "$work/check/$name" && cp "$0" "$work/chec
   cp "$data" "$work/check/tux.ans" && chmod -R a+rX "$work" || die "copying into $work failed"
 
 extra=
+if [ -n "${BW_CHECK_TIMEOUT+set}" ]; then
+  case $BW_CHECK_TIMEOUT in
+    ''|*[!0-9]*) misuse "BW_CHECK_TIMEOUT=$BW_CHECK_TIMEOUT is not a positive whole number of seconds" ;;
+    *[!0]*) ;;
+    *) misuse "BW_CHECK_TIMEOUT=$BW_CHECK_TIMEOUT is not a positive whole number of seconds" ;;
+  esac
+  extra="-e BW_CHECK_TIMEOUT=$BW_CHECK_TIMEOUT"
+fi
 [ "$kind" = flatpak ] &&
-  extra="--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined"
+  extra="$extra --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined"
 echo "== $kind $name on $image ($engine), expecting $version ($commit)" >&2
 # shellcheck disable=SC2086
 # In the background and waited for, so a signal reaches the trap at once: a

@@ -134,6 +134,38 @@ if [ "$st" -eq 3 ] && [ "$out" = "ERROR flatpak blockwright-1.2.3-x86_64.AppImag
 else
   bad "a setup that failed (exit $st): $out"
 fi
+# BW_CHECK_TIMEOUT: validated on the host, handed to the container with -e
+BW_CHECK_TIMEOUT=45
+export BW_CHECK_TIMEOUT
+FAKE_RC=0 FAKE_RESULT="1.2.3 (abcdef1), 10 checks"
+export FAKE_RC FAKE_RESULT
+sh "$script" --commit abcdef1 appimage "$app" >/dev/null 2>&1
+if grep -qx -- -e "$tmp/args" && grep -qx 'BW_CHECK_TIMEOUT=45' "$tmp/args"; then
+  ok "BW_CHECK_TIMEOUT is passed into the container with -e"
+else
+  bad "BW_CHECK_TIMEOUT not passed: $(tr '\n' ' ' <"$tmp/args")"
+fi
+sh "$script" --commit abcdef1 flatpak "$tmp/blockwright-1.2.3-x86_64.flatpak" >/dev/null 2>&1
+if grep -qx 'BW_CHECK_TIMEOUT=45' "$tmp/args" && grep -qx 'seccomp=unconfined' "$tmp/args"; then
+  ok "a Flatpak's container gets both BW_CHECK_TIMEOUT and the sandbox options"
+else
+  bad "a Flatpak's container: $(tr '\n' ' ' <"$tmp/args")"
+fi
+unset BW_CHECK_TIMEOUT
+sh "$script" --commit abcdef1 appimage "$app" >/dev/null 2>&1
+if grep -q BW_CHECK_TIMEOUT "$tmp/args"; then bad "BW_CHECK_TIMEOUT passed though unset"; else ok "BW_CHECK_TIMEOUT unset: nothing passed"; fi
+for v in 0 000 -5 1.5 abc '' '10 20'; do
+  rm -f "$tmp/args"
+  BW_CHECK_TIMEOUT=$v
+  export BW_CHECK_TIMEOUT
+  out=$(sh "$script" --commit abcdef1 appimage "$app" 2>&1 >/dev/null)
+  st=$?
+  case $out in
+    *"BW_CHECK_TIMEOUT=$v is not a positive whole number"*) [ "$st" -eq 2 ] && [ ! -e "$tmp/args" ] && ok "BW_CHECK_TIMEOUT='$v': usage error, exit 2, no container" || bad "BW_CHECK_TIMEOUT='$v': exit $st, container ran: $out" ;;
+    *) bad "BW_CHECK_TIMEOUT='$v' (exit $st): $out" ;;
+  esac
+done
+unset BW_CHECK_TIMEOUT
 if [ -z "$(ls "$TMPDIR")" ]; then ok "the scratch dirs are removed"; else bad "left in TMPDIR: $(ls "$TMPDIR")"; fi
 
 # A signal stops the run: the container is removed and TMPDIR left empty. A
@@ -206,9 +238,12 @@ EOF
   cat >"$tmp/chk/app" <<'EOF'
 #!/bin/sh
 [ -z "$FAKE_APP_HANG" ] || exec sleep 30
+[ -z "$FAKE_APP_DEAF" ] || { trap '' TERM; sleep 30; exit 0; }
 case $* in
-  *--appimage-extract) mkdir -p squashfs-root && cp "$0" squashfs-root/AppRun && printf '\177ELF' >squashfs-root/elf.so && exit 0 ;;
-  *--version) ;;
+  *--appimage-extract) [ -z "$FAKE_EXTRACT_HANG" ] || exec sleep 30
+    [ -z "$FAKE_EXTRACT_KILL" ] || kill -9 $$
+    mkdir -p squashfs-root && cp "$0" squashfs-root/AppRun && printf '\177ELF' >squashfs-root/elf.so && exit 0 ;;
+  *--version) [ -z "$FAKE_APP_KILL" ] || kill -9 $$ ;;
   *) exit 1 ;;
 esac
 case $* in *--cli*) echo "blockwright-cli 1.2.3 (abcdef1)" ;; *) echo "blockwright 1.2.3 (abcdef1)" ;; esac
@@ -240,6 +275,31 @@ EOF
     *"FAIL extract-and-run: blockwright --version timed out after 2s"*)
       [ "$st" -eq 1 ] && ok "a program that hangs: its check FAILs on the timeout, exit 1" || bad "a hang exits $st: $out" ;;
     *) bad "a hanging program (exit $st): $out" ;;
+  esac
+  # a program killed outright is no timeout: timeout exits 137 at once
+  FAKE_LDD=ok FAKE_APP_KILL=1 run_checks appimage "$tmp/chk/app"
+  case $out in
+    *"timed out"*) bad "a killed program is reported as a timeout: $out" ;;
+    *"FAIL extract-and-run: blockwright --version killed by signal 9"*)
+      [ "$st" -eq 1 ] && ok "a program killed by SIGKILL: killed by signal 9, not a timeout, exit 1" || bad "a kill exits $st: $out" ;;
+    *) bad "a killed program (exit $st): $out" ;;
+  esac
+  # a program that ignores SIGTERM is SIGKILLed by timeout -k after the
+  # limit: that is a real timeout although the status is 137 too
+  FAKE_LDD=ok FAKE_APP_DEAF=1 run_checks appimage "$tmp/chk/app"
+  case $out in
+    *"FAIL extract-and-run: blockwright --version timed out after 2s"*) ok "a program that ignores SIGTERM: timed out after 2s (status 137 after the limit)" ;;
+    *) bad "a program ignoring SIGTERM (exit $st): $out" ;;
+  esac
+  FAKE_LDD=ok FAKE_EXTRACT_HANG=1 run_checks appimage "$tmp/chk/app"
+  case $out in
+    *"FAIL --appimage-extract timed out after 2s"*) ok "--appimage-extract that hangs: timed out, not 'left no squashfs-root/AppRun'" ;;
+    *) bad "a hanging --appimage-extract (exit $st): $out" ;;
+  esac
+  FAKE_LDD=ok FAKE_EXTRACT_KILL=1 run_checks appimage "$tmp/chk/app"
+  case $out in
+    *"FAIL --appimage-extract killed by signal 9"*) ok "--appimage-extract killed: killed by signal 9" ;;
+    *) bad "a killed --appimage-extract (exit $st): $out" ;;
   esac
   run_checks flatpak "$tmp/chk/app"
   case $out in
