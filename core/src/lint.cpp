@@ -125,7 +125,9 @@ void checkOptions(const LadderOptions& options) {
 template <class G>
 class Rules {
 public:
-    Rules(const Ramp& ramp, const G& grid, int maxRung) : ramp_(ramp), g_(grid), max_(maxRung) {}
+    // ice: whether the canvas has iCE colours, for skips (drawableBetween)
+    Rules(const Ramp& ramp, const G& grid, int maxRung, bool ice = true)
+        : ramp_(ramp), g_(grid), max_(maxRung), ice_(ice) {}
 
     // -1 off the ladder or the grid
     int rung(int x, int y) const { return x < 0 || y < 0 || x >= g_.w || y >= g_.h ? -1 : g_.rung(x, y); }
@@ -305,7 +307,7 @@ private:
                 levels.erase(levels.begin());
             for (size_t k = 0; k + 1 < levels.size(); ++k) {
                 const int a = levels[k].g, c = levels[k + 1].g;
-                if (std::abs(c - a) < 2)
+                if (std::abs(c - a) < 2 || !drawableBetween(a, c))
                     continue;
                 const bool up = c > a;
                 const bool before = k > 0 && (a > levels[k - 1].g) == up;
@@ -330,9 +332,20 @@ private:
         judge();
     }
 
+    // Some rung strictly between a and c can be drawn (drawableRung): a jump
+    // over only rungs no cell can show, as between two bright colours
+    // without iCE, skips nothing the art could have used.
+    bool drawableBetween(int a, int c) const {
+        for (int g = std::min(a, c) + 1; g < std::max(a, c); ++g)
+            if (drawableRung(ramp_, g, ice_))
+                return true;
+        return false;
+    }
+
     const Ramp& ramp_;
     const G& g_;
     int max_;
+    bool ice_;
 };
 
 // checkLadder's box: its rungs and runs, read once.
@@ -571,7 +584,7 @@ LadderReport checkLadder(const Canvas& canvas, const Ramp& ramp, std::optional<B
                 down[static_cast<size_t>(yy) * w + x] = end - y;
             y = end;
         }
-    const Rules<BoxGrid> rules(ramp, grid, options.maxRung);
+    const Rules<BoxGrid> rules(ramp, grid, options.maxRung, options.ice);
 
     // Rungs wider than maxRung along the gradient. Only a step of a
     // gradient is judged: a run of a shade rung with a lower rung at one end
@@ -896,7 +909,7 @@ std::vector<LadderIndex::Skip> LadderIndex::judgeSkips(bool row, int line) const
     std::vector<Skip> out;
     auto emit = [&](int i, int j, int a, int c, int first, int last) { out.push_back({i, j, a, c, first, last}); };
     const IndexGrid grid{w_, h_, rung_, rowFirst_, rowEnd_, columnFirst_, columnEnd_};
-    const Rules<IndexGrid> rules(ramp_, grid, options_.maxRung);
+    const Rules<IndexGrid> rules(ramp_, grid, options_.maxRung, options_.ice);
     if (row)
         rules.rowSkips(line, emit);
     else

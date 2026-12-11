@@ -2246,3 +2246,58 @@ TEST_CASE("the speckle rule leaves the gradient's dither alone and still finds a
     CHECK(speckAt(again.apply(copied, {{mx, my}}), mx, my) == wasSpeck);
     CHECK(again.findings() == lint::checkLadder(copied, r).findings);
 }
+
+TEST_CASE("without iCE only the shades between two bright colours can't be drawn", "[lint][ladder][ice]") {
+    const Ramp fire = *findRamp("fire");  // k r R Y W: R-Y and Y-W are both bright
+    for (int g = 0; g <= fire.topRung(); ++g) {
+        INFO("rung " << g);
+        CHECK(drawableRung(fire, g, true));
+        CHECK(drawableRung(fire, g, false) == !((g > 8 && g < 12) || (g > 12 && g < 16)));
+    }
+    // a rung can be drawn without iCE exactly when its cell keeps a dark background
+    for (const Ramp& r : namedRamps())
+        for (int g = 0; g <= r.topRung(); ++g) {
+            INFO(r.name << " rung " << g);
+            CHECK(drawableRung(r, g, false) == (rungCell(r, g).bg.paletteIndex() < 8));
+        }
+}
+
+TEST_CASE("without iCE a jump over only rungs no cell can draw is not a skip", "[lint][ladder][ice]") {
+    const Ramp fire = *findRamp("fire");
+    lint::LadderOptions off;
+    off.ice = false;
+    auto skips = [&](const Canvas& c, const lint::LadderOptions& o) {
+        return count(lint::checkLadder(c, fire, std::nullopt, o), Kind::RungSkip);
+    };
+    // a glow climbing r to R in shades, then R, Y and W side by side: with
+    // iCE R-Y and Y-W each skip three shades, without it there are none
+    const Canvas glow = rows(fire, {4, 5, 6, 7, 8, 8, 12, 12, 16, 16});
+    CHECK(skips(glow, {}) == 12);
+    CHECK(skips(glow, off) == 0);
+
+    // a jump past a rung that can be drawn is still a skip without iCE: the
+    // solid Y between R and W, the solid R between a shade and Y, and shades
+    // between colours with a dark one
+    CHECK(skips(rows(fire, {4, 5, 6, 7, 8, 8, 16, 16}), off) == 6);   // R to W, over Y
+    CHECK(skips(rows(fire, {4, 5, 6, 7, 12, 12, 16}), off) == 6);     // r▓R to Y, over R
+    CHECK(skips(rows(fire, {4, 4, 6, 6, 8, 8, 12}), off) == 12);      // r to r▒R to R
+    CHECK(skips(rows(steel(), {0, 2, 4, 6, 8, 10, 12}), off) == skips(rows(steel(), {0, 2, 4, 6, 8, 10, 12}), {}));
+
+    // the index judges the same way, built and a change at a time
+    for (const Canvas& c : {glow, rows(fire, {4, 5, 6, 7, 8, 8, 16, 16})}) {
+        lint::LadderIndex index(c, fire, off);
+        CHECK(index.findings() == lint::checkLadder(c, fire, std::nullopt, off).findings);
+    }
+    const Canvas before = rows(fire, {4, 5, 6, 7, 8, 8, 8, 8, 8, 8});
+    std::vector<std::pair<int, int>> changed;
+    for (int y = 0; y < 6; ++y)
+        for (int x = 6; x < 10; ++x)
+            changed.push_back({x, y});
+    lint::LadderIndex index(before, fire, off);
+    auto skipsIn = [](const std::vector<lint::LadderFinding>& found) {
+        return std::count_if(found.begin(), found.end(), [](const auto& f) { return f.kind == Kind::RungSkip; });
+    };
+    CHECK(skipsIn(index.apply(glow, changed)) == 0);
+    CHECK(index.findings() == lint::checkLadder(glow, fire, std::nullopt, off).findings);
+    CHECK(skipsIn(lint::addedFindingsOnce(before, glow, fire, changed)) == 12);  // with iCE
+}

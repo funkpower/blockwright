@@ -71,8 +71,11 @@ struct LadderOptions {
     // Judge fallback specks (#71). Off by default: the brushes' guards
     // don't place them yet, so they read what they always have.
     bool fallback = false;
-    // The colours half blocks show, for fallback specks: with iCE off a
-    // bright background shows dark (iceCell).
+    // Whether the canvas has iCE colours. For fallback specks, the colours
+    // half blocks show: with iCE off a bright background shows dark
+    // (iceCell). For skips, the rungs a cell can show: with iCE off a jump
+    // over only rungs no cell can draw (drawableRung: the shades between two
+    // bright colours) is not a skip.
     bool ice = true;
 };
 
@@ -153,7 +156,8 @@ bool ditherExempt(bool dithered, int g, const int (&nb)[4]);
 // run the other way, in cells, so a rung lying along the contour of a ball
 // isn't counted wide, and a flat field isn't judged at all. A jump of more
 // than one rung is a skip where three or more levels climb or fall
-// together; an outline that turns back, two planes meeting (two levels and
+// together and some rung between the two can be drawn (with options.ice off
+// the shades between two bright colours can't); an outline that turns back, two planes meeting (two levels and
 // no third) and black against anything (ink, seams, the silhouette) aren't
 // skips. An outline is not part of the gradient, for skips and widths
 // alike: an end level in the outline colour of the level beside it

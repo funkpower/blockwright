@@ -73,4 +73,11 @@ Cell rungCell(const Ramp& ramp, int rung, ShadeForm form = ShadeForm::LightOnTop
 // The way round a shade cell is written; empty for anything else.
 std::optional<ShadeForm> shadeForm(const Ramp& ramp, const Cell& cell);
 
+// Whether some cell can show the rung (clamped to the ramp). With iCE
+// colours every rung can. Without them a background is dark (0-7), so a
+// shade between two bright neighbours, which needs one of them behind the
+// other either way round, can't be drawn; nor can a half block of the two,
+// which shows both colours, not one between them. A solid colour always can.
+bool drawableRung(const Ramp& ramp, int rung, bool ice);
+
 } // namespace bw

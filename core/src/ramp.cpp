@@ -146,4 +146,12 @@ Cell rungCell(const Ramp& ramp, int rung, ShadeForm form) {
     return c;
 }
 
+bool drawableRung(const Ramp& ramp, int rung, bool ice) {
+    if (ice || ramp.colours.empty())
+        return true;
+    rung = std::clamp(rung, 0, ramp.topRung());
+    const size_t i = static_cast<size_t>(rung / kRungsPerStep);
+    return rung % kRungsPerStep == 0 || ramp.colours[i] < 8 || ramp.colours[i + 1] < 8;
+}
+
 } // namespace bw

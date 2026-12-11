@@ -343,3 +343,49 @@ TEST_CASE("each prefab at its defaults lints clean but for its key colour and fi
             CHECK(irc::overBudget(lines, irc::kEfnetWeechatBudget).empty());
         }
 }
+
+namespace {
+
+int rungSkips(const Canvas& c, const Ramp& ramp, bool ice) {
+    lint::LintOptions o;
+    o.ramps = {ramp};
+    o.ice = ice;
+    int n = 0;
+    for (const lint::Finding& f : lint::lintCanvas(c, o).findings)
+        n += f.kind == lint::Finding::Kind::RungSkip;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("a sky without iCE skips no rung it could have drawn", "[prefab][sky][lint]") {
+    int withIce = 0;  // the same cells judged as if iCE could draw every rung
+    for (const Ramp& ramp : namedRamps())
+        for (const char* time : {"dawn", "day", "dusk", "night"}) {
+            INFO(ramp.name << " " << time);
+            const std::string params = std::string(R"({"ramp": ")") + ramp.name + R"(", "time": ")" + time + "\"}";
+            const Canvas c = parseAnsi(prefab::renderAns("sky", input(80, 25, params, false))).canvas;
+            CHECK(rungSkips(c, ramp, false) == 0);
+            withIce += rungSkips(c, ramp, true);
+        }
+    CHECK(withIce > 0);
+}
+
+TEST_CASE("a sun's glow without iCE skips no rung it could have drawn", "[prefab][sun-moon][lint]") {
+    if (!prefab::known("sun-moon"))
+        SKIP("no sun-moon prefab in this build");
+    // the halos from which these ramps' glows meet two bright colours
+    const std::vector<std::pair<std::string, int>> from = {{"fire", 6},  {"sunset", 6}, {"ice", 6},   {"toxic", 6},
+                                                           {"grass", 5}, {"skin", 5},   {"violet", 5}};
+    for (const Ramp& ramp : namedRamps())
+        for (int halo = 0; halo <= 8; ++halo) {
+            INFO(ramp.name << " halo " << halo);
+            const std::string params = std::string(R"({"body": "sun", "glow": ")") + ramp.name +
+                                       R"(", "halo": )" + std::to_string(halo) + R"(, "x": 40, "y": 12})";
+            const Canvas c = parseAnsi(prefab::renderAns("sun-moon", input(80, 25, params, false))).canvas;
+            CHECK(rungSkips(c, ramp, false) == 0);
+            for (const auto& [name, h] : from)
+                if (name == ramp.name && halo == h)
+                    CHECK(rungSkips(c, ramp, true) > 0);  // what lint reported before
+        }
+}
