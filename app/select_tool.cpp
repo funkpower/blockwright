@@ -125,20 +125,6 @@ void SelectTool::moveBy(int dx, int dy) {
         setFloatPos(floatPos_ + QPoint(dx, dy));
 }
 
-namespace {
-
-// The glyphs as text, for a message.
-QString glyphText(const std::vector<Glyph>& glyphs) {
-    QString out;
-    for (const Glyph g : glyphs)
-        if (!g.isContinuation())
-            for (const char32_t cp : codePoints(g))
-                out += QString::fromUcs4(&cp, 1);
-    return out.isEmpty() ? SelectTool::tr("a wide character") : out;
-}
-
-} // namespace
-
 QString SelectTool::landingProblem(const CellEdit& edit, bool* turnable) const {
     const Document* doc = view()->document();
     // A layer step's undo or redo (a lock, a hide, a bake) can leave a float
@@ -159,7 +145,7 @@ QString SelectTool::landingProblem(const CellEdit& edit, bool* turnable) const {
             c.after.ch = rotateGlyph(c.after.ch, true);
         *turnable = doc->unheldGlyphs(turned).empty();
     }
-    return tr("a Pixels layer holds no %1").arg(glyphText(unheld));
+    return tr("a Pixels layer holds no %1").arg(CanvasView::glyphsText(unheld));
 }
 
 CellEdit SelectTool::withSideways(const CellEdit& edit) const {
@@ -260,15 +246,23 @@ void SelectTool::copy() {
     emit changed();
 }
 
+// A cut or a clear that would edit the layer (a lifted float's source, the
+// selected cells) is refused whole on a layer that takes no edit: the
+// clipboard, the float and the cells stay as they were, and the status bar
+// says why (CanvasView::takesEdit).
+bool SelectTool::clearRefused() {
+    return (floating_ ? lifted_ : !selection().empty()) && !view()->takesEdit();
+}
+
 void SelectTool::cut() {
-    if (!floating_ && selection().empty())
+    if (!view() || (!floating_ && selection().empty()) || clearRefused())
         return;
     copy();
     clear();
 }
 
 void SelectTool::clear() {
-    if (!view())
+    if (!view() || clearRefused())
         return;
     if (floating_) {
         const CellEdit edit = lifted_ ? clearSelection(canvas(), liftedFrom_, view()->document()->blankCell()) : CellEdit{};
@@ -335,7 +329,7 @@ void SelectTool::transform(Transform t) {
             resizable_->slice = transformedSlice(resizable_->slice, t);
         }
         setFloatPos(floatPos_);
-    } else if (!selection().empty()) {
+    } else if (!selection().empty() && view()->takesEdit()) {
         const SelectionEdit r = transformSelection(canvas(), selection(), t, view()->document()->blankCell());
         if (view()->applyEdit(r.edit))
             setSelection(r.selection);

@@ -691,6 +691,7 @@ add_executable(blockwright-app-tests
   test_app_style_apply.cpp
   test_app_lint.cpp
   test_app_select.cpp
+  test_app_edit_refusal.cpp
   test_app_reference_layers.cpp
   test_app_reference_transform.cpp
   test_app_shading.cpp

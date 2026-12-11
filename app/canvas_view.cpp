@@ -586,13 +586,39 @@ void CanvasView::setTool(Tool* tool) {
 
 bool CanvasView::applyEdit(const CellEdit& edit, bool mirrored) {
     int unmirrored = 0;
+    const CellEdit e = mirrored ? edit : this->mirrored(edit, &unmirrored);
+    // an edit of nothing (a float dropped that was never lifted) is no
+    // refusal
+    if (e.changes.empty() || !takesEdit(e))
+        return false;
     bool changed = false;
     {
         const QScopedValueRollback<bool> own(ownEdit_, true);
-        changed = doc_->edit(mirrored ? edit : this->mirrored(edit, &unmirrored), cursor_, cursor_);
+        changed = doc_->edit(e, cursor_, cursor_);
     }
     noteUnmirrored(unmirrored);
     return changed;
+}
+
+bool CanvasView::takesEdit(const CellEdit& edit) {
+    QString why = doc_->editProblem();
+    if (why.isEmpty() && !edit.changes.empty())
+        if (const std::vector<Glyph> unheld = doc_->unheldGlyphs(edit); !unheld.empty())
+            why = tr("a Pixels layer holds no %1").arg(glyphsText(unheld));
+    if (why.isEmpty())
+        return true;
+    why[0] = why[0].toUpper();
+    notify(why);
+    return false;
+}
+
+QString CanvasView::glyphsText(const std::vector<Glyph>& glyphs) {
+    QString out;
+    for (const Glyph g : glyphs)
+        if (!g.isContinuation())
+            for (const char32_t cp : codePoints(g))
+                out += QString::fromUcs4(&cp, 1);
+    return out.isEmpty() ? tr("a wide character") : out;
 }
 
 void CanvasView::noteUnmirrored(int pairs) {
@@ -1020,9 +1046,13 @@ void CanvasView::paintOutline(QPainter& p, const CellRect& r, bool floating) con
 
 void CanvasView::commit(const EditResult& r) {
     int unmirrored = 0;
+    const CellEdit e = mirrored(r.edit, &unmirrored);
+    // a refused key changes nothing, the cursor included
+    if (!takesEdit(e))
+        return;
     {
         const QScopedValueRollback<bool> own(ownEdit_, true);
-        doc_->edit(mirrored(r.edit, &unmirrored), cursor_, r.cursor);
+        doc_->edit(e, cursor_, r.cursor);
     }
     noteUnmirrored(unmirrored);
     setCellCursor(r.cursor);
@@ -1655,8 +1685,7 @@ bool CanvasView::stylusEvent(QTabletEvent* e) {
             beginLayerMove(p);
             taken = true;
             setDrag(Pointer::Stylus);
-        } else if (tool_ && tool_->paints(te) && doc_->active() && doc_->active()->props.locked) {
-            notify(tr("The layer is locked"));
+        } else if (tool_ && tool_->paints(te) && !takesEdit()) {
             taken = true;
         } else if (tool_ && tool_->mousePress(te)) {
             taken = true;
@@ -1726,10 +1755,8 @@ void CanvasView::mousePressEvent(QMouseEvent* e) {
         return;
     }
     const ToolEvent te = toolEvent(*this, e);
-    if (tool_ && tool_->paints(te) && doc_->active() && doc_->active()->props.locked) {
-        notify(tr("The layer is locked"));
+    if (tool_ && tool_->paints(te) && !takesEdit())
         return;
-    }
     if (tool_ && tool_->mousePress(te)) {
         setDrag(pointerOf(e));
         setFocus(Qt::MouseFocusReason);

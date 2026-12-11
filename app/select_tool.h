@@ -65,7 +65,9 @@ public:
     void setPasteMode(PasteMode mode);
 
     // The Edit and Selection menu actions. Each that changes the canvas is
-    // one undo step; with nothing selected they do nothing.
+    // one undo step; with nothing selected they do nothing. On a layer
+    // that takes no edit, Cut, Delete and the flips and turns of selected
+    // cells change nothing (Cut copies nothing) and the status bar says why.
     void copy();
     void cut();
     // Floats the clipboard at the cell cursor.
@@ -142,6 +144,9 @@ public:
     const CellEdit& pending() const override;
 
 private:
+    // Whether a cut or clear would edit a layer that takes no edit; it then
+    // says why.
+    bool clearRefused();
     enum class Drag { None, Select, Pending, Float, Resize };
     struct Resizable {
         CellBlock saved;  // the stamp as saved

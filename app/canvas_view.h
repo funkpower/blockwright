@@ -166,6 +166,16 @@ public:
     // Puts a notice in the status bar (statusNotice): what an edit or a
     // transform couldn't do.
     void notify(const QString& text) { emit statusNotice(text); }
+    // Whether the active layer takes an edit now (Document::editable) and,
+    // when `edit` is given, the glyphs it writes (Document::unheldGlyphs).
+    // When it doesn't, the status bar says why, Document::editProblem's
+    // reason as a sentence ("The layer is locked"), and false is returned.
+    // Every refused edit says so through it: typing, a drawing tool's
+    // press, applyEdit, and the selection and Edit commands.
+    bool takesEdit(const CellEdit& edit = {});
+    // `glyphs` as text, for a message; "a wide character" for a wide pair's
+    // second half alone.
+    static QString glyphsText(const std::vector<Glyph>& glyphs);
     // The tool writes what it has in progress (a floating selection) as an
     // edit: before the view's own edits, and before the document is saved
     // or checked for unsaved changes. Returns why it couldn't (a floating
