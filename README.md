@@ -241,7 +241,7 @@ stdin and writes an `.ans` on stdout. Its files live in the project under
 that reads as transparent and the parameters the form shows. Nothing runs
 until asked: the app asks before a project's generators first run in a
 session, and opening, saving or exporting only reads the cached cells.
-File > Open Scene opens a Python scene as one generator layer per scene layer.
+File > Open Scene opens a Python scene as one generator layer per scene layer. File > New from Scene starts a canvas with a generator layer for each sky, sun or moon, stars, mountains, tree lines, ground and water you pick, for a time of day and a horizon row.
 
 **IRC target and byte budget.** Format > Target sets a document to ANSI (the
 16 colours an `.ans` holds) or IRC (mIRC's 99 colours, and bold, italic and

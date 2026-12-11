@@ -76,6 +76,7 @@ add_executable(blockwright-tests
   test_golden.cpp
   test_generator.cpp
   test_prefab.cpp
+  test_scene_starter.cpp
   test_glyph.cpp
   test_glyph_writers.cpp
   test_gradient.cpp
@@ -153,10 +154,13 @@ target_link_libraries(blockwright-tests PRIVATE blockwright::core blockwright_cl
 target_compile_definitions(blockwright-tests PRIVATE BW_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data"
                                                     BW_ANSIDRAW_DIR="${BW_ANSIDRAW_DIR}"
                                                     BW_TEST_TMP="${BW_TEST_TMP}"
+                                                    BW_CLI="$<TARGET_FILE:blockwright-cli>"
                                                     BW_BUNDLED_LIBRARY="${PROJECT_SOURCE_DIR}/library"
                                                     BW_SAMPLES_SOURCE="${PROJECT_SOURCE_DIR}/samples"
                                                     BW_BRANDING_DIR="${PROJECT_SOURCE_DIR}/branding"
                                                     BW_SAMPLES_FROM_BINDIR="${BW_SAMPLES_FROM_BINDIR}")
+# test_scene_starter.cpp runs the CLI's prefabs as the layers it builds.
+add_dependencies(blockwright-tests blockwright-cli)
 catch_discover_tests(blockwright-tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 # hidden ([.pool-full]): it fills the process's cluster pool, so it runs alone
 add_test(NAME wide_cells_pool_full
@@ -662,6 +666,7 @@ add_executable(blockwright-app-tests
   test_app_brush.cpp
   test_app_layers.cpp
   test_app_canvas_size.cpp
+  test_app_new_scene.cpp
   test_app_message_box.cpp
   test_app_clone_replay.cpp
   test_app_text_replay.cpp

@@ -326,5 +326,11 @@ std::string directoryLayerName(const std::filesystem::path& dir);
 // fails.
 LayerId add(project::Project& project, const std::map<std::string, std::string>& files, std::string name,
             const RunOptions& options = {});
+// As add, with the layer the size and place `rect` gives (canvas cells; a
+// layer reaches only cells on the canvas), so the generator draws that many
+// cells and its stdin says where the layer is. Fails for a rectangle that is
+// empty or not on the canvas. File > New from Scene… sizes its bands this way.
+LayerId add(project::Project& project, const std::map<std::string, std::string>& files, std::string name,
+            const CellRect& rect, const RunOptions& options = {});
 
 } // namespace bw::generator

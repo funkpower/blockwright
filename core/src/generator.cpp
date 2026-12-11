@@ -1482,13 +1482,23 @@ std::string directoryLayerName(const std::filesystem::path& dir) {
 
 LayerId add(project::Project& project, const std::map<std::string, std::string>& files, std::string name,
             const RunOptions& options) {
+    return add(project, files, std::move(name), CellRect{0, 0, project.layers.width(), project.layers.height()},
+               options);
+}
+
+LayerId add(project::Project& project, const std::map<std::string, std::string>& files, std::string name,
+            const CellRect& rect, const RunOptions& options) {
+    if (rect.empty() || rect.x < 0 || rect.y < 0 || rect.x + rect.width > project.layers.width() ||
+        rect.y + rect.height > project.layers.height())
+        fail("the layer " + std::to_string(rect.width) + "x" + std::to_string(rect.height) + " at " +
+             std::to_string(rect.x) + "," + std::to_string(rect.y) + " is not on the canvas");
     if (!files.contains(std::string(kSpecFile)))
         fail("a generator needs a " + std::string(kSpecFile));
     parseSpec(files.at(std::string(kSpecFile)));
     project::Project p = project;
     LayerId id = 0;
     try {
-        id = p.layers.add(makeLayer(LayerKind::Generator, p.layers.width(), p.layers.height(), std::move(name)));
+        id = p.layers.add(makeLayer(LayerKind::Generator, rect.width, rect.height, std::move(name), rect.x, rect.y));
     } catch (const LayerError& e) {
         fail(e.what());
     }

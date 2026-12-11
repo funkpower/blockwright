@@ -697,6 +697,9 @@ void MainWindow::createActions() {
     a = file->addAction(tr("Open S&cene..."), this, &MainWindow::openScene);
     a->setObjectName(QStringLiteral("openScene"));
     a->setStatusTip(tr("Open a Python scene as a new project, a generator layer for each of its layers"));
+    a = file->addAction(tr("New from Sc&ene..."), this, &MainWindow::newScene);
+    a->setObjectName(QStringLiteral("newScene"));
+    a->setStatusTip(tr("Start a scene: a generator layer for each sky, sun or moon, stars, mountains, tree lines, ground and water you choose"));
     openRecentMenu_ = file->addMenu(tr("Open Rec&ent"));
     openRecentMenu_->setObjectName(QStringLiteral("openRecent"));
     connect(openRecentMenu_, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);

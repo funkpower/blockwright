@@ -18,6 +18,7 @@
 
 #include "blockwright/micron.h"
 #include "blockwright/samples.h"
+#include "blockwright/scene_starter.h"
 #include "blockwright/stamp_slice.h"
 
 #include <QHash>
@@ -40,6 +41,10 @@ class QMenu;
 class QScrollArea;
 
 namespace bw {
+
+namespace generator {
+struct Spec;
+}
 
 namespace library {
 struct PrefabEntry;
@@ -305,6 +310,12 @@ public:
     // (main_window_generators.cpp). The scene runs with `python`, or with
     // scene::findPython()'s when it is empty.
     bool openSceneFile(const QString& path, QString* error, const std::vector<std::string>& python = {});
+    // Builds the Scene Starter's project for `options` (scene_starter.h)
+    // behind a progress box, as openSceneFile does, and opens it as an
+    // untitled document with nothing to save, asking nothing: its layers
+    // all run the built-in prefab command. False and `error` on failure,
+    // the open document left as it was.
+    bool newSceneFile(const sceneStarter::Options& options, QString* error);
     // Layer > Add Generator Layer… once its directory is picked: reads the
     // generator in `dir` (generator::readDirectory), asks whether to run it
     // (the trust question, naming its command, every time: the program
@@ -414,6 +425,9 @@ public slots:
     // File > Open Scene...: a file picker, then the question whether to run
     // the scene, before openSceneFile.
     void openScene();
+    // File > New from Scene...: the Scene Starter's dialog, then newSceneFile.
+    // Refused while a generator runs; Cancel changes nothing.
+    void newScene();
     // Layer > Add Generator Layer…: a directory picker, then
     // addGeneratorFrom, a failure in a warning box.
     void addGeneratorLayer();
@@ -628,6 +642,9 @@ private:
     // The question trustGenerators and openScene ask: `question`, then
     // `why` and the command that runs. True for Yes.
     bool askToRun(const QString& question, const QString& why, const QString& command);
+    // True without a question when the program a bundled prefab spec runs is
+    // the shipped CLI; otherwise asks about the PATH program.
+    bool askToRunBundledPrefab(const QString& question, const generator::Spec& spec);
 
     // renderer_ points into doc_'s canvas, so it is declared after it and
     // destroyed first; the child widgets that point to either are destroyed

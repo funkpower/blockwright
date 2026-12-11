@@ -11,6 +11,9 @@
 
 #include "main_window.h"
 
+#include "new_scene_dialog.h"
+#include "preferences.h"
+
 #include "generator_runner.h"
 #include "message_box.h"
 
@@ -18,6 +21,7 @@
 #include "blockwright/library.h"
 #include "blockwright/prefab.h"
 #include "blockwright/scene_import.h"
+#include "blockwright/scene_starter.h"
 
 #include <QDir>
 #include <QEventLoop>
@@ -170,6 +174,17 @@ void MainWindow::openScene() {
         bw::warning(this, tr("Open Scene"), tr("Could not open %1:\n%2").arg(path, error));
 }
 
+bool MainWindow::askToRunBundledPrefab(const QString& question, const generator::Spec& spec) {
+    if (generator::runsBundledPrefab(spec))
+        return true;
+    return askToRun(question,
+                    tr("Blockwright's own command-line program was not found beside it, so this runs the first "
+                       "%1 found on your PATH with your permissions, now for the layer's cells and again when its "
+                       "form changes. Run it only if you trust that program.")
+                        .arg(QString::fromUtf8(prefab::kProgram.data(), qsizetype(prefab::kProgram.size()))),
+                    commandText(spec));
+}
+
 bool MainWindow::openSceneFile(const QString& path, QString* error, const std::vector<std::string>& python) {
     // generator::killRunning knows one run's group: wait for the runner's.
     if (runner_->busy()) {
@@ -240,6 +255,97 @@ bool MainWindow::openSceneFile(const QString& path, QString* error, const std::v
     // They have just run, on the user's word.
     generatorsTrusted_ = true;
     statusBar()->showMessage(tr("Opened scene %1").arg(QFileInfo(path).fileName()), 5000);
+    return true;
+}
+
+void MainWindow::newScene() {
+    // Refused before the dialog, as Open Scene is: generator::killRunning
+    // knows one generator run's group.
+    if (runner_->busy()) {
+        bw::warning(this, tr("New from Scene"), tr("A generator is running; start the scene when it ends."));
+        return;
+    }
+    NewSceneDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    // Asked after the dialog, so Cancel there asks nothing.
+    if (!maybeSave())
+        return;
+    QString error;
+    if (!newSceneFile(dialog.options(), &error) && !error.isEmpty())
+        bw::warning(this, tr("New from Scene"), tr("Could not start the scene:\n%1").arg(error));
+}
+
+bool MainWindow::newSceneFile(const sceneStarter::Options& options, QString* error) {
+    // generator::killRunning knows one run's group: wait for the runner's.
+    if (runner_->busy()) {
+        *error = tr("a generator is running; start the scene when it ends");
+        return false;
+    }
+    // The scene's layers run `blockwright-cli prefab <kind>`. With the shipped
+    // CLI found that needs no question; with none, the first one on PATH
+    // would run, so ask as a smart prefab does. No leaves everything as it was.
+    const bool needsAsk = !generator::runsBundledPrefab(generator::parseSpec(prefab::spec("sky")));
+    if (needsAsk &&
+        !askToRunBundledPrefab(tr("Run the scene's generators?"), generator::parseSpec(prefab::spec("sky")))) {
+        error->clear();
+        return false;
+    }
+    struct Built {
+        std::optional<project::Project> project;
+        QString error;
+    };
+    QProgressDialog progress(tr("Drawing the scene's layers..."), QString(), 0, 0, this);
+    progress.setObjectName(QStringLiteral("newSceneProgress"));
+    progress.setWindowTitle(tr("New from Scene"));
+    progress.setCancelButton(nullptr);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.show();
+    QFutureWatcher<Built> watcher;
+    QEventLoop loop;
+    connect(&watcher, &QFutureWatcher<Built>::finished, &loop, &QEventLoop::quit);
+    watcher.setFuture(QtConcurrent::run([options] {
+        Built out;
+        try {
+            out.project = sceneStarter::build(options);
+        } catch (const std::exception& e) {
+            out.error = QString::fromStdString(e.what());
+        }
+        return out;
+    }));
+    if (!watcher.isFinished())
+        loop.exec();
+    progress.hide();
+    Built result = watcher.result();
+    if (!result.project) {
+        *error = result.error;
+        return false;
+    }
+    project::Project p = std::move(*result.project);
+    p.target = defaultTargetSetting();
+    if (richTarget(p.target))
+        p.ansEncoding = TextEncoding::Utf8;
+    // As File > New: the session's light direction carries over.
+    p.light = doc_.light();
+    // As openSceneFile: the renderer takes the composite first, so a canvas
+    // too large to display leaves the open document as it was.
+    AnsiDocument candidate;
+    candidate.ice = p.ice;
+    candidate.canvas = composite(p.layers, {p.ice, Cell{}});
+    try {
+        renderer_.setCanvas(&candidate.canvas, glyphWidth(candidate));
+    } catch (const std::exception&) {
+        *error = tr("the canvas is too large to display");
+        return false;
+    }
+    // Untitled and nothing to save: the scene is as the starter made it. Its
+    // layers run the built-in command, which asks nothing to run again.
+    doc_.replace(std::move(p), QString(), FileForm::ProjectZip);
+    // Approved above, so the first form edit does not ask about the same program.
+    if (needsAsk)
+        generatorsTrusted_ = true;
+    statusBar()->showMessage(tr("Started a new scene"), 5000);
     return true;
 }
 
@@ -374,13 +480,7 @@ LayerId MainWindow::addPrefabLayer(const library::PrefabEntry& entry, QPoint cel
     // about as addGeneratorFrom asks.
     const std::string specJson = prefab::spec(entry.prefab);
     const generator::Spec spec = generator::parseSpec(specJson);
-    if (!generator::runsBundledPrefab(spec) &&
-        !askToRun(tr("Run the smart prefab %1?").arg(QString::fromStdString(entry.name)),
-                  tr("Blockwright's own command-line program was not found beside it, so this runs the first "
-                     "%1 found on your PATH with your permissions, now for the layer's cells and again when its "
-                     "form changes. Run it only if you trust that program.")
-                      .arg(QString::fromUtf8(prefab::kProgram.data(), qsizetype(prefab::kProgram.size()))),
-                  commandText(spec))) {
+    if (!askToRunBundledPrefab(tr("Run the smart prefab %1?").arg(QString::fromStdString(entry.name)), spec)) {
         *error = tr("its generator was not run");
         return 0;
     }

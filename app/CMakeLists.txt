@@ -79,6 +79,8 @@ add_library(blockwright_app STATIC
   row_tree.h
   canvas_size_dialog.cpp
   canvas_size_dialog.h
+  new_scene_dialog.cpp
+  new_scene_dialog.h
   sauce_dialog.cpp
   sauce_dialog.h
   screenshot.cpp

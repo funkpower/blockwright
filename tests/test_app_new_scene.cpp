@@ -1,0 +1,411 @@
+// File > New from Scene… headless (PLAN §12, Scene Starter): the menu item,
+// the dialog, the untitled document it opens, Cancel, and the refusal while
+// a generator runs. main() is in test_app.cpp.
+
+#include "util.h"
+
+#include "document.h"
+#include "generator_form.h"
+#include "generator_runner.h"
+#include "layers_dock.h"
+#include "main_window.h"
+#include "message_box.h"
+#include "new_scene_dialog.h"
+
+#include "blockwright/ansi.h"
+#include "blockwright/generator.h"
+#include "blockwright/prefab.h"
+#include "blockwright/project.h"
+#include "blockwright/scene_starter.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTemporaryDir>
+#include <QTimer>
+
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <vector>
+
+using namespace bw;
+namespace fs = std::filesystem;
+
+namespace {
+
+// Sets the CLI a smart prefab's layer runs, as the app's main does with the
+// one it ships.
+struct BundledCli {
+    fs::path old = generator::bundledCli();
+    BundledCli() { generator::setBundledCli(fs::path(QFile::encodeName(QStringLiteral(BW_CLI)).toStdString())); }
+    ~BundledCli() { generator::setBundledCli(old); }
+};
+
+template <typename F>
+bool waitFor(F done, int ms = 10000) {
+    QElapsedTimer t;
+    t.start();
+    while (!done() && t.elapsed() < ms)
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+    return done();
+}
+
+QAction* newScene(MainWindow& w) {
+    auto* a = w.findChild<QAction*>(QStringLiteral("newScene"));
+    REQUIRE(a);
+    return a;
+}
+
+std::vector<std::string> layerNames(const Document& d) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < d.layers().size(); ++i)
+        out.push_back(d.layers()[i].props.name);
+    return out;
+}
+
+// Triggers File > New from Scene…, runs `fill` on the dialog it opens and
+// presses `button`; every other box that shows is recorded and rejected.
+struct Run {
+    int dialogs = 0;
+    int boxes = 0;
+    QStringList texts;
+};
+
+Run runScene(MainWindow& w, const std::function<void(NewSceneDialog*)>& fill,
+             QDialogButtonBox::StandardButton button = QDialogButtonBox::Ok,
+             QMessageBox::StandardButton trustAnswer = QMessageBox::No) {
+    Run run;
+    QTimer answer;
+    answer.setInterval(10);
+    QObject::connect(&answer, &QTimer::timeout, [&] {
+        QWidget* modal = QApplication::activeModalWidget();
+        if (!modal || !modal->isVisible())
+            return;
+        if (auto* d = qobject_cast<NewSceneDialog*>(modal)) {
+            ++run.dialogs;
+            fill(d);
+            d->buttons()->button(button)->click();
+        } else if (auto* box = qobject_cast<QMessageBox*>(modal)) {
+            ++run.boxes;
+            run.texts << boxTitle(box) + QStringLiteral(": ") + boxText(box);
+            if (box->objectName() == QStringLiteral("trustGenerators") && trustAnswer == QMessageBox::Yes)
+                box->button(QMessageBox::Yes)->click();
+            else
+                box->reject();
+        }
+    });
+    answer.start();
+    newScene(w)->trigger();
+    answer.stop();
+    return run;
+}
+
+} // namespace
+
+TEST_CASE("File > New from Scene... sits beside Open Scene...", "[new-scene]") {
+    MainWindow w;
+    QAction* a = newScene(w);
+    CHECK(a->text() == QStringLiteral("New from Sc&ene..."));
+    QMenu* file = nullptr;
+    for (QAction* m : w.menuBar()->actions())
+        if (m->menu() && m->text().remove(QLatin1Char('&')) == QStringLiteral("File"))
+            file = m->menu();
+    REQUIRE(file);
+    const QList<QAction*> items = file->actions();
+    const qsizetype at = items.indexOf(a);
+    REQUIRE(at > 0);
+    CHECK(items[at - 1]->objectName() == QStringLiteral("openScene"));
+}
+
+TEST_CASE("the dialog starts at a night scene and follows the rows and the time of day", "[new-scene]") {
+    NewSceneDialog d;
+    const sceneStarter::Options o = d.options();
+    CHECK(o.time == sceneStarter::Time::Night);
+    CHECK(o.width == 80);
+    CHECK(o.rows == 25);
+    CHECK(o.horizon == 16);
+    CHECK(o.bands == sceneStarter::defaultBands(sceneStarter::Time::Night));
+    CHECK(d.starsCheck()->isChecked());
+    // the horizon is bounded by the rows
+    CHECK(d.horizonBox()->minimum() == 1);
+    CHECK(d.horizonBox()->maximum() == 24);
+    // and follows them until it is set
+    d.rowsBox()->setValue(50);
+    CHECK(d.horizonBox()->maximum() == 49);
+    CHECK(d.horizonBox()->value() == sceneStarter::defaultHorizon(50));
+    d.horizonBox()->setValue(10);
+    d.rowsBox()->setValue(30);
+    CHECK(d.horizonBox()->value() == 10);
+    d.rowsBox()->setValue(8);
+    CHECK(d.horizonBox()->value() == 7);
+    // stars start checked at dusk and night only
+    d.timeBox()->setCurrentIndex(d.timeBox()->findText(QStringLiteral("Day")));
+    CHECK_FALSE(d.starsCheck()->isChecked());
+    CHECK(d.options().time == sceneStarter::Time::Day);
+    d.timeBox()->setCurrentIndex(d.timeBox()->findText(QStringLiteral("Dusk")));
+    CHECK(d.starsCheck()->isChecked());
+    // 120 columns
+    d.widthBox()->setCurrentIndex(1);
+    CHECK(d.options().width == 120);
+    // no band: nothing to build
+    for (QCheckBox* c : {d.skyCheck(), d.sunMoonCheck(), d.starsCheck(), d.mountainsCheck(), d.treeLinesCheck(),
+                         d.groundCheck(), d.waterCheck()})
+        c->setChecked(false);
+    CHECK_FALSE(d.buttons()->button(QDialogButtonBox::Ok)->isEnabled());
+    d.waterCheck()->setChecked(true);
+    CHECK(d.buttons()->button(QDialogButtonBox::Ok)->isEnabled());
+}
+
+TEST_CASE("OK opens an untitled, unmodified scene of generator layers and asks nothing", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    const Run run = runScene(w, [](NewSceneDialog* d) {
+        d->timeBox()->setCurrentIndex(d->timeBox()->findText(QStringLiteral("Night")));
+        d->horizonBox()->setValue(16);
+        d->mountainsCheck()->setChecked(false);
+        d->groundCheck()->setChecked(false);
+        d->waterCheck()->setChecked(false);
+    });
+    CHECK(run.dialogs == 1);
+    CHECK(run.boxes == 0);
+    Document& d = *w.document();
+    CHECK(layerNames(d) == std::vector<std::string>{"Sky", "Moon", "Stars", "Tree line (far)", "Tree line (mid)",
+                                                    "Tree line (near)"});
+    CHECK(d.path().isEmpty());
+    CHECK_FALSE(d.isModified());
+    CHECK(d.canvas().width() == 80);
+    CHECK(d.canvas().height() == 25);
+    for (std::size_t i = 0; i < d.layers().size(); ++i) {
+        const LayerId id = d.layers()[i].props.id;
+        CHECK(d.layers()[i].props.kind == LayerKind::Generator);
+        const auto spec = d.generatorSpec(id);
+        REQUIRE(spec.has_value());
+        // the exact built-in command, so nothing is asked
+        CHECK(prefab::isPrefabCommand(spec->command));
+        CHECK(generator::runsBundledPrefab(*spec));
+    }
+    CHECK(w.generatorRunner()->started() == 0);
+}
+
+TEST_CASE("each layer of a new scene is a generator form, and a changed seed reruns that layer only",
+          "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    runScene(w, [](NewSceneDialog*) {});
+    Document& d = *w.document();
+    LayerId stars = 0, sky = 0;
+    for (std::size_t i = 0; i < d.layers().size(); ++i) {
+        if (d.layers()[i].props.name == "Stars")
+            stars = d.layers()[i].props.id;
+        if (d.layers()[i].props.name == "Sky")
+            sky = d.layers()[i].props.id;
+    }
+    REQUIRE(stars);
+    REQUIRE(sky);
+    const Canvas starsBefore = d.layers().find(stars)->cells;
+    const Canvas skyBefore = d.layers().find(sky)->cells;
+    REQUIRE(d.setActiveLayer(stars));
+    GeneratorForm* form = w.layersWidget()->generatorForm();
+    REQUIRE(form->layer() == stars);
+    QWidget* field = form->field("seed");
+    REQUIRE(field);
+    auto* spin = qobject_cast<QSpinBox*>(field);
+    if (!spin)
+        spin = field->findChild<QSpinBox*>();
+    REQUIRE(spin);
+    GeneratorRunner* runner = w.generatorRunner();
+    const int before = runner->started();
+    spin->setValue(spin->value() + 7);
+    REQUIRE(waitFor([&] { return runner->started() == before + 1; }));
+    REQUIRE(waitFor([&] { return !runner->busy(); }));
+    QApplication::processEvents();
+    CHECK(runner->started() == before + 1);
+    CHECK_FALSE(d.layers().find(stars)->cells == starsBefore);
+    CHECK(d.layers().find(sky)->cells == skyBefore);
+    CHECK(d.isModified());
+}
+
+TEST_CASE("Cancel leaves the open document as it was", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    Document& d = *w.document();
+    const Canvas before = d.canvas();
+    const std::size_t layers = d.layers().size();
+    const Run run = runScene(w, [](NewSceneDialog* dlg) { dlg->rowsBox()->setValue(40); },
+                             QDialogButtonBox::Cancel);
+    CHECK(run.dialogs == 1);
+    CHECK(run.boxes == 0);
+    CHECK(d.canvas() == before);
+    CHECK(d.layers().size() == layers);
+    CHECK_FALSE(d.isModified());
+}
+
+TEST_CASE("a window with edits asks to save after OK, and No to saving keeps them", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    Document& d = *w.document();
+    d.markUnsaved();
+    // Cancel asks nothing
+    CHECK(runScene(w, [](NewSceneDialog*) {}, QDialogButtonBox::Cancel).boxes == 0);
+    // OK asks about the unsaved edits; Cancel there changes nothing
+    const Run run = runScene(w, [](NewSceneDialog*) {});
+    CHECK(run.boxes == 1);
+    CHECK(d.layers().size() == 1);
+    CHECK(d.isModified());
+}
+
+TEST_CASE("with a generator running the action is refused", "[new-scene]") {
+#ifdef _WIN32
+    SKIP("the stand-in generator is a shell script");
+#else
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    // the bars generator, which sleeps before it draws once its count changes
+    const fs::path dir = bwtest::dataDir() / "generators" / "bars";
+    const std::string script = bwtest::readFile(dir / "gen.sh");
+    project::Project p = project::fromAnsi(parseAnsi("x"));
+    p.sauce.reset();
+    p.layers = LayerStack(12, 2);
+    const LayerId id = generator::add(
+        p, {{"generator.json", bwtest::readFile(dir / "generator.json")}, {"gen.sh", script}}, "bars");
+    p.files[generator::directory(id) + "gen.sh"] = "sleep 20\n" + script;
+    w.document()->replace(std::move(p), QStringLiteral("bars.bwp"), FileForm::ProjectZip);
+    REQUIRE(w.document()->setActiveLayer(id));
+    const std::vector<std::string> layers = layerNames(*w.document());
+
+    QTimer trust;  // the generator isn't a prefab: its run is asked about
+    trust.setInterval(10);
+    QObject::connect(&trust, &QTimer::timeout, [] {
+        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        if (box && box->objectName() == QStringLiteral("trustGenerators"))
+            box->button(QMessageBox::Yes)->click();
+    });
+    trust.start();
+    GeneratorRunner* runner = w.generatorRunner();
+    auto* spin = w.layersWidget()->generatorForm()->field("count")->findChild<QSpinBox*>();
+    REQUIRE(spin);
+    spin->setValue(spin->value() + 1);
+    REQUIRE(waitFor([&] { return runner->busy(); }));
+    const Run run = runScene(w, [](NewSceneDialog*) {});
+    CHECK(run.dialogs == 0);
+    REQUIRE(run.boxes == 1);
+    CHECK(run.texts.front() ==
+          QStringLiteral("New from Scene: A generator is running; start the scene when it ends."));
+    CHECK(layerNames(*w.document()) == layers);
+    generator::killRunning();
+    REQUIRE(waitFor([&] { return !runner->busy(); }));
+    generator::testing::allowRuns();
+#endif
+}
+
+namespace {
+
+// A blockwright-cli on PATH that records its runs, with the shipped one
+// cleared, as on a machine with no CLI beside the program.
+struct PathCli {
+    QTemporaryDir tmp;
+    fs::path marker;
+    QByteArray oldPath = qgetenv("PATH");
+    fs::path oldCli = generator::bundledCli();
+    PathCli() {
+        const fs::path dir = fs::path(QFile::encodeName(tmp.path()).toStdString());
+        marker = dir / "ran";
+        {
+            std::ofstream f(dir / "blockwright-cli");
+            f << "#!/bin/sh\ntouch '" << marker.string() << "'\nexec '" << BW_CLI << "' \"$@\"\n";
+        }
+        fs::permissions(dir / "blockwright-cli", fs::perms::owner_all);
+        qputenv("PATH", QByteArray(dir.string().c_str()) + ":" + oldPath);
+        generator::setBundledCli({});
+    }
+    ~PathCli() {
+        qputenv("PATH", oldPath);
+        generator::setBundledCli(oldCli);
+    }
+};
+
+} // namespace
+
+TEST_CASE("no shipped CLI: No to the question creates nothing and runs nothing", "[new-scene][trust]") {
+#ifdef _WIN32
+    SKIP("the stand-in CLI is a shell script");
+#else
+    PathCli path;
+    MainWindow w;
+    Document& d = *w.document();
+    const Canvas before = d.canvas();
+    const Run run = runScene(w, [](NewSceneDialog*) {});
+    CHECK(run.boxes == 1);
+    CHECK_FALSE(fs::exists(path.marker));
+    CHECK(d.layers().size() == 1);
+    CHECK(d.canvas() == before);
+#endif
+}
+
+TEST_CASE("no shipped CLI: Yes builds the scene as trusted, so a form edit asks nothing more",
+          "[new-scene][trust]") {
+#ifdef _WIN32
+    SKIP("the stand-in CLI is a shell script");
+#else
+    PathCli path;
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    const Run run = runScene(w, [](NewSceneDialog*) {}, QDialogButtonBox::Ok, QMessageBox::Yes);
+    CHECK(run.boxes == 1);
+    CHECK(fs::exists(path.marker));
+    Document& d = *w.document();
+    REQUIRE(d.layers().size() > 1);
+    CHECK(w.generatorsTrusted());
+    LayerId stars = 0;
+    for (std::size_t i = 0; i < d.layers().size(); ++i)
+        if (d.layers()[i].props.name == "Stars")
+            stars = d.layers()[i].props.id;
+    REQUIRE(stars);
+    REQUIRE(d.setActiveLayer(stars));
+    GeneratorForm* form = w.layersWidget()->generatorForm();
+    REQUIRE(form->layer() == stars);
+    auto* spin = qobject_cast<QSpinBox*>(form->field("seed"));
+    if (!spin)
+        spin = form->field("seed")->findChild<QSpinBox*>();
+    REQUIRE(spin);
+    GeneratorRunner* runner = w.generatorRunner();
+    const int before = runner->started();
+    QTimer watch;
+    int asked = 0;
+    QObject::connect(&watch, &QTimer::timeout, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            ++asked;
+            box->reject();
+        }
+    });
+    watch.start(10);
+    spin->setValue(spin->value() + 7);
+    REQUIRE(waitFor([&] { return runner->started() == before + 1; }));
+    REQUIRE(waitFor([&] { return !runner->busy(); }));
+    CHECK(asked == 0);
+#endif
+}
+
+TEST_CASE("New from Scene keeps the session's light direction, as File > New does", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    w.document()->setLight(Compass::E);
+    runScene(w, [](NewSceneDialog*) {});
+    CHECK(w.document()->layers().size() > 1);
+    CHECK(w.document()->light() == Compass::E);
+}
