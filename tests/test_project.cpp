@@ -1318,6 +1318,40 @@ TEST_CASE("a directory with a symbolic link is refused", "[project][io]") {
     CHECK_THROWS_AS(project::read(dir), ProjectError);
 }
 
+TEST_CASE("a damaged or cut-short .cells file is reported in the reader's own words", "[project][io]") {
+    const fs::path dir = scratch("cells-damaged") / "piece";
+    project::writeDirectory(everything(), dir);
+    const fs::path cells = dir / "layers" / "1.cells";
+    const std::uintmax_t size = fs::file_size(cells);
+    REQUIRE(size > 40);
+    fs::resize_file(cells, size / 2 < 20 ? 20 : size / 2);
+    try {
+        project::read(dir);
+        FAIL("a cut-short .cells file was read");
+    } catch (const ProjectError& e) {
+        const std::string what = e.what();
+        CHECK(what.find("layer cells: the cells are damaged or cut short") != std::string::npos);
+        CHECK(what.find("layer cells: Src") == std::string::npos);
+    }
+}
+
+#ifndef _WIN32
+TEST_CASE("a symlinked layer file is refused with the project named by the caller, not twice", "[project][io]") {
+    const fs::path dir = scratch("symlink-layer") / "piece";
+    project::writeDirectory(everything(), dir);
+    if (!bwtest::symlinksWork())
+        SKIP("the symbolic-link tests don't run here: no right to make links (fs_quirks.h)");
+    fs::remove(dir / "layers" / "1.cells");
+    fs::create_symlink(dir / "refs", dir / "layers" / "1.cells");
+    try {
+        project::read(dir);
+        FAIL("a symlinked layer file was read");
+    } catch (const ProjectError& e) {
+        CHECK(std::string(e.what()) == "layers/1.cells is a symbolic link");
+    }
+}
+#endif
+
 // ---- flattening and snapshots --------------------------------------------------
 
 TEST_CASE("a project flattens to .ans through the compositor", "[project][flatten]") {

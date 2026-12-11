@@ -1415,11 +1415,11 @@ Entries readDirectory(const fs::path& root) {
             continue;
         }
         if (fs::is_symlink(linkStatus(e, ec)))  // a junction too (links.h)
-            fail(root.string() + ": " + name + " is a symbolic link");
+            fail(name + " is a symbolic link");
         if (e.is_directory(ec))
             continue;
         if (!e.is_regular_file(ec))
-            fail(root.string() + ": " + name + " is not a file");
+            fail(name + " is not a file");
         takeEntry(out, name);
         const std::uint64_t size = e.file_size(ec);
         if (ec)
@@ -2094,7 +2094,7 @@ Canvas readCells(std::string_view data, PendingClusters& pending, int* stray) {
     const std::string_view frame = data.substr(kHeaderSize);
     const std::size_t frameSize = ZSTD_findFrameCompressedSize(frame.data(), frame.size());
     if (ZSTD_isError(frameSize))
-        fail(std::string("layer cells: ") + ZSTD_getErrorName(frameSize));
+        fail(std::string("layer cells: the cells are damaged or cut short (") + ZSTD_getErrorName(frameSize) + ")");
     if (frameSize != frame.size())
         fail("layer cells: bytes after the cells");
     const unsigned long long content = ZSTD_getFrameContentSize(frame.data(), frame.size());
@@ -2114,7 +2114,7 @@ Canvas readCells(std::string_view data, PendingClusters& pending, int* stray) {
     std::string raw(std::size_t(content), '\0');
     const std::size_t got = ZSTD_decompress(raw.data(), raw.size(), frame.data(), frame.size());
     if (ZSTD_isError(got))
-        fail(std::string("layer cells: ") + ZSTD_getErrorName(got));
+        fail(std::string("layer cells: the cells are damaged or cut short (") + ZSTD_getErrorName(got) + ")");
     if (got != raw.size())
         fail("layer cells: the frame is short");
 
