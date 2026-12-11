@@ -2,6 +2,7 @@
 
 #include "blockwright/ansi.h"
 #include "blockwright/links.h"
+#include "blockwright/prefab.h"
 #include "blockwright/ramp.h"
 #include "blockwright/regular_file.h"
 #include "blockwright/selection.h"
@@ -977,6 +978,69 @@ std::map<std::string, ParamValue> paramValues(const Spec& spec, std::string_view
     return values;
 }
 
+std::map<std::string, ParamValue> checkedParams(const Spec& spec, std::string_view paramsJson) {
+    const QJsonObject o = paramsObject(paramsJson);
+    std::map<std::string, ParamValue> values;
+    for (const Param& p : spec.params) {
+        const QString key = QString::fromStdString(p.name);
+        if (!o.contains(key)) {
+            values[p.name] = p.defaultValue;
+            continue;
+        }
+        const std::optional<ParamValue> v = fromJson(p.type, o.value(key));
+        const std::string problem =
+            v ? paramProblem(p, *v) : "is not of the type " + std::string(paramTypeName(p.type));
+        if (!problem.empty())
+            fail("parameter \"" + p.name + "\" " + problem);
+        values[p.name] = *v;
+    }
+    return values;
+}
+
+namespace {
+
+std::mutex bundledCliMutex;
+fs::path bundledCliPath;
+
+// A path as the UTF-8 text execute takes a program's path as.
+std::string utf8Path(const fs::path& p) {
+#ifdef _WIN32
+    return QString::fromStdWString(p.wstring()).toStdString();
+#else
+    return p.string();
+#endif
+}
+
+} // namespace
+
+void setBundledCli(const fs::path& cli) {
+    const std::lock_guard lock(bundledCliMutex);
+    bundledCliPath = cli;
+}
+
+fs::path bundledCli() {
+    const std::lock_guard lock(bundledCliMutex);
+    return bundledCliPath;
+}
+
+fs::path shippedCli(const fs::path& binDir) {
+#ifdef _WIN32
+    const fs::path name = L"blockwright-cli.exe";
+#else
+    const fs::path name = "blockwright-cli";
+#endif
+    for (const fs::path& p : {binDir / name, binDir.parent_path() / "cli" / name}) {
+        std::error_code ec;
+        if (!binDir.empty() && fs::is_regular_file(p, ec))
+            return p.lexically_normal();
+    }
+    return {};
+}
+
+bool runsBundledPrefab(const Spec& spec) {
+    return prefab::isPrefabCommand(spec.command) && !bundledCli().empty();
+}
+
 std::string withParam(const Spec& spec, std::string_view paramsJson, const std::string& name,
                       const ParamValue& value) {
     const auto declared = std::find_if(spec.params.begin(), spec.params.end(),
@@ -1302,7 +1366,9 @@ Canvas run(const project::Project& project, LayerId id, const RunOptions& option
     }
 
     std::vector<std::string> argv = spec.command;
-    if (!absoluteProgram(argv[0]) && inDirectory(argv[0])) {
+    if (const fs::path cli = bundledCli(); !cli.empty() && prefab::isPrefabCommand(argv))
+        argv[0] = utf8Path(cli);  // the shipped CLI, never one on PATH
+    else if (!absoluteProgram(argv[0]) && inDirectory(argv[0])) {
         std::string_view rel = spec.command[0];
         while (rel.starts_with("./"))
             rel.remove_prefix(2);

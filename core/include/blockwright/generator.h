@@ -188,6 +188,13 @@ Spec layerSpec(const project::Project& project, LayerId id);
 // a JSON object, or that has a key twice.
 std::map<std::string, ParamValue> paramValues(const Spec& spec, std::string_view paramsJson);
 
+// The declared parameters' values in `paramsJson` as a program reading
+// them should take them: each key's value, or the parameter's default for a
+// key that is missing. Throws GeneratorError naming the parameter for a
+// value it can't take (paramProblem, or a value of another type), and for
+// what paramValues refuses.
+std::map<std::string, ParamValue> checkedParams(const Spec& spec, std::string_view paramsJson);
+
 // params.json with the declared parameter `name` set to `value` and every
 // other declared one to its value in `paramsJson` (paramValues), keeping
 // the keys nothing declares. Throws GeneratorError for a name the spec
@@ -221,6 +228,23 @@ struct RunOptions {
 // happens, while it is still writing), and for everything layerSpec, input
 // and cellsFromOutput refuse.
 Canvas run(const project::Project& project, LayerId id, const RunOptions& options = {});
+
+// The CLI that ships with the running program, which runs a smart prefab's
+// generator layer (prefab.h): a command that is exactly {"blockwright-cli",
+// "prefab", <a known kind>} runs this file, never a "blockwright-cli" found
+// on PATH. Set once at startup by the app and the CLI; empty (the default)
+// leaves those commands to PATH like any other. Safe from any thread.
+void setBundledCli(const std::filesystem::path& cli);
+std::filesystem::path bundledCli();
+// The CLI shipped beside the program in `binDir` (library::realBinDir):
+// blockwright-cli there (blockwright-cli.exe on Windows), as every package
+// installs it, else ../cli/blockwright-cli, as a build tree has it; empty
+// when neither is a regular file.
+std::filesystem::path shippedCli(const std::filesystem::path& binDir);
+// Whether `spec` is a smart prefab's and runs the bundled CLI: its command
+// is exactly a prefab's (prefab::isPrefabCommand) and a bundled CLI is set.
+// The app runs such a layer without asking whether to trust it.
+bool runsBundledPrefab(const Spec& spec);
 
 // Runs `command` as run runs a generator's program, in a new empty
 // temporary directory with `stdinData` on stdin, and returns what it wrote

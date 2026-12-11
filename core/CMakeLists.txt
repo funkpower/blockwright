@@ -27,6 +27,7 @@ add_library(blockwright_core STATIC
   src/font_store.cpp
   src/tdf.cpp
   src/generator.cpp
+  src/prefab.cpp
   src/glyph.cpp
   src/glyph_rows.cpp
   src/glyph_sets.cpp

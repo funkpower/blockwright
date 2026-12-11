@@ -45,8 +45,11 @@ public:
     ~GeneratorRunner() override;
 
     // Runs layer `id`'s generator after the pause, for the step `serial`
-    // (Document::generatorRunWanted).
-    void request(LayerId id, quint64 serial);
+    // (Document::generatorRunWanted). `prefabOnly`: the project's generators
+    // are not trusted, and the run goes ahead only if the layer, as the run
+    // finds it, is a smart prefab's that runs the bundled CLI
+    // (generator::runsBundledPrefab).
+    void request(LayerId id, quint64 serial, bool prefabOnly = false);
     // A run waiting or running.
     bool busy() const;
     // How many runs have started.
@@ -76,7 +79,11 @@ private:
 
     Document* doc_;
     QTimer debounce_;
-    std::map<LayerId, quint64> pending_;
+    struct Pending {
+        quint64 serial = 0;
+        bool prefabOnly = false;
+    };
+    std::map<LayerId, Pending> pending_;
     QFutureWatcher<Result>* watcher_;
     bool running_ = false;
     unsigned generation_ = 0;
