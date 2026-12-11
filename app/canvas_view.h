@@ -175,6 +175,8 @@ public:
     bool takesEdit(const CellEdit& edit = {});
     // `glyphs` as text, for a message; "a wide character" for a wide pair's
     // second half alone.
+    // One glyph, whole (a cluster keeps its marks), in curly quotes.
+    static QString quotedGlyph(Glyph g);
     static QString glyphsText(const std::vector<Glyph>& glyphs);
     // The tool writes what it has in progress (a floating selection) as an
     // edit: before the view's own edits, and before the document is saved

@@ -515,9 +515,9 @@ TEST_CASE("the shade brush, the glyph brush and the spray's stars refuse a Pixel
     const Case cases[] = {
         {"shade", 0, {50, 30}, {60, 30}, "The shade brush can't paint a Pixels layer: it holds no shades"},
         {"glyph", U'░', {2, 8}, {30, 8},
-         "The glyph brush can't paint a Pixels layer: it holds no ░; right button erases"},
+         "The glyph brush can't paint a Pixels layer: it holds no “░”; right button erases"},
         {"glyph", U'☺', {2, 8}, {30, 8},
-         "The glyph brush can't paint a Pixels layer: it holds no ☺; right button erases"},
+         "The glyph brush can't paint a Pixels layer: it holds no “☺”; right button erases"},
         {"spray", 0, {2, 8}, {30, 8}, "The glyph spray can't paint a Pixels layer: it holds no stars"},
     };
     for (const Case& c : cases) {
@@ -639,7 +639,7 @@ TEST_CASE("the glyph brush paints a Pixels layer with the glyphs it holds, as mi
     CHECK_FALSE(label->text().contains(QStringLiteral("Pixels layer")));
     lands({2, 6}, {10, 6});
     v->setSymmetry({SymmetryMode::Radial, 4, std::nullopt});
-    CHECK(label->text() == QStringLiteral("The glyph brush can't paint a Pixels layer: it holds no ▀ turned on its "
+    CHECK(label->text() == QStringLiteral("The glyph brush can't paint a Pixels layer: it holds no “▀” turned on its "
                                           "side, which radial symmetry writes; right button erases"));
     CHECK(t->status() == label->text());
     declined({2, 10}, {10, 10});
@@ -713,7 +713,7 @@ TEST_CASE("a glyph the Pixels layer refuses, picked mid-drag, ends the glyph bru
     v->setGlyphSet(5);
     pick(0);
     REQUIRE(t->glyph() == U'░');
-    CHECK(label->text() == QStringLiteral("The glyph brush can't paint a Pixels layer: it holds no ░; right "
+    CHECK(label->text() == QStringLiteral("The glyph brush can't paint a Pixels layer: it holds no “░”; right "
                                           "button erases"));
     CHECK_FALSE(t->dragging());
     CHECK(t->pending().empty());

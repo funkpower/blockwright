@@ -112,7 +112,7 @@ QString FrameTool::unheldGlyphs(Qt::MouseButton button) const {
     const auto unheld = frameUnheldGlyph(style(), view()->symmetry(), canvas().width(), canvas().height());
     if (!unheld)
         return {};
-    const QString g = QString::fromUcs4(&unheld->first, 1);
+    const QString g = CanvasView::quotedGlyph(unheld->first);
     if (unheld->second.front() == unheld->first)
         return g;
     return tr("%1 turned on its side, which radial symmetry writes").arg(g);

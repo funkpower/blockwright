@@ -125,8 +125,7 @@ QString iceProblem(const library::TextStyleEntry& entry, bool ice) {
 // The glyphs of `block` a Pixels layer can't hold, each once in reading
 // order: what fitLayerEdit refuses when the stamp lands there in transparent
 // mode (its blank cells and holes write nothing, a half pixel is held).
-QString unheldOnPixels(const CellBlock& block) {
-    QString out;
+std::vector<Glyph> unheldOnPixels(const CellBlock& block) {
     std::vector<Glyph> seen;
     for (const Cell& c : block.cells) {
         if (c.transparent || isBlank(c) || c.ch.isContinuation() || halfBlocks(c, true))
@@ -134,10 +133,8 @@ QString unheldOnPixels(const CellBlock& block) {
         if (std::find(seen.begin(), seen.end(), c.ch) != seen.end())
             continue;
         seen.push_back(c.ch);
-        for (const char32_t cp : codePoints(c.ch))
-            out += QString::fromUcs4(&cp, 1);
     }
-    return out;
+    return seen;
 }
 
 // Why the active layer can't take `block` as a stamp (Document::editable and
@@ -150,10 +147,10 @@ QString stampProblem(const Document& doc, const CellBlock& block) {
     // ▌ ▐ alone float: a quarter turn makes them ▀ ▄, and the landing
     // refuses them if they are still there (SelectTool::stamp). Any other
     // glyph the layer can't hold is refused here, with them.
-    if (const QString unheld = unheldOnPixels(block); !unheld.isEmpty()) {
-        const auto cps = unheld.toUcs4();
-        if (!std::all_of(cps.begin(), cps.end(), [](char32_t cp) { return pixelsHoldTurned(cp); }))
-            return MainWindow::tr("a Pixels layer holds no %1").arg(unheld);
+    if (const std::vector<Glyph> unheld = unheldOnPixels(block); !unheld.empty()) {
+        const auto turned = [](Glyph g) { return pixelsHoldTurned(g.codePointOr(0)); };
+        if (!std::all_of(unheld.begin(), unheld.end(), turned))
+            return MainWindow::tr("a Pixels layer holds no %1").arg(CanvasView::glyphsText(unheld));
     }
     return {};
 }

@@ -627,7 +627,7 @@ TEST_CASE("placing a stamp on a layer that can't take it says why and changes no
     SECTION("pixels, a stamp with glyphs other than half blocks") {
         REQUIRE(doc->setActiveLayer(pixels));
         // the star's · ─ ☼, each once
-        expected = QStringLiteral("a Pixels layer holds no ·─☼");
+        expected = QStringLiteral("a Pixels layer holds no “·”, “─”, “☼”");
     }
     const Canvas canvas = doc->canvas();
     const LayerStack layers = doc->layers();
@@ -723,8 +723,11 @@ fs::path writeSides(Fixture& f, const CellBlock& block = sides()) {
 }
 
 QString refused(const fs::path& path, const QString& glyphs, bool turnable = true) {
+    QStringList quoted;
+    for (const char32_t cp : glyphs.toUcs4())
+        quoted << QStringLiteral("\u201c%1\u201d").arg(QString::fromUcs4(&cp, 1));
     return QStringLiteral("Could not place %1: a Pixels layer holds no %2; %3")
-        .arg(QString::fromStdString(path.string()), glyphs,
+        .arg(QString::fromStdString(path.string()), quoted.join(QStringLiteral(", ")),
              turnable ? QStringLiteral("rotate it (Selection > Rotate) or press Esc to drop it")
                       : QStringLiteral("press Esc to drop it"));
 }
@@ -765,7 +768,7 @@ TEST_CASE("a ▌ ▐ stamp floats on a Pixels layer and lands only once a turn m
     // Enter: refused, said why, nothing written, still floating
     press(v, Qt::Key_Return);
     CHECK(str(f.w.statusBar()->currentMessage()) == str(refused(path, QStringLiteral("▌▐"))));
-    CHECK(str(s->unlanded()) == str(QStringLiteral("a Pixels layer holds no ▌▐")));
+    CHECK(str(s->unlanded()) == str(QStringLiteral("a Pixels layer holds no “▌”, “▐”")));
     REQUIRE(s->floating());
     CHECK(s->floatingPos() == QPoint(4, 4));
     CHECK(s->floatingBlock().width == 3);
@@ -814,7 +817,7 @@ TEST_CASE("a ▌ ▐ stamp floats on a Pixels layer and lands only once a turn m
         press(v, Qt::Key_Return);
         CHECK(s->floating());
         CHECK(s->floatingPos() == QPoint(5, 4));
-        CHECK(str(s->unlanded()) == str(QStringLiteral("a Pixels layer holds no ▌▐")));
+        CHECK(str(s->unlanded()) == str(QStringLiteral("a Pixels layer holds no “▌”, “▐”")));
     }
     SECTION("Esc drops it, as before") {
         press(v, Qt::Key_Escape);
@@ -833,12 +836,12 @@ TEST_CASE("a stamp with a glyph a Pixels layer can't hold but ▌ ▐ is still r
     QString expected;
     SECTION("▌ with a shade") {
         block.at(1, 0).ch = U'░';
-        expected = QStringLiteral("a Pixels layer holds no ▌░▐");
+        expected = QStringLiteral("a Pixels layer holds no “▌”, “░”, “▐”");
     }
     SECTION("a shade alone") {
         block = CellBlock(1, 1);
         block.at(0, 0).ch = U'▒';
-        expected = QStringLiteral("a Pixels layer holds no ▒");
+        expected = QStringLiteral("a Pixels layer holds no “▒”");
     }
     const fs::path path = writeSides(f, block);
     REQUIRE(doc->addLayer(LayerKind::Pixels));
@@ -850,6 +853,19 @@ TEST_CASE("a stamp with a glyph a Pixels layer can't hold but ▌ ▐ is still r
     CHECK_FALSE(f.w.selectTool()->floating());
     CHECK(doc->canvas() == canvas);
     CHECK(doc->undoStack()->count() == steps);
+}
+
+TEST_CASE("a stamp refusal quotes a cluster glyph whole", "[library][layers]") {
+    Fixture f;
+    Document* doc = f.w.document();
+    CellBlock block(1, 1);
+    const std::vector<char32_t> eAcute{U'e', 0x0301};
+    block.at(0, 0).ch = *clusterPool().intern(eAcute, PoolCap::Capped);
+    const fs::path path = writeSides(f, block);
+    REQUIRE(doc->addLayer(LayerKind::Pixels));
+    QString error;
+    CHECK_FALSE(f.w.placeStamp(path, {4, 4}, &error));
+    CHECK(str(error) == str(QStringLiteral("a Pixels layer holds no “") + QString::fromUcs4(eAcute.data(), 2) + QStringLiteral("”")));
 }
 
 TEST_CASE("a stamp of ▀ and ▌ floats, but no turn lands it (#433)", "[library][layers]") {
@@ -887,7 +903,7 @@ TEST_CASE("every way a float that can't land would land refuses it, or drops it 
     const Canvas canvas = doc->canvas();
     const LayerStack layers = doc->layers();
     const int steps = doc->undoStack()->count();
-    const QString why = QStringLiteral("a Pixels layer holds no ▌▐");
+    const QString why = QStringLiteral("a Pixels layer holds no “▌”, “▐”");
     const QString cantLand = QStringLiteral("the floating selection can't land: ") + why;
     const auto kept = [&] {
         CHECK(s->floating());
@@ -1004,7 +1020,7 @@ TEST_CASE("closing with a float that can't land asks first, though nothing else 
     f.w.show();
     CHECK_FALSE(f.w.close());
     INFO(str(text));
-    CHECK(text.startsWith(QStringLiteral("The floating selection can't land (a Pixels layer holds no ▌▐): discarding "
+    CHECK(text.startsWith(QStringLiteral("The floating selection can't land (a Pixels layer holds no “▌”, “▐”): discarding "
                                          "drops it.")));
     CHECK(f.w.selectTool()->floating());
 }
@@ -1029,7 +1045,7 @@ TEST_CASE("closing a changed document with a float that can't land names both (#
     CHECK_FALSE(f.w.close());
     INFO(str(text));
     CHECK(text.startsWith(QStringLiteral("The canvas has unsaved changes, and the floating selection can't land (a "
-                                         "Pixels layer holds no ▌▐): it can't be saved, and discarding drops it "
+                                         "Pixels layer holds no “▌”, “▐”): it can't be saved, and discarding drops it "
                                          "with them.")));
     CHECK(f.w.selectTool()->floating());
 }
@@ -1054,7 +1070,7 @@ TEST_CASE("a half pixel lifted and turned on its side is refused, not landed as 
     act(f.w, "rotateClockwise")->trigger();  // ▀ → ▐: a pixel on its side
     press(v, Qt::Key_Return);
     CHECK(str(f.w.statusBar()->currentMessage()) ==
-          str(QStringLiteral("Could not put the floating selection down: a Pixels layer holds no ▐; rotate it "
+          str(QStringLiteral("Could not put the floating selection down: a Pixels layer holds no “▐”; rotate it "
                              "(Selection > Rotate) or press Esc to drop it")));
     CHECK(s->floating());
     CHECK(doc->layerCanvas() == layer);
@@ -1105,7 +1121,7 @@ TEST_CASE("a Layers panel step drops a float that can't land, and says so (#433)
         press(v, Qt::Key_Return);
     }
     CHECK(str(f.w.statusBar()->currentMessage()) ==
-          str(QStringLiteral("Dropped the floating selection, which can't land: a Pixels layer holds no ▌▐")));
+          str(QStringLiteral("Dropped the floating selection, which can't land: a Pixels layer holds no “▌”, “▐”")));
     CHECK_FALSE(s->floating());
     REQUIRE(doc->activeLayer() == pixels);
     CHECK(doc->layerCanvas() == layer);
@@ -1214,7 +1230,7 @@ TEST_CASE("a paste or a lift on a Pixels layer gets the same landing check (#433
         s->paste();
         REQUIRE(s->floating());
         press(v, Qt::Key_Return);
-        CHECK(str(f.w.statusBar()->currentMessage()) == str(unnamed.arg(QStringLiteral("▌"))));
+        CHECK(str(f.w.statusBar()->currentMessage()) == str(unnamed.arg(QStringLiteral("“▌”"))));
         CHECK(s->floating());
         CHECK(doc->canvas() == canvas);
         CHECK(doc->undoStack()->count() == steps);
@@ -1240,7 +1256,7 @@ TEST_CASE("a paste or a lift on a Pixels layer gets the same landing check (#433
         REQUIRE(s->floating());
         act(f.w, "rotateClockwise")->trigger();
         press(v, Qt::Key_Return);
-        CHECK(str(f.w.statusBar()->currentMessage()) == str(unnamed.arg(QStringLiteral("▐"))));
+        CHECK(str(f.w.statusBar()->currentMessage()) == str(unnamed.arg(QStringLiteral("“▐”"))));
         CHECK(s->floating());
         CHECK(doc->canvas() == canvas);
         CHECK(doc->undoStack()->count() == steps);
@@ -2621,7 +2637,7 @@ TEST_CASE("Delete on a lifted float that can't land drops it and clears the lift
     act(f.w, "rotateClockwise")->trigger();  // ▀ → ▐: can't land
     press(v, Qt::Key_Return);
     REQUIRE(s->floating());
-    REQUIRE(str(s->unlanded()) == "a Pixels layer holds no ▐");
+    REQUIRE(str(s->unlanded()) == "a Pixels layer holds no “▐”");
     press(v, Qt::Key_Delete);
     // as before the PR: the float goes, and the lift's source is cleared
     CHECK_FALSE(s->floating());

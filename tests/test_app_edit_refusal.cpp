@@ -229,8 +229,8 @@ TEST_CASE("a glyph a Pixels layer can't hold is refused, the cursor staying (#65
     v->setCellCursor({5, 5});
     Watch watch(w);
     press(v, Qt::Key_A, QStringLiteral("a"));
-    CHECK(watch.notices == QStringList{QStringLiteral("A Pixels layer holds no a")});
-    CHECK(w.statusBar()->currentMessage() == QStringLiteral("A Pixels layer holds no a"));
+    CHECK(watch.notices == QStringList{QStringLiteral("A Pixels layer holds no \u201ca\u201d")});
+    CHECK(w.statusBar()->currentMessage() == QStringLiteral("A Pixels layer holds no \u201ca\u201d"));
     CHECK(v->cellCursor() == watch.cursor);
     watch.unchanged();
 
@@ -239,4 +239,25 @@ TEST_CASE("a glyph a Pixels layer can't hold is refused, the cursor staying (#65
     press(v, Qt::Key_Space, QStringLiteral(" "));
     CHECK(watch.notices.isEmpty());
     CHECK(v->cellCursor().x == 6);
+}
+
+TEST_CASE("the Pixels refusal quotes each glyph, whole, and never names a blank", "[layers][refusal]") {
+    MainWindow w;
+    act(w, "newPixelLayer")->trigger();
+    REQUIRE(w.document()->active()->props.kind == LayerKind::Pixels);
+    CanvasView* v = w.canvasView();
+    Watch watch(w);
+    CellEdit edit;
+    int x = 0;
+    for (const char32_t cp : {U'a', U'b', U'é', U'☺', U' ', U' ', U'c'}) {
+        CellChange c;
+        c.x = x++;
+        c.y = 3;
+        c.after.ch = Glyph(cp);
+        edit.changes.push_back(c);
+    }
+    CHECK_FALSE(v->takesEdit(edit));
+    CHECK(watch.notices == QStringList{QStringLiteral(
+                               "A Pixels layer holds no “a”, “b”, “é”, “☺”, “c”")});
+    watch.unchanged();
 }

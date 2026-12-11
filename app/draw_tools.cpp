@@ -348,13 +348,14 @@ QString GlyphTool::unheldGlyphs(Qt::MouseButton button) const {
     // the images mirror mode writes: flips keep █ ▀ ▄ and blanks, a quarter
     // turn puts a half block on its side
     const char32_t g = glyph_;
+    const QString quoted = CanvasView::quotedGlyph(g);
     const Canvas& c = canvas();
     const std::vector<char32_t> unheld = pixelsUnheldGlyphs(g, view()->symmetry(), c.width(), c.height());
     if (unheld.empty())
         return {};
     if (unheld.front() == g)
-        return QString::fromUcs4(&g, 1);
-    return tr("%1 turned on its side, which radial symmetry writes").arg(QString::fromUcs4(&g, 1));
+        return quoted;
+    return tr("%1 turned on its side, which radial symmetry writes").arg(quoted);
 }
 
 std::unique_ptr<Brush> GlyphTool::makeBrush(Qt::MouseButton button) const {

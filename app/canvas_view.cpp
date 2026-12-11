@@ -612,13 +612,20 @@ bool CanvasView::takesEdit(const CellEdit& edit) {
     return false;
 }
 
+QString CanvasView::quotedGlyph(Glyph g) {
+    QString one;
+    for (const char32_t cp : codePoints(g))
+        one += QString::fromUcs4(&cp, 1);
+    return QStringLiteral("\u201c%1\u201d").arg(one);
+}
+
 QString CanvasView::glyphsText(const std::vector<Glyph>& glyphs) {
-    QString out;
+    QStringList quoted;
     for (const Glyph g : glyphs)
-        if (!g.isContinuation())
-            for (const char32_t cp : codePoints(g))
-                out += QString::fromUcs4(&cp, 1);
-    return out.isEmpty() ? tr("a wide character") : out;
+        if (!g.isContinuation()) {
+            quoted << quotedGlyph(g);
+        }
+    return quoted.isEmpty() ? tr("a wide character") : quoted.join(QStringLiteral(", "));
 }
 
 void CanvasView::noteUnmirrored(int pairs) {
