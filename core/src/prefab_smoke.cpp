@@ -73,6 +73,44 @@ Canvas smoke(const Input& in) {
     oneRungApart(rung, w, h);
     // a plume leaning hard still shears a plateau to one cell
     lowerLonePeaks(rung, w, h, 1);
+    // and where the centre steps on a different row from the one the cap
+    // falls on, a flank can jog a column for a single row, leaving one cell
+    // of another rung between two of the same down a column, which reads as a
+    // break in that line (the lint's gap: a line of one rung two cells either
+    // side, one cell thick, and what is beside it on one side the same as the
+    // break): it takes their rung. Other lone cells are left as they are.
+    auto at = [&](int x, int y) { return rung[std::size_t(y) * std::size_t(w) + std::size_t(x)]; };
+    for (int pass = 0; pass < 16; ++pass) {
+        bool changed = false;
+        for (int y = 2; y + 2 < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const int r = at(x, y), l = at(x, y - 1);
+                if (r <= 0 || l <= 0 || r == l || at(x, y + 1) != l || at(x, y - 2) != l || at(x, y + 2) != l)
+                    continue;
+                bool thin = true, beside = false;
+                for (const int dx : {-1, 1}) {
+                    if (x + dx < 0 || x + dx >= w) {
+                        thin = false;  // off the canvas is not something else
+                        break;
+                    }
+                    thin = thin && at(x + dx, y - 1) != l && at(x + dx, y + 1) != l;
+                    beside = beside || (at(x + dx, y - 1) == r && at(x + dx, y) == r && at(x + dx, y + 1) == r);
+                }
+                if (thin && beside) {
+                    rung[std::size_t(y) * std::size_t(w) + std::size_t(x)] = l;
+                    changed = true;
+                }
+            }
+        if (changed) {
+            oneRungApart(rung, w, h);
+            lowerLonePeaks(rung, w, h, 1);
+        }
+        // a fill can widen a rung, and narrowing one can open another break
+        const std::vector<int> before = rung;
+        narrowWideRungs(rung, w, h, 1);
+        if (!changed && rung == before)
+            break;
+    }
 
     Canvas cv(w, h);
     for (int y = 0; y < h; ++y)

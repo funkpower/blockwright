@@ -51,6 +51,7 @@ Canvas fire(const Input& in) {
     }
     oneRungApart(d, gw, gh);
     lowerLonePeaks(d, gw, gh, 1);
+    narrowWideRungs(d, gw, gh, 1);
 
     // The hottest rung the flame reaches is never the first shade of a step
     // alone (░ with no ▒ or ▓ beside it): a ramp sharing that step's two

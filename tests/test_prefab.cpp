@@ -536,7 +536,7 @@ TEST_CASE("the scenery prefabs refuse what they can't draw, saying why", "[prefa
     refuses("figures", R"({"scale": 9})", "parameter \"scale\"");
     refuses("figures", R"({"colour": 16})", "parameter \"colour\"");
     refuses("figures", R"({"colour": 0})", "\"colour\" is 0, black, the key colour");
-    refuses("figures", R"({"scale": 1})", "3 figures at scale 1 need 24 columns; the layer has 20");
+    refuses("figures", R"({"scale": 1})", "3 figures at scale 1 need 27 columns; the layer has 20");
     refuses("figures", R"({"count": 1})", "a figure at scale 2 is 14 rows tall; the layer has 10");
 }
 
@@ -595,6 +595,51 @@ TEST_CASE("smoke and fire lint clean under any seed, with iCE or without", "[pre
                 for (const std::string& f : cliLint(parseAnsi(prefab::renderAns(kind, input(80, 25, params, ice)))))
                     FAIL_CHECK(f);
             }
+}
+
+TEST_CASE("smoke lints clean in a strong drift, tall on a big layer; fire clean at a wide width", "[prefab][smoke][fire][lint]") {
+    struct Case {
+        const char* kind;
+        int w, h;
+        std::string params;
+        bool ice;
+    };
+    const std::vector<Case> cases{
+        {"smoke", 80, 25, R"({"drift": 60, "seed": 8})", true},
+        {"smoke", 80, 25, R"({"drift": -60, "seed": 0})", true},
+        {"smoke", 200, 120, R"({"seed": 0, "height": 110})", true},
+        {"fire", 200, 120, R"({"seed": 3, "width": 150, "height": 100})", false},
+    };
+    for (const Case& c : cases) {
+        INFO(c.kind << " " << c.w << "x" << c.h << " " << c.params);
+        for (const std::string& f : cliLint(parseAnsi(prefab::renderAns(c.kind, input(c.w, c.h, c.params, c.ice)))))
+            FAIL_CHECK(f);
+    }
+}
+
+TEST_CASE("figures one column apart's worth of spacing lint clean at every scale", "[prefab][figures][lint]") {
+    struct Case {
+        int w, h;
+        std::string params;
+    };
+    const std::vector<Case> cases{
+        {80, 25, R"({"scale": 1, "count": 3, "seed": 9})"},
+        {80, 25, R"({"scale": 3, "count": 3, "seed": 9})"},
+        {120, 25, R"({"scale": 1, "count": 10})"},
+        {60, 25, R"({"scale": 1, "count": 5})"},
+        {80, 25, R"({"scale": 2, "count": 5})"},
+        {100, 30, R"({"scale": 4, "count": 3})"},
+        {100, 45, R"({"scale": 6, "count": 2})"},
+        {100, 60, R"({"scale": 8, "count": 1})"},
+    };
+    for (const Case& c : cases)
+        for (int seed = 0; seed < 10; ++seed) {
+            const std::string params = c.params.substr(0, c.params.size() - 1) +
+                                       (c.params.find("seed") == std::string::npos ? ", \"seed\": " + std::to_string(seed) : "") + "}";
+            INFO(c.w << "x" << c.h << " " << params);
+            for (const std::string& f : cliLint(parseAnsi(prefab::renderAns("figures", input(c.w, c.h, params)))))
+                FAIL_CHECK(f);
+        }
 }
 
 TEST_CASE("figures at scale 1 lint clean: the neck is no lone block in the shoulders' line", "[prefab][figures][lint]") {
@@ -866,7 +911,7 @@ TEST_CASE("figures are count separate silhouettes in one colour, or refused when
                                            std::to_string(scale) + R"(, "seed": )" + std::to_string(seed) +
                                            R"(, "colour": 12})";
                 INFO(params);
-                const int need = count * (7 * scale + 1);
+                const int need = count * (7 * scale + (scale % 2 == 1 ? 2 : 1));
                 if (need > 80) {
                     CHECK_THROWS_WITH(prefab::render("figures", input(80, 25, params)),
                                       ContainsSubstring("need " + std::to_string(need) + " columns; the layer has 80"));
@@ -894,9 +939,9 @@ TEST_CASE("figures are count separate silhouettes in one colour, or refused when
                 CHECK(stands);
             }
     CHECK_THROWS_WITH(prefab::render("figures", input(20, 40, R"({"count": 1, "scale": 3})")),
-                      ContainsSubstring("1 figure at scale 3 needs 22 columns; the layer has 20"));
+                      ContainsSubstring("1 figure at scale 3 needs 23 columns; the layer has 20"));
     CHECK_THROWS_WITH(prefab::render("figures", input(80, 25, R"({"scale": 4})")),
                       ContainsSubstring("a figure at scale 4 is 28 rows tall; the layer has 25"));
-    // ten at scale 1 fill 80 columns exactly
-    CHECK(groups(prefab::render("figures", input(80, 25, R"({"count": 10, "scale": 1})"))) == 10);
+    // ten at scale 1 fill 90 columns exactly
+    CHECK(groups(prefab::render("figures", input(90, 25, R"({"count": 10, "scale": 1})"))) == 10);
 }

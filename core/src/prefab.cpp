@@ -125,6 +125,54 @@ void lowerLonePeaks(std::vector<int>& r, int w, int h, int floor) {
         }
 }
 
+void narrowWideRungs(std::vector<int>& r, int w, int h, int floor) {
+    const auto at = [&](int x, int y) -> int& { return r[std::size_t(y) * std::size_t(w) + std::size_t(x)]; };
+    const auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h; };
+    const auto val = [&](int x, int y) { return in(x, y) ? at(x, y) : 0; };
+    // each cell lowered ends a run, and values only fall, so this ends
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int pass = 0; pass < 2; ++pass) {  // along rows, then down columns
+            const int lines = pass == 0 ? h : w, len = pass == 0 ? w : h;
+            const auto cell = [&](int line, int i) -> int& { return pass == 0 ? at(i, line) : at(line, i); };
+            for (int line = 0; line < lines; ++line)
+                for (int a = 0, b = 0; a < len; a = b) {
+                    const int v = cell(line, a);
+                    for (b = a + 1; b < len && cell(line, b) == v; ++b) {}
+                    if (v <= floor || b - a <= 3)
+                        continue;
+                    const int before = a > 0 ? cell(line, a - 1) : 0, after = b < len ? cell(line, b) : 0;
+                    if (!((before < v && after > v) || (before > v && after < v)))
+                        continue;  // not a step of a gradient
+                    // wide only where the rung is also long the other way
+                    bool tall = false;
+                    for (int i = a; i < b && !tall; ++i) {
+                        int n = 1;
+                        for (int k = 1; in(pass == 0 ? i : line + k, pass == 0 ? line + k : i) &&
+                                        val(pass == 0 ? i : line + k, pass == 0 ? line + k : i) == v; ++k)
+                            ++n;
+                        for (int k = 1; in(pass == 0 ? i : line - k, pass == 0 ? line - k : i) &&
+                                        val(pass == 0 ? i : line - k, pass == 0 ? line - k : i) == v; ++k)
+                            ++n;
+                        tall = n > 3;
+                    }
+                    if (!tall)
+                        continue;
+                    // the cells at the low end drop to the rung below
+                    if (before < v)
+                        for (int i = a; i < b - 3; ++i)
+                            cell(line, i) = v - 1;
+                    else
+                        for (int i = a + 3; i < b; ++i)
+                            cell(line, i) = v - 1;
+                    changed = true;
+                }
+        }
+        oneRungApart(r, w, h);
+        lowerLonePeaks(r, w, h, floor);
+    }
+}
+
 void noLoneSpikes(std::vector<int>& v) {
     // each clamp lowers the total variation, so this ends
     for (bool changed = true; changed;) {

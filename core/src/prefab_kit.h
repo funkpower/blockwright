@@ -79,6 +79,13 @@ void oneRungApart(std::vector<int>& rungs, int w, int h);
 // lower than all of its own.
 void lowerLonePeaks(std::vector<int>& rungs, int w, int h, int floor);
 
+// Lowers cells of `rungs` (a w x h grid, kept one apart) above `floor` so no
+// rung is a step of more than 3 cells across a row or down a column where
+// it is also longer than 3 the other way: a step is a run of one rung with a
+// lower rung at one end and a higher at the other, and its cells at the
+// lower end drop a rung. The lint's wide rung.
+void narrowWideRungs(std::vector<int>& rungs, int w, int h, int floor);
+
 // Clamps each value of `v` but the ends between its two neighbours', until
 // none is above or below both: on a row of heights no column stands alone
 // as a spike or a notch, which reads as a break in a line.

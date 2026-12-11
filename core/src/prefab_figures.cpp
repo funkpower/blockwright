@@ -41,7 +41,9 @@ constexpr std::array<Pose, 4> kPoses{{
 
 // figures: `count` figures standing on the layer's bottom row, each in a
 // slot of an even share of the width, placed in it by the seed with at
-// least a column clear on its right, so no two touch; the seed picks each
+// least a column clear on its right, two at an odd scale (a figure's arms are
+// two cells thick at an even scale; at an odd one a single column between two
+// shoulder lines reads as a one-cell break); the seed picks each
 // one's pose. A figure is 7 columns by 7 rows at scale 1, every pixel
 // `scale` pixels square. Too many or too large to fit is refused, saying
 // what they need.
@@ -54,14 +56,15 @@ Canvas figures(const Input& in) {
     if (rows > in.height)
         failSize("a figure at scale " + std::to_string(scale) + " is " + std::to_string(rows) +
              " rows tall; the layer has " + std::to_string(in.height));
-    const std::int64_t need = std::int64_t(count) * (fw + 1);
+    const int clear = scale % 2 == 1 ? 2 : 1;  // columns clear on a figure's right
+    const std::int64_t need = std::int64_t(count) * (fw + clear);
     if (need > in.width)
         failSize(std::to_string(count) + (count == 1 ? " figure" : " figures") + " at scale " + std::to_string(scale) +
              (count == 1 ? " needs " : " need ") + std::to_string(need) + " columns; the layer has " + std::to_string(in.width));
 
     Pixels px(in.width, in.height);
     const int slot = in.width / count;
-    const int spare = slot - fw - 1;  // columns to place a figure in its slot
+    const int spare = slot - fw - clear;  // columns to place a figure in its slot, never negative: need <= width
     for (int i = 0; i < count; ++i) {
         const std::uint64_t hh = hashAt(seed, 7, i);
         const Pose& pose = kPoses[hh % kPoses.size()];
