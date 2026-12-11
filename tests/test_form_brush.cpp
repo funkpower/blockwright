@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <array>
 #include <cmath>
 #include <map>
@@ -767,4 +768,224 @@ TEST_CASE("form round 8, P2: a dab that can't lay anything keeps what earlier da
         }
         CHECK(most > 0);
     }
+}
+
+namespace {
+
+// A dome 24 across whose middle is on the canvas's right edge: its right
+// half runs off the canvas.
+Mask cutDome() {
+    const int w = 20, h = 18;
+    return ellipse(w, h, w - 1, (h - 1) / 2.0, 12.0, 6.0);
+}
+
+// A log 30 across and 10 rows deep whose bottom three rows run off the
+// canvas's bottom edge.
+Mask cutLog() {
+    Mask m(36, 11);
+    for (int y = 4; y < 11; ++y)
+        for (int x = 3; x < 33; ++x)
+            m.set(x, y);
+    return m;
+}
+
+// FNV-1a over a form's tones, for a fixed oracle of the form brush's output.
+std::uint64_t hashTones(const std::vector<int>& tones, std::uint64_t h) {
+    for (const int t : tones) {
+        h ^= std::uint64_t(std::uint32_t(t));
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+// The form brush's output over a set of fixtures: discs, an L, a dome and a
+// log cut by the canvas edge; every light, every shape, rim or glint.
+std::uint64_t formOracle(const FormOptions& extra) {
+    const Ramp r = steel();
+    std::uint64_t h = 14695981039346656037ULL;
+    for (const Mask& m : {disc(12), disc(24), ell(20, 10, 4), cutDome(), cutLog()})
+        for (int light = 0; light < 8; ++light)
+            for (const FormShape s : {FormShape::Dome, FormShape::Cylinder, FormShape::Plane})
+                for (const bool rim : {false, true}) {
+                    FormOptions o = extra;
+                    o.shape = s;
+                    o.rim = rim;
+                    o.specular = !rim;
+                    h = hashTones(formRungs(r, m, o, Compass(light)), h);
+                }
+    return h;
+}
+
+} // namespace
+
+TEST_CASE("form, #541: with back light and open edge off the form is as before", "[shading][form]") {
+    // Recorded from the form brush before #541 added the two options.
+    CHECK(formOracle({}) == 4303951909233301364ULL);
+    // with open edges on, a form that touches no canvas edge is as before
+    FormOptions open;
+    open.openCanvasEdge = true;
+    for (const Mask& m : {disc(12), disc(24), ell(20, 10, 4)})
+        for (const FormShape s : {FormShape::Dome, FormShape::Cylinder, FormShape::Plane}) {
+            open.shape = s;
+            FormOptions closed = open;
+            closed.openCanvasEdge = false;
+            CHECK(formRungs(steel(), m, open) == formRungs(steel(), m, closed));
+        }
+}
+
+namespace {
+
+// The ladder lint over a form laid on a black canvas, at its cells (as the
+// brush reads it).
+lint::LadderReport formLint(const Ramp& r, const Mask& m, const std::vector<int>& tones) {
+    int x0 = m.width(), y0 = m.height(), x1 = -1, y1 = -1;
+    for (int y = 0; y < m.height(); ++y)
+        for (int x = 0; x < m.width(); ++x)
+            if (m.contains(x, y))
+                x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    lint::LadderOptions atCells;
+    atCells.whole = false;
+    return lint::checkLadder(toneCanvas(r, m, tones), r, lint::Box{x0, y0, x1, y1}, atCells);
+}
+
+std::string findingsOf(const lint::LadderReport& report) {
+    std::ostringstream out;
+    for (const auto& f : report.findings)
+        out << int(f.kind) << " at " << f.x << "," << f.y << "\n";
+    return out.str();
+}
+
+} // namespace
+
+TEST_CASE("form, #541: a back-lit disc is dark, lit only along the silhouette the light is behind",
+          "[shading][form]") {
+    const Ramp r = steel();
+    const Mask m = disc(24);
+    for (const FormShape s : {FormShape::Dome, FormShape::Cylinder})
+        for (const bool rim : {false, true}) {
+            FormOptions fo;
+            fo.shape = s;
+            fo.rim = rim;
+            fo.specular = !rim;
+            fo.backLight = true;
+            const std::vector<int> tones = formRungs(r, m, fo, Compass::N);
+            const Canvas c = toneCanvas(r, m, tones);
+            const auto report = formLint(r, m, tones);
+            INFO("shape " << int(s) << " rim " << rim << "\n" << rungMap(c, r) << findingsOf(report));
+            int lo = r.topRung(), hi = 0, cells = 0;
+            for (int y = 0; y < m.height(); ++y)
+                for (int x = 0; x < m.width(); ++x)
+                    if (m.contains(x, y)) {
+                        const int t = tones[size_t(y) * m.width() + x];
+                        lo = std::min(lo, t), hi = std::max(hi, t), ++cells;
+                    }
+            REQUIRE(cells > 0);
+            CHECK(hi > lo);
+            int dark = 0;
+            for (int y = 0; y < m.height(); ++y)
+                for (int x = 0; x < m.width(); ++x) {
+                    if (!m.contains(x, y))
+                        continue;
+                    const int t = tones[size_t(y) * m.width() + x];
+                    dark += t <= lo + 1;
+                    // the lightest rungs: within two cells of the north
+                    // silhouette, an edge with the light behind it
+                    if (t == hi) {
+                        INFO("lightest at " << x << "," << y);
+                        CHECK((!m.contains(x, y - 1) || !m.contains(x, y - 2)));
+                    }
+                }
+            CHECK(dark >= 0.6 * cells);
+            CHECK(report.clean());
+        }
+}
+
+TEST_CASE("form, #541: a dome cut by the canvas edge goes on past it with open edges", "[shading][form]") {
+    const Ramp r = steel();
+    const Mask m = cutDome();
+    const int w = m.width();
+    // the rows the last four columns and the column four in from them share
+    auto stripes = [&](const std::vector<int>& tones) {
+        int darker = 0;
+        for (int x = w - 4; x < w; ++x) {
+            bool every = true, any = false;
+            for (int y = 0; y < m.height(); ++y) {
+                if (!m.contains(x, y) || !m.contains(w - 5, y))
+                    continue;
+                any = true;
+                every = every && tones[size_t(y) * w + x] < tones[size_t(y) * w + w - 5];
+            }
+            darker += any && every;
+        }
+        return darker;
+    };
+    // lights from the north round the east to the south: from the west the
+    // on-canvas half turns darker toward the dome's middle, as it should
+    for (int l = int(Compass::N); l <= int(Compass::S); ++l)
+        for (const bool rim : {false, true}) {
+            FormOptions fo;
+            fo.shape = FormShape::Dome;
+            fo.rim = rim;
+            fo.specular = !rim;
+            fo.openCanvasEdge = true;
+            const std::vector<int> open = formRungs(r, m, fo, Compass(l));
+            FormOptions closedOptions = fo;
+            closedOptions.openCanvasEdge = false;
+            const std::vector<int> closed = formRungs(r, m, closedOptions, Compass(l));
+            INFO("light " << l << " rim " << rim << "\nopen\n"
+                          << rungMap(toneCanvas(r, m, open), r) << "closed\n"
+                          << rungMap(toneCanvas(r, m, closed), r));
+            CHECK(stripes(open) == 0);
+            CHECK(formLint(r, m, open).clean());
+            // without open edges the dome still turns down to its edge on
+            // the canvas's (as before #541)
+            if (l == int(Compass::N) || l == int(Compass::S))
+                CHECK(stripes(closed) > 0);
+        }
+}
+
+TEST_CASE("form, #541: back light and open edges on a log cut by the canvas's bottom", "[shading][form]") {
+    const Ramp r = steel();
+    const Mask m = cutLog();
+    for (int l = 0; l < 8; ++l)
+        for (const bool rim : {false, true}) {
+            FormOptions fo;
+            fo.shape = FormShape::Cylinder;
+            fo.rim = rim;
+            fo.specular = !rim;
+            fo.backLight = true;
+            fo.openCanvasEdge = true;
+            const FormResult f = formShade(r, m, fo, Compass(l));
+            const auto report = formLint(r, m, f.tones);
+            INFO("light " << l << " rim " << rim << "\n" << rungMap(toneCanvas(r, m, f.tones), r) << findingsOf(report));
+            CHECK(f.reading.laid);
+            CHECK(report.clean());
+            CHECK(std::none_of(report.findings.begin(), report.findings.end(),
+                               [](const auto& k) { return k.kind == lint::LadderFinding::Kind::Speckle; }));
+        }
+}
+
+TEST_CASE("form, #541: the brush lays a back-lit form cut by the canvas edge as formRungs does", "[shading][form]") {
+    const Ramp r = steel();
+    for (const Mask& m : {cutDome(), cutLog()})
+        for (const bool back : {false, true}) {
+            FormOptions fo;
+            fo.shape = m.width() == cutLog().width() ? FormShape::Cylinder : FormShape::Dome;
+            fo.backLight = back;
+            fo.openCanvasEdge = true;
+            FormShadeBrush brush(r, fo);
+            BrushSettings s;
+            s.size = 2 * std::max(m.width(), m.height());
+            s.tip = Tip::Square;
+            s.strength = 1.0;
+            s.lightDirection = Compass::N;
+            StrokeOptions o;
+            o.selection = std::make_shared<const Mask>(m);
+            const Canvas start = black(m.width(), m.height());
+            Stroke st(start, brush, s, o);
+            st.addDab({m.width() / 2, m.height() / 2});
+            const Canvas want = toneCanvas(r, m, formRungs(r, m, fo, Compass::N));
+            INFO("back light " << back << "\nbrush\n" << rungMap(st.preview(), r) << "formRungs\n" << rungMap(want, r));
+            CHECK(rungMap(st.preview(), r) == rungMap(want, r));
+        }
 }

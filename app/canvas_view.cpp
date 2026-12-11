@@ -136,6 +136,24 @@ void saveTextureOptions(const TextureOptions& t) {
     s->setValue(kTextureSeedKey, t.seed);
 }
 
+// The form brush's back light and open canvas edge, kept between runs.
+const QString kFormBackLightKey = QStringLiteral("form/backLight");
+const QString kFormOpenEdgeKey = QStringLiteral("form/openEdge");
+
+FormOptions savedFormOptions() {
+    const auto s = appSettings();
+    FormOptions f;
+    f.backLight = s->value(kFormBackLightKey, false).toBool();
+    f.openCanvasEdge = s->value(kFormOpenEdgeKey, false).toBool();
+    return f;
+}
+
+void saveFormOptions(const FormOptions& f) {
+    const auto s = appSettings();
+    s->setValue(kFormBackLightKey, f.backLight);
+    s->setValue(kFormOpenEdgeKey, f.openCanvasEdge);
+}
+
 // The pen's colours and the F-key glyph set. A palette colour is kept as its
 // index (0-15) and a 24-bit one the eyedropper took as #rrggbb. Anything else,
 // an index out of range among it, reads as the default: these are choices,
@@ -219,6 +237,7 @@ CanvasView::CanvasView(Document* doc, CanvasRenderer* renderer, QWidget* parent)
     brush_.lightDirection = doc_->light();
     ramp_ = *findRamp("steel");
     texture_ = savedTextureOptions();
+    form_ = savedFormOptions();
     // Dead keys and compose sequences arrive as input-method commits.
     setAttribute(Qt::WA_InputMethodEnabled);
     // The pen's hover reaches the view, so a stylus drag whose release went
@@ -371,6 +390,8 @@ void CanvasView::setSampleMerged(bool on) {
 void CanvasView::setFormOptions(const FormOptions& options) {
     if (options == form_)
         return;
+    if (options.backLight != form_.backLight || options.openCanvasEdge != form_.openCanvasEdge)
+        saveFormOptions(options);
     form_ = options;
     brushSettingsChanged();
 }

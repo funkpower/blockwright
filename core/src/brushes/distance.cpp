@@ -58,7 +58,7 @@ void envelope(const std::vector<double>& f, std::vector<double>& out, double a, 
 }
 
 // edgeDistance, its work added to `work`.
-std::vector<double> distance(const Mask& shape, Steps& work) {
+std::vector<double> distance(const Mask& shape, const OpenSides& open, Steps& work) {
     const int w = shape.width(), h = shape.height();
     std::vector<double> out(size_t(w) * h, 0.0);
     work += static_cast<long long>(w) * h;
@@ -74,13 +74,24 @@ std::vector<double> distance(const Mask& shape, Steps& work) {
     if (x1 < 0)
         return out;
     // The bounding box with a ring of cells off the shape round it: every
-    // shape cell's nearest off cell is in the box or on the ring.
+    // shape cell's nearest off cell is in the box or on the ring. A ring cell
+    // beyond an open side of the mask (and beyond no closed one) is on the
+    // shape: the shape goes on, and a cell further out on that side is
+    // never nearer than the cell off the shape at the mask's edge in its row
+    // or column, when there is one.
+    auto on = [&](int x, int y) {
+        if (shape.contains(x, y))
+            return true;
+        const bool beyond = x < 0 || y < 0 || x >= w || y >= h;
+        return beyond && (x >= 0 || open.left) && (y >= 0 || open.top) && (x < w || open.right) &&
+               (y < h || open.bottom);
+    };
     const int bw = x1 - x0 + 3, bh = y1 - y0 + 3;
     std::vector<double> sq(size_t(bw) * bh);
     work += static_cast<long long>(bw) * bh;
     for (int y = 0; y < bh; ++y)
         for (int x = 0; x < bw; ++x)
-            sq[size_t(y) * bw + x] = shape.contains(x0 - 1 + x, y0 - 1 + y) ? kFar : 0.0;
+            sq[size_t(y) * bw + x] = on(x0 - 1 + x, y0 - 1 + y) ? kFar : 0.0;
     const int n = std::max(bw, bh);
     std::vector<double> f, g;
     std::vector<int> v(n);
@@ -113,17 +124,19 @@ std::vector<double> distance(const Mask& shape, Steps& work) {
 } // namespace
 
 #ifdef BW_TEST_HOOKS
-std::vector<double> edgeDistance(const Mask& shape, long long* steps) {
+std::vector<double> edgeDistance(const Mask& shape, const OpenSides& open, long long* steps) {
     Steps work;
-    auto out = distance(shape, work);
+    auto out = distance(shape, open, work);
     if (steps)
         *steps += work.n;
     return out;
 }
+
+std::vector<double> edgeDistance(const Mask& shape, long long* steps) { return edgeDistance(shape, {}, steps); }
 #else
-std::vector<double> edgeDistance(const Mask& shape) {
+std::vector<double> edgeDistance(const Mask& shape, const OpenSides& open) {
     Steps work;
-    return distance(shape, work);
+    return distance(shape, open, work);
 }
 #endif
 

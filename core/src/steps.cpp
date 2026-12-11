@@ -377,7 +377,7 @@ void readOptions(const std::string& where, const QJsonObject& o, Options& opt) {
     if (o.contains("symmetry"))
         opt.symmetry = symmetryOf(where, o["symmetry"]);
     if (o.contains("form")) {
-        const QJsonObject f = objectOf(where, "form", o["form"], {"shape", "rim", "specular"});
+        const QJsonObject f = objectOf(where, "form", o["form"], {"shape", "rim", "specular", "backLight", "openEdge"});
         FormOptions fo;
         if (f.contains("shape"))
             fo.shape = choiceOf<FormShape>(
@@ -387,6 +387,10 @@ void readOptions(const std::string& where, const QJsonObject& o, Options& opt) {
             fo.rim = boolOf(where, "form rim", f["rim"]);
         if (f.contains("specular"))
             fo.specular = boolOf(where, "form specular", f["specular"]);
+        if (f.contains("backLight"))
+            fo.backLight = boolOf(where, "form backLight", f["backLight"]);
+        if (f.contains("openEdge"))
+            fo.openCanvasEdge = boolOf(where, "form openEdge", f["openEdge"]);
         opt.form = fo;
     }
     if (o.contains("hardness"))

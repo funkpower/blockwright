@@ -808,3 +808,31 @@ TEST_CASE("cli shade over half a pair settles the pair (PLAN §16)", "[cli][shad
         }
     }
 }
+
+TEST_CASE("cli shade --form --back-light --open-edge lays the core's form with them (#541)", "[cli][shade][form]") {
+    // a log whose bottom runs off the canvas
+    Mask m(36, 11);
+    for (int y = 4; y < 11; ++y)
+        for (int x = 3; x < 33; ++x)
+            m.set(x, y);
+    for (const bool back : {false, true})
+        for (const bool open : {false, true}) {
+            INFO("back light " << back << " open edge " << open);
+            const AnsiDocument before = blackDoc(m.width(), m.height());
+            AnsiDocument doc = before;
+            bwcli::ShadeOptions o = formOptions(FormShape::Cylinder, m, Compass::N);
+            o.backLight = back;
+            o.openEdge = open;
+            bwcli::shadeDocument(doc, o);
+            FormOptions fo{FormShape::Cylinder, false, false};
+            fo.backLight = back;
+            fo.openCanvasEdge = open;
+            // a back-lit form is mostly black, which the black canvas has
+            CHECK(checkForm(before, doc, m, fo, Compass::N) > (back ? 20 : 100));
+            if (back || open) {
+                AnsiDocument plain = before;
+                bwcli::shadeDocument(plain, formOptions(FormShape::Cylinder, m, Compass::N));
+                CHECK(!(plain.canvas == doc.canvas));
+            }
+        }
+}

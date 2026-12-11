@@ -26,6 +26,16 @@ struct FormOptions {
     // A glint of the ramp's top rung, two cells at the brightest point,
     // two columns (a row) clear of the edge.
     bool specular = true;
+    // The light behind the form (z -0.3, where it is otherwise raised
+    // towards the viewer at 0.6): the cells turned from it are the darkest
+    // rung, the body reads dark, and the lit rungs are only on the cells
+    // whose normal faces the light across the canvas, the silhouette on the
+    // light's side. No glint.
+    bool backLight = false;
+    // The canvas edge is not an edge of the shape: depth past it goes on as
+    // if the shape did, so a form the frame cuts falls where its silhouette
+    // is, not at the frame.
+    bool openCanvasEdge = false;
 
     bool operator==(const FormOptions&) const = default;
 };
@@ -33,7 +43,8 @@ struct FormOptions {
 // The form's tone for each cell of the shape, lit from `light`: a rung of
 // the ramp per cell of a shape.width() × shape.height() grid, row-major, -1
 // off the shape. `highest` is the lightest rung it may use (-1: the ramp's
-// top).
+// top). The grid is the canvas: with `openCanvasEdge` its edges are the
+// ones the shape goes on past.
 //
 // Each cell of a dome or a cylinder gets a normal from its distance to the
 // shape's edge (edgeDistance): a dome is a ball whose surface meets the
