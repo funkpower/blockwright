@@ -1418,13 +1418,13 @@ bool Document::removeLayer(LayerId id) {
 }
 
 bool Document::moveLayer(LayerId id, std::size_t index) {
-    emit commandAboutToPush();
     const std::optional<std::size_t> at = stack_.indexOf(id);
     if (!at || stack_.empty())
         return false;
     index = std::min(index, stack_.size() - 1);
     if (index == *at)
         return false;
+    emit commandAboutToPush();
     emit layersAboutToChange();
     undo_.push(LayerStackCommand::move(this, id, index, index > *at ? tr("Raise Layer") : tr("Lower Layer")));
     return true;

@@ -1165,13 +1165,13 @@ std::string readOpened(const FileHandle& h, const fs::path& p, const std::string
 #endif
 
 #if !BW_PROJECT_POSIX && !defined(_WIN32)
-// Refuses to `verb` the project directory `p` on a system with no checked
+// Refuses to `verb` the project directory on a system with no checked
 // open (readWhole). A save can be a .bwp instead; a read can't, the user
-// has to make the .bwp where the directory can be read.
-[[noreturn]] void noCheckedOpen(const char* verb, const fs::path& p) {
+// has to make the .bwp where the directory can be read. It leaves the
+// project's path out; the caller adds it once (#658).
+[[noreturn]] void noCheckedOpen(const char* verb) {
     const bool read = std::string_view(verb) == "read";
-    fail(std::string("can't ") + verb + " " + p.string() +
-         ": a project directory needs a checked open, and this system has none (" +
+    fail(std::string("can't ") + verb + " it: a project directory needs a checked open, and this system has none (" +
          (read ? "save it as a .bwp on a system that has one" : "save a .bwp instead") + ")");
 }
 #endif
@@ -1231,7 +1231,7 @@ std::string readWhole(const fs::path& p, const std::string& label, std::size_t s
     // directory format is refused there (readDirectory, writeDirectory),
     // and this is never reached.
     (void)size;
-    noCheckedOpen("read", p);
+    noCheckedOpen("read");
 #endif
 }
 
@@ -1402,7 +1402,7 @@ Entries readZip(const fs::path& path) {
 
 Entries readDirectory(const fs::path& root) {
 #if !BW_PROJECT_POSIX && !defined(_WIN32)
-    noCheckedOpen("read", root);
+    noCheckedOpen("read");
 #endif
     Entries out;
     std::uint64_t total = 0;
@@ -2866,7 +2866,7 @@ void writeDirectory(const Project& project, const fs::path& path, CellsFrame cel
         if ((path / fs::path(name)).native().size() + kTmpNameBytes >= kMaxSystemPath)
             fail("can't write " + (path / fs::path(name)).string() + ": the path is too long");
 #else
-    noCheckedOpen("write", path);
+    noCheckedOpen("write");
 #endif
     std::error_code ec;
     const bool existed = fs::exists(path, ec) || fs::is_symlink(path, ec);

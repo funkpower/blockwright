@@ -473,6 +473,28 @@ TEST_CASE("adding, deleting and moving layers are undo steps", "[layers]") {
     CHECK_FALSE(doc->moveLayer(bg, 0));  // already there
 }
 
+TEST_CASE("a Document::moveLayer that moves nothing announces nothing and pushes no step", "[layers]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const LayerId bg = doc->activeLayer();
+    const LayerId a = doc->addLayer(LayerKind::Cells);
+    QUndoStack* undo = doc->undoStack();
+    const int before = undo->count();
+    int pushing = 0, changing = 0;
+    QObject::connect(doc, &Document::commandAboutToPush, doc, [&] { ++pushing; });
+    QObject::connect(doc, &Document::layersAboutToChange, doc, [&] { ++changing; });
+    CHECK_FALSE(doc->moveLayer(a, 1));            // already there
+    CHECK_FALSE(doc->moveLayer(a, 99));           // past the end is the top, where it is
+    CHECK_FALSE(doc->moveLayer(LayerId{999999}, 0));  // no such layer
+    CHECK(pushing == 0);
+    CHECK(changing == 0);
+    CHECK(undo->count() == before);
+    CHECK(doc->moveLayer(a, 0));
+    CHECK(pushing == 1);
+    CHECK(undo->count() == before + 1);
+    (void)bg;
+}
+
 TEST_CASE("renaming, hiding and alpha-locking a layer in the dock are undo steps", "[layers]") {
     MainWindow w;
     Document* doc = w.document();
