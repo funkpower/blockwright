@@ -290,15 +290,67 @@ and runs the suite under wine; every step must pass.
 
 ## 8. After publishing
 
-- Install each package from where users get it and run `blockwright --version`
-  and `blockwright-cli --version`, and open Help > Manual, which opens in the
-  help window, not the browser: `yay -S blockwright` on Arch, the dmg and
-  `brew install --cask funkpower/tap/blockwright` on a Mac, the MSI on
-  Windows, the AppImage (`--version` and `--cli --version`) on a current Linux
-  (`scripts/check-launch` on both release assets, downloaded from the release,
-  checks the AppImage and the Flatpak on Ubuntu 24.04 as in section 5),
-  `sudo add-apt-repository ppa:funkpower/blockwright && sudo apt install blockwright`
-  on Ubuntu 26.04, and
-  `sudo dnf copr enable funkpower/blockwright && sudo dnf install blockwright`
-  on Fedora.
-- Note the release in the issue tracker if an issue was waiting on it.
+1. Check the Linux installs from the published repositories, each in a clean
+   docker container, with `scripts/check-install`:
+
+   ```sh
+   scripts/check-install all
+   ```
+
+   It prints one line per target:
+
+   ```
+   arch           not published  the AUR has no blockwright
+   ubuntu         ok             blockwright <version> (<commit>)  ppa:funkpower/blockwright <version>-1~resolute1
+   fedora         FAIL           dnf install blockwright: ...  (log: <file>)
+   ```
+
+   | Target | Image | Installed from |
+   |---|---|---|
+   | `arch` | `archlinux:latest` | the AUR's `blockwright`: `makepkg -s --nocheck`, then `pacman -U` |
+   | `arch-pkgbuild` | `archlinux:latest` | the release's `PKGBUILD` (README.md § Arch Linux, until the AUR has it); not in `all` |
+   | `ubuntu` | `ubuntu:26.04` | `add-apt-repository ppa:funkpower/blockwright`, `apt install blockwright` |
+   | `fedora`, `fedora44` | `fedora:45`, `fedora:44` | `dnf copr enable funkpower/blockwright`, `dnf install blockwright` |
+   | `debian` | `debian:13` | the release's `blockwright_<version>-1_debian13_amd64.deb`, checked against its `.sha256` |
+   | `debian12`, `ubuntu24.04` | `debian:12`, `ubuntu:24.04` | the release's AppImage (their Qt is older than 6.7, so they get no `.deb`), with the libraries README.md § AppImage names |
+
+   For each it checks that `blockwright --version` and `blockwright-cli --version`
+   name the release and its tag's commit, that `blockwright --list-actions`
+   makes the main window on Qt's offscreen platform, that `blockwright-cli render`
+   turns `tests/data/golden/tux.ans` into a PNG, and that the desktop file, the
+   six icon sizes under `/usr/share/icons/hicolor/`, the AppStream metadata and
+   both manual pages are installed (an AppImage's inside it, without manual
+   pages). It then removes the package and checks that none of its files and
+   nothing named `*blockwright*` is left under `/usr`. The images' settings
+   that leave out manual pages and docs (pacman's `NoExtract`, dnf's
+   `tsflags=nodocs`, Ubuntu's dpkg excludes) are removed first, as a system
+   has none of them.
+
+   The release is the forge's latest unless `--version <version>` names one.
+   A target whose repository has no package for the release reports
+   `not published` and isn't a failure. That is decided only by an HTTP 404 (or
+   an AUR answer of no results) on the host, or by a container that printed
+   `NOT-PUBLISHED:` and exited 3; a network error, any other HTTP status, a
+   failed download, or a run that ends without its `RESULT:` line is a `FAIL`.
+   Ctrl-C stops the run with status 130, removes the container, and reports
+   nothing as `ok`. The exit status is 0 when every target
+   passed, 1 when one failed, 2 for a usage or environment error and 3 when
+   nothing failed but a target is not published. Each container gets
+   `--jobs` CPUs (4) and `--memory` (8g); `--rmi` removes an image it pulled
+   after its check; `--log-dir` keeps the logs somewhere other than a new
+   temporary directory. It needs `docker`, `curl` and `git`; `--help` lists
+   it all. The targets run one after another, never at once; `arch` compiles
+   the package, which takes a while at 4 CPUs.
+
+2. Install each package from where users get it and run `blockwright --version`
+   and `blockwright-cli --version`, and open Help > Manual, which opens in the
+   help window, not the browser: `yay -S blockwright` on Arch, the dmg and
+   `brew install --cask funkpower/tap/blockwright` on a Mac, the MSI on
+   Windows, the AppImage (`--version` and `--cli --version`) on a current Linux
+   (`scripts/check-launch` on both release assets, downloaded from the release,
+   checks the AppImage and the Flatpak on Ubuntu 24.04 as in section 5),
+   `sudo add-apt-repository ppa:funkpower/blockwright && sudo apt install blockwright`
+   on Ubuntu 26.04, and
+   `sudo dnf copr enable funkpower/blockwright && sudo dnf install blockwright`
+   on Fedora.
+3. Note the release in the issue tracker if an issue was waiting on it.

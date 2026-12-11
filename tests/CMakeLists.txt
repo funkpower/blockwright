@@ -608,6 +608,12 @@ add_test(NAME forge_merge
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/forge_merge_test.sh
           ${PROJECT_SOURCE_DIR}/scripts/forge ${CMAKE_CURRENT_BINARY_DIR}/forge-merge-tmp)
 set_tests_properties(forge_merge PROPERTIES SKIP_RETURN_CODE 77)
+
+# scripts/check-install's arguments, report lines and exit status, with
+# stand-ins for docker, curl and git
+add_test(NAME check_install
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/check_install_test.sh
+          ${PROJECT_SOURCE_DIR}/scripts/check-install ${CMAKE_CURRENT_BINARY_DIR}/check-install-tmp)
 endif()
 
 add_executable(blockwright-render-tests

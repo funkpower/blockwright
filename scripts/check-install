@@ -1,0 +1,452 @@
+#!/bin/sh
+# Installs Blockwright from where users get it, each target in a clean
+# container, and checks the install. See packaging/RELEASING.md § 8.
+#
+# Usage: scripts/check-install [options] <target>... | all
+#
+# Exit status: 0 every target passed, 1 a target
+# failed, 2 a usage or environment error, 3 nothing failed but at least one
+# target is not published.
+
+set -u
+
+FORGE=https://git.pumpin.online/funkpower/blockwright
+TARGETS_ALL="arch ubuntu fedora fedora44 debian debian12 ubuntu24.04"
+TARGETS_MORE="arch-pkgbuild"
+
+usage() {
+  cat <<EOF
+Usage: scripts/check-install [options] <target>... | all
+
+Installs Blockwright in a clean docker container for each target, from the
+repository users get it from, and checks the install: blockwright --version
+and blockwright-cli --version name the release and its commit, the editor
+makes its main window offscreen (--list-actions), blockwright-cli renders a
+piece from tests/data to a PNG, and the desktop file, the icons, the AppStream
+metadata and the manual pages are where the system expects them. A package is
+then removed, and nothing of it may be left under /usr.
+
+Targets (all: every one but arch-pkgbuild):
+  arch           Arch Linux, the AUR package blockwright (makepkg, pacman -U)
+  arch-pkgbuild  Arch Linux, the release's PKGBUILD (makepkg, pacman -U)
+  ubuntu         Ubuntu 26.04, ppa:funkpower/blockwright
+  fedora         Fedora 45, the Copr funkpower/blockwright
+  fedora44       Fedora 44, the Copr funkpower/blockwright
+  debian         Debian 13, the release's debian13 .deb
+  debian12       Debian 12, the release's AppImage (no .deb: Qt too old)
+  ubuntu24.04    Ubuntu 24.04, the release's AppImage (no .deb: Qt too old)
+
+Options:
+  --version V   the release to expect (default: the forge's latest release)
+  --jobs N      CPUs for each container, and makepkg's build jobs (default 4)
+  --memory M    memory limit for each container (default 8g)
+  --log-dir D   where each target's log goes (default: a new temporary dir)
+  --rmi         remove each image after its check, if it wasn't there before
+  -h, --help    this help
+
+One line per target:
+  <target>  ok             <version line>  <source>
+  <target>  not published  <why>
+  <target>  FAIL           <step>  (log: <file>)
+
+Exit status: 0 every target passed; 1 a target failed;
+2 a usage or environment error; 3 nothing failed, but a target is not
+published.
+EOF
+}
+
+die() { echo "check-install: $*" >&2; exit 2; }
+
+version=
+jobs=4
+memory=8g
+logdir=
+rmi=0
+targets=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h|--help) usage; exit 0 ;;
+    --version) [ $# -ge 2 ] || die "--version needs a value"; version=${2#v}; shift 2 ;;
+    --jobs) [ $# -ge 2 ] || die "--jobs needs a value"; jobs=$2; shift 2 ;;
+    --memory) [ $# -ge 2 ] || die "--memory needs a value"; memory=$2; shift 2 ;;
+    --log-dir) [ $# -ge 2 ] || die "--log-dir needs a value"; logdir=$2; shift 2 ;;
+    --rmi) rmi=1; shift ;;
+    -*) die "unknown option: $1 (see --help)" ;;
+    all) targets="$targets $TARGETS_ALL"; shift ;;
+    *)
+      case " $TARGETS_ALL $TARGETS_MORE " in
+        *" $1 "*) targets="$targets $1" ;;
+        *) die "unknown target: $1 (see --help)" ;;
+      esac
+      shift ;;
+  esac
+done
+[ -n "$targets" ] || { usage >&2; exit 2; }
+case $jobs in ''|*[!0-9]*|0) die "--jobs needs a positive number" ;; esac
+
+for tool in docker curl git; do
+  command -v "$tool" >/dev/null 2>&1 || die "needs $tool"
+done
+docker info >/dev/null 2>&1 || die "docker isn't running, or this user can't use it"
+
+repo=$(cd "$(dirname "$0")/.." && pwd) || die "can't find the repository"
+piece=$repo/tests/data/golden/tux.ans
+[ -f "$piece" ] || die "no $piece"
+
+if [ -z "$version" ]; then
+  version=$(curl -fsSL "${FORGE%/funkpower/blockwright}/api/v1/repos/funkpower/blockwright/releases/latest" |
+    sed -n 's/.*"tag_name":"v\{0,1\}\([^"]*\)".*/\1/p')
+  [ -n "$version" ] || die "can't read the latest release from the forge; pass --version"
+fi
+# the commit the tag points at (an annotated tag's ^{} line, else the tag's own)
+commit=$(git ls-remote "$FORGE.git" "refs/tags/v$version" "refs/tags/v$version^{}" |
+  awk '$2 ~ /\^\{\}$/ { peeled = $1 } { plain = $1 } END { print (peeled != "" ? peeled : plain) }')
+[ -n "$commit" ] || die "the forge has no tag v$version"
+
+if [ -z "$logdir" ]; then
+  logdir=$(mktemp -d "${TMPDIR:-/tmp}/check-install.XXXXXX") || die "can't make a log directory"
+else
+  mkdir -p "$logdir" || die "can't make $logdir"
+fi
+stage=$(mktemp -d "${TMPDIR:-/tmp}/check-install-stage.XXXXXX") || die "can't make a staging directory"
+container=
+cleanup() {
+  [ -n "$container" ] && docker rm -f "$container" >/dev/null 2>&1
+  rm -rf "$stage"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# The check that runs inside each container, as root, with BW_* in its
+# environment. It prints "== <step>" before each step, ends with
+# "RESULT: <version line>", and prints "NOT-PUBLISHED: <why>" and exits 3 if
+# the repository has no package (the host has already seen the release assets).
+cat >"$stage/inner.sh" <<'INNER'
+set -eu
+export QT_QPA_PLATFORM=offscreen LC_ALL=C.UTF-8
+step() { echo "== $*"; }
+fail() { echo "FAIL: $*"; exit 1; }
+notpub() { echo "NOT-PUBLISHED: $*"; exit 3; }
+asset() { echo "$BW_FORGE/releases/download/v$BW_VERSION/$1"; }
+
+# The first line of --version is "<program> <version> (<commit>)".
+check_version() {
+  out=$("$@" 2>/tmp/version.err) || { rc=$?; cat /tmp/version.err; fail "$* exited $rc"; }
+  line=$(printf '%s\n' "$out" | head -n 1)
+  echo "$line"
+  set -- $line
+  [ "${2-}" = "$BW_VERSION" ] || fail "--version says '$line', not $BW_VERSION"
+  c=${3-}; c=${c#\(}; c=${c%\)}
+  [ ${#c} -ge 7 ] || fail "--version says '$line', with no commit"
+  case $BW_COMMIT in "$c"*) ;; *) fail "--version says '$line', not commit $BW_COMMIT" ;; esac
+  VERSION_LINE=$line
+}
+
+# $1: how to run the editor, $2: how to run blockwright-cli (word-split)
+check_programs() {
+  step "blockwright-cli --version"; check_version $2 --version
+  step "blockwright --version"; check_version $1 --version
+  step "blockwright --list-actions (main window, offscreen)"
+  timeout 120 $1 --list-actions >/tmp/actions.json 2>/tmp/actions.err ||
+    { rc=$?; cat /tmp/actions.err; fail "blockwright --list-actions exited $rc"; }
+  [ -s /tmp/actions.json ] || fail "blockwright --list-actions printed nothing"
+  step "blockwright-cli render"
+  $2 render /check/in.ans /tmp/out.png || fail "blockwright-cli render exited $?"
+  [ -s /tmp/out.png ] || fail "blockwright-cli render wrote no PNG"
+  [ "$(dd if=/tmp/out.png bs=1 skip=1 count=3 2>/dev/null)" = PNG ] || fail "/tmp/out.png isn't a PNG"
+  echo "rendered $(wc -c </tmp/out.png) bytes"
+}
+
+# $1: the root the files are under (/ or an AppImage's squashfs-root/)
+check_files() {
+  step "desktop file, icons, AppStream metadata and manual pages"
+  r=$1
+  for path in usr/share/applications/blockwright.desktop \
+              usr/share/metainfo/online.pumpin.funkpower.blockwright.metainfo.xml; do
+    [ -s "$r$path" ] || fail "no /$path"
+  done
+  grep -q '^Icon=blockwright$' "${r}usr/share/applications/blockwright.desktop" ||
+    fail "blockwright.desktop has no Icon=blockwright"
+  for s in 16 32 48 128 256 512; do
+    [ -s "${r}usr/share/icons/hicolor/${s}x$s/apps/blockwright.png" ] ||
+      fail "no /usr/share/icons/hicolor/${s}x$s/apps/blockwright.png"
+  done
+  [ "${2-}" = no-man ] && return 0
+  for m in blockwright blockwright-cli; do
+    ls "${r}usr/share/man/man1/$m.1"* >/dev/null 2>&1 || fail "no /usr/share/man/man1/$m.1"
+  done
+}
+
+# Record the package's files ($@: the command that lists them), then after
+# remove_package check none is left and nothing named blockwright is in /usr.
+record_files() {
+  "$@" >/tmp/listed || fail "$* exited $?"
+  while IFS= read -r p; do
+    if [ -f "$p" ] || [ -L "$p" ]; then printf '%s\n' "$p"; fi
+  done </tmp/listed >/tmp/files
+  echo "$(wc -l </tmp/files) files"
+  [ -s /tmp/files ] || fail "the package lists no files"
+}
+check_removed() {
+  step "nothing left under /usr"
+  left=$(while IFS= read -r p; do
+    if [ -e "$p" ] || [ -L "$p" ]; then printf '%s\n' "$p"; fi
+  done </tmp/files; find /usr -name '*blockwright*')
+  [ -z "$left" ] || { printf '%s\n' "$left" | sort -u | head -n 20; fail "files left under /usr"; }
+}
+
+apt_prepare() {
+  export DEBIAN_FRONTEND=noninteractive
+  # Ubuntu's image leaves out manual pages and docs; a system installs them
+  rm -f /etc/dpkg/dpkg.cfg.d/excludes
+  step "apt-get update"
+  apt-get update -q
+}
+
+appimage() {
+  apt_prepare
+  step "libraries a desktop has (README.md § AppImage)"
+  apt-get install -y -q --no-install-recommends curl ca-certificates \
+    libgl1 libegl1 libfontconfig1 libx11-xcb1 libwayland-client0
+  f=blockwright-$BW_VERSION-x86_64.AppImage
+  step "download $f"
+  mkdir -p /opt/dl && cd /opt/dl
+  curl -fsSLO "$(asset "$f")" || fail "can't download $f"
+  curl -fsSLO "$(asset "$f.sha256")" || fail "can't download $f.sha256"
+  sha256sum -c "$f.sha256" || fail "$f doesn't match its .sha256"
+  chmod +x "$f"
+  # no FUSE in a container: README.md § AppImage
+  export APPIMAGE_EXTRACT_AND_RUN=1
+  check_programs "/opt/dl/$f" "/opt/dl/$f --cli"
+  step "--appimage-extract"
+  "/opt/dl/$f" --appimage-extract >/dev/null || fail "--appimage-extract exited $?"
+  check_files /opt/dl/squashfs-root/ no-man
+  SOURCE="$f"
+}
+
+ubuntu_ppa() {
+  apt_prepare
+  step "add-apt-repository ppa:funkpower/blockwright"
+  apt-get install -y -q --no-install-recommends software-properties-common
+  add-apt-repository -y ppa:funkpower/blockwright
+  cand=$(apt-cache policy blockwright | sed -n 's/^ *Candidate: //p')
+  [ -n "$cand" ] && [ "$cand" != "(none)" ] || notpub "the PPA has no blockwright for this release"
+  apt-cache policy blockwright | grep -q 'ppa.launchpadcontent.net/funkpower/blockwright' ||
+    fail "blockwright $cand isn't from the PPA"
+  step "apt install blockwright ($cand)"
+  apt-get install -y -q blockwright
+  apt_finish "ppa:funkpower/blockwright $cand"
+}
+
+debian_deb() {
+  apt_prepare
+  f=blockwright_$BW_VERSION-1_${BW_DEB}_amd64.deb
+  step "download $f"
+  apt-get install -y -q --no-install-recommends curl ca-certificates
+  mkdir -p /opt/dl && cd /opt/dl
+  curl -fsSLO "$(asset "$f")" || fail "can't download $f"
+  curl -fsSLO "$(asset "$f.sha256")" || fail "can't download $f.sha256"
+  sha256sum -c "$f.sha256" || fail "$f doesn't match its .sha256"
+  step "apt install ./$f"
+  apt-get install -y -q "./$f"
+  apt_finish "$f"
+}
+
+apt_finish() {
+  check_programs blockwright blockwright-cli
+  check_files /
+  step "dpkg -L blockwright"; record_files dpkg -L blockwright
+  step "apt-get purge blockwright"; apt-get purge -y -q blockwright
+  check_removed
+  SOURCE=$1
+}
+
+fedora_copr() {
+  # Fedora's image installs no docs, and so no manual pages; a system does
+  sed -i '/^tsflags=/d' /etc/dnf/dnf.conf
+  step "dnf copr enable funkpower/blockwright"
+  dnf -y -q install 'dnf-command(copr)'
+  dnf -y copr enable funkpower/blockwright
+  avail=$(dnf -q repoquery --available --queryformat '%{version}-%{release} %{repoid}\n' blockwright) ||
+    fail "dnf repoquery exited $?"
+  [ -n "$avail" ] || notpub "the Copr has no blockwright for Fedora $(rpm -E %fedora)"
+  printf '%s\n' "$avail" | grep -q copr || fail "blockwright isn't from the Copr: $avail"
+  step "dnf install blockwright"
+  dnf -y -q install blockwright
+  nvr=$(rpm -q blockwright)
+  check_programs blockwright blockwright-cli
+  check_files /
+  step "rpm -ql blockwright"; record_files rpm -ql blockwright
+  step "dnf remove blockwright"; dnf -y -q remove blockwright
+  check_removed
+  SOURCE="copr funkpower/blockwright $nvr"
+}
+
+arch_makepkg() {
+  # Arch's image leaves out manual pages and docs; a system installs them
+  sed -i '/^NoExtract/d' /etc/pacman.conf
+  step "pacman -Syu base-devel git"
+  pacman -Syu --noconfirm --needed base-devel git
+  useradd -m build
+  echo 'build ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/build
+  if [ "$BW_SOURCE" = aur ]; then
+    step "git clone the AUR's blockwright"
+    su build -c 'git clone -q https://aur.archlinux.org/blockwright.git ~/pkg'
+    [ -s /home/build/pkg/PKGBUILD ] || fail "the AUR's blockwright has no PKGBUILD"
+    src="AUR blockwright"
+  else
+    step "download the release's PKGBUILD"
+    su build -c "mkdir ~/pkg && cd ~/pkg && curl -fsSLO '$(asset PKGBUILD)'" ||
+      fail "can't download the release's PKGBUILD"
+    src="v$BW_VERSION PKGBUILD"
+  fi
+  step "makepkg -s --nocheck"
+  su build -c "cd ~/pkg && MAKEFLAGS=-j$BW_JOBS CMAKE_BUILD_PARALLEL_LEVEL=$BW_JOBS makepkg -s --noconfirm --nocheck" ||
+    fail "makepkg exited $?"
+  pkg=$(ls /home/build/pkg/blockwright-[0-9]*.pkg.tar.* 2>/dev/null | head -n 1)
+  [ -n "$pkg" ] || fail "makepkg made no package"
+  step "pacman -U $(basename "$pkg")"
+  pacman -U --noconfirm "$pkg"
+  check_programs blockwright blockwright-cli
+  check_files /
+  step "pacman -Ql blockwright"; record_files pacman -Qlq blockwright
+  step "pacman -R blockwright"; pacman -Rn --noconfirm blockwright
+  check_removed
+  SOURCE="$src $(basename "$pkg")"
+}
+
+case $BW_KIND in
+  appimage) appimage ;;
+  ppa) ubuntu_ppa ;;
+  deb) debian_deb ;;
+  copr) fedora_copr ;;
+  makepkg) arch_makepkg ;;
+  *) fail "unknown kind $BW_KIND" ;;
+esac
+echo "RESULT: $VERSION_LINE  $SOURCE"
+INNER
+cp "$piece" "$stage/in.ans"
+
+# Cheap checks on the host, before an image is pulled: is it published?
+# Only an HTTP 404 (or an AUR answer of no results) means "not published"; a
+# network error or any other status is an error, and fails the target.
+# fetch <url> [head]: the HTTP status in $code (000 if curl failed), the body in $stage/body
+fetch() {
+  code=$(curl -sSL ${2:+-I} -o "$stage/body" -w '%{http_code}' "$1" 2>"$stage/curl.err") || code=000
+}
+# neterr <url>: why a fetch that wasn't a 200 or a 404 is an error
+neterr() {
+  e=$(head -n 1 "$stage/curl.err" 2>/dev/null)
+  echo "can't check $1: HTTP $code${e:+ ($e)}"
+}
+# exists <url> <what's missing on 404>: 0 it's there, 1 not published, 2 error
+exists() {
+  fetch "$1" head
+  case $code in
+    2??) return 0 ;;
+    404) why=$2; return 1 ;;
+    *) why=$(neterr "$1"); return 2 ;;
+  esac
+}
+asset_url() { echo "$FORGE/releases/download/v$version/$1"; }
+# published <target>: 0 published, 1 not published, 2 couldn't tell; $why says
+published() {
+  case $1 in
+    arch)
+      u='https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=blockwright'
+      fetch "$u"
+      case $code in 2??) ;; *) why=$(neterr "$u"); return 2 ;; esac
+      grep -q '"resultcount":[1-9]' "$stage/body" && return 0
+      grep -q '"resultcount":0' "$stage/body" && { why="the AUR has no blockwright"; return 1; }
+      why="the AUR's answer has no resultcount"; return 2 ;;
+    arch-pkgbuild)
+      exists "$(asset_url PKGBUILD)" "v$version has no PKGBUILD" ;;
+    ubuntu)
+      u=https://ppa.launchpadcontent.net/funkpower/blockwright/ubuntu/dists/resolute/main/binary-amd64/Packages.gz
+      none="ppa:funkpower/blockwright has no blockwright for resolute"
+      fetch "$u"
+      case $code in
+        2??) ;;
+        404) why=$none; return 1 ;;
+        *) why=$(neterr "$u"); return 2 ;;
+      esac
+      gzip -dc <"$stage/body" >"$stage/packages" 2>/dev/null || { why="$u isn't gzip"; return 2; }
+      grep -q '^Package: blockwright$' "$stage/packages" || { why=$none; return 1; } ;;
+    fedora|fedora44)
+      n=45; [ "$1" = fedora44 ] && n=44
+      exists "https://download.copr.fedorainfracloud.org/results/funkpower/blockwright/fedora-$n-x86_64/repodata/repomd.xml" \
+        "the Copr has no fedora-$n-x86_64 repository" ;;
+    debian)
+      exists "$(asset_url "blockwright_$version-1_debian13_amd64.deb")" "v$version has no debian13 .deb" ;;
+    debian12|ubuntu24.04)
+      exists "$(asset_url "blockwright-$version-x86_64.AppImage")" "v$version has no AppImage" ;;
+  esac
+}
+
+failed=0
+unpublished=0
+report() { printf '%-14s %-14s %s\n' "$1" "$2" "$3"; }
+
+for t in $targets; do
+  deb=
+  case $t in
+    arch) image=archlinux:latest kind=makepkg src=aur ;;
+    arch-pkgbuild) image=archlinux:latest kind=makepkg src=release ;;
+    ubuntu) image=ubuntu:26.04 kind=ppa src='' ;;
+    fedora) image=fedora:45 kind=copr src='' ;;
+    fedora44) image=fedora:44 kind=copr src='' ;;
+    debian) image=debian:13 kind=deb src='' deb=debian13 ;;
+    debian12) image=debian:12 kind=appimage src='' ;;
+    ubuntu24.04) image=ubuntu:24.04 kind=appimage src='' ;;
+  esac
+  log=$logdir/$t.log
+  why=
+  published "$t"
+  case $? in
+    0) ;;
+    1) report "$t" "not published" "$why"; unpublished=1; continue ;;
+    *) report "$t" FAIL "$why"; failed=1; continue ;;
+  esac
+  had_image=0
+  docker image inspect "$image" >/dev/null 2>&1 && had_image=1
+  {
+    echo "== target $t, image $image, Blockwright $version ($commit)"
+    docker pull -q "$image"
+  } >"$log" 2>&1 || { report "$t" FAIL "docker pull $image  (log: $log)"; failed=1; continue; }
+  container=bw-check-install-$t-$$
+  docker create --name "$container" --cpus "$jobs" --memory "$memory" \
+    -e BW_KIND="$kind" -e BW_SOURCE="$src" -e BW_DEB="$deb" -e BW_JOBS="$jobs" \
+    -e BW_VERSION="$version" -e BW_COMMIT="$commit" -e BW_FORGE="$FORGE" \
+    "$image" sh /check/inner.sh >>"$log" 2>&1 &&
+    docker cp "$stage/." "$container:/check" >>"$log" 2>&1 ||
+    { report "$t" FAIL "docker create  (log: $log)"; failed=1; docker rm -f "$container" >/dev/null 2>&1; container=; continue; }
+  docker start -a "$container" >>"$log" 2>&1
+  rc=$?
+  # On Ctrl-C the docker CLI detaches and returns 0 with the container still
+  # running, and bash runs no trap then: a running container is an interrupt.
+  if [ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" = true ]; then
+    echo "check-install: interrupted during $t" >&2
+    exit 130
+  fi
+  docker rm -f "$container" >/dev/null 2>&1
+  container=
+  [ "$rmi" = 1 ] && [ "$had_image" = 0 ] && docker rmi "$image" >/dev/null 2>&1
+  result=$(sed -n 's/^RESULT: //p' "$log" | tail -n 1)
+  notpub=$(sed -n 's/^NOT-PUBLISHED: //p' "$log" | tail -n 1)
+  if [ "$rc" = 0 ] && [ -n "$result" ]; then
+    report "$t" ok "$result"
+  elif [ "$rc" = 3 ] && [ -n "$notpub" ]; then
+    report "$t" "not published" "$notpub"
+    unpublished=1
+  else
+    at=$(sed -n 's/^== //p' "$log" | tail -n 1)
+    msg=$(sed -n 's/^FAIL: //p' "$log" | tail -n 1)
+    [ -n "$msg" ] || { [ "$rc" = 0 ] && msg="no result" || msg="exited $rc"; }
+    report "$t" FAIL "$at: $msg  (log: $log)"
+    failed=1
+  fi
+done
+
+[ "$failed" = 1 ] && exit 1
+[ "$unpublished" = 1 ] && exit 3
+exit 0
