@@ -4,5 +4,5 @@ The face is whatever ramp shape the stroke touches; the ground around it and the
 
 - **Light**: the direction the light comes from.
 - **Width**: how many cells deep the lit and the dark edge go, one or two.
-- **Keep the lint clean**: leave a cell as it was where changing it would add a ladder-lint finding. Off, the bevel is an accent the lint checks.
+- **Keep the lint clean**: leave a cell as it was where changing it would add a ladder-lint finding. Off, the bevel is an accent the lint checks. On, under a mirror, a shape with no twin across it is left alone.
 - **Ramp**, **Size**, **Tip**, **Pressure**, **Alpha lock**, **Symmetry**: as for every brush.

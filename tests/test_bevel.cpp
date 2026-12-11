@@ -554,8 +554,13 @@ TEST_CASE("the lint-aware bevel adds no finding on any ramp, iCE or mirror", "[b
                 x = std::clamp(x + pick(-4, 4), 0, W - 1);
                 y = std::clamp(y + pick(-3, 3), 0, H - 1);
             }
-            stepped += int(changedCells(start, st.preview()).size());
-            offered += int(changedCells(start, sp.preview()).size());
+            // the guard's share is read off the strokes with no mirror: under
+            // one the plain bevel stamps every copy on its own, the guarded
+            // one only whole orbits
+            if (o.symmetry.mode == SymmetryMode::None) {
+                stepped += int(changedCells(start, st.preview()).size());
+                offered += int(changedCells(start, sp.preview()).size());
+            }
             if (!failure.empty() && failed++ == 0) {
                 std::ostringstream out;
                 out << ramp.name << " stroke " << k << ": light " << int(light) << " ice " << o.ice << " symmetry "
@@ -567,8 +572,8 @@ TEST_CASE("the lint-aware bevel adds no finding on any ramp, iCE or mirror", "[b
                 first = out.str();
             }
         }
-    INFO(failed << " of " << strokes << " strokes failed; the bevel stepped " << stepped << " cells of the "
-                << offered << " it steps without the lint guard\n"
+    INFO(failed << " of " << strokes << " strokes failed; with no mirror the bevel stepped " << stepped
+                << " cells of the " << offered << " it steps without the lint guard\n"
                 << first);
     CHECK(failed == 0);
     CHECK(strokes == 200 * int(namedRamps().size()));
@@ -579,8 +584,10 @@ TEST_CASE("the lint-aware bevel adds no finding on any ramp, iCE or mirror", "[b
 
 TEST_CASE("the bevel keeps a symmetric canvas symmetric under a mirror", "[bevel][symmetry]") {
     // 300 random mirror strokes over shapes mirrored the same way, with the
-    // lint guard and without: after every dab each cell stepped has every
-    // image the mirror makes of it stepped to the same rung
+    // lint guard: after every dab each cell stepped has every image the
+    // mirror makes of it stepped to the same rung (without the guard each
+    // copy is bevelled by the one light, so a mirrored pair is two shapes
+    // lit alike, not mirror images: below)
     std::mt19937 rng(2026121041);
     const auto pick = [&](int lo, int hi) { return bwtest::uniformInt(rng, lo, hi); };
     const SymmetryMode modes[3] = {SymmetryMode::MirrorX, SymmetryMode::MirrorY, SymmetryMode::MirrorXY};
@@ -598,7 +605,7 @@ TEST_CASE("the bevel keeps a symmetric canvas symmetric under a mirror", "[bevel
         BrushSettings s;
         s.size = pick(1, 8);
         s.tip = pick(0, 1) ? Tip::Round : Tip::Square;
-        const BevelBrush bevel(steel(), light, pick(1, 2), k % 2 == 0);
+        const BevelBrush bevel(steel(), light, pick(1, 2), true);
         Stroke st(start, bevel, s, o);
         bool broke = false;
         std::ostringstream trail;
@@ -622,6 +629,82 @@ TEST_CASE("the bevel keeps a symmetric canvas symmetric under a mirror", "[bevel
     CHECK(any > 30);
 }
 
+
+TEST_CASE("under Mirror X without the guard each copy gets its own bevel, as the rim light's does", "[bevel][symmetry]") {
+    StrokeOptions mirrorX;
+    mirrorX.symmetry = {SymmetryMode::MirrorX};
+    const BevelBrush open(steel(), Compass::NW, 1, false);
+    // a block on one side, its mirror image ground: bevelled as with no mirror
+    const Canvas one = shape(20, 8, [](int x, int y) { return x >= 1 && x <= 6 && y >= 1 && y <= 6; });
+    const std::string alone = steps(one, bevelled(one, open));
+    CHECK(alone ==
+          "....................\n"
+          ".++++++.............\n"
+          ".+oooo-.............\n"
+          ".+oooo-.............\n"
+          ".+oooo-.............\n"
+          ".+oooo-.............\n"
+          ".------.............\n"
+          "....................\n");
+    CHECK(steps(one, bevelled(one, open, mirrorX)) == alone);
+    // a dab on the empty side reaches the block through its image
+    {
+        BrushSettings s;
+        s.size = 9;
+        s.tip = Tip::Square;
+        Stroke st(one, open, s, mirrorX);
+        st.addDab({16, 3});
+        CHECK(changedCells(one, st.preview()).size() == 20);
+        CHECK(steps(one, st.preview()) == alone);
+    }
+    // the rim light under the same mirror lights cells too
+    CHECK(!changedCells(one, bevelled(one, RimLightBrush(steel(), Compass::NW, false), mirrorX)).empty());
+    // a centred block keeps its side edges: the same light on both halves
+    const Canvas mid = shape(20, 8, [](int x, int y) { return x >= 5 && x <= 14 && y >= 1 && y <= 6; });
+    const std::string centred = steps(mid, bevelled(mid, open));
+    CHECK(centred ==
+          "....................\n"
+          ".....++++++++++.....\n"
+          ".....+oooooooo-.....\n"
+          ".....+oooooooo-.....\n"
+          ".....+oooooooo-.....\n"
+          ".....+oooooooo-.....\n"
+          ".....----------.....\n"
+          "....................\n");
+    CHECK(steps(mid, bevelled(mid, open, mirrorX)) == centred);
+    // a mirrored pair: both blocks lit from the north-west, not mirror images
+    const Canvas pair = shape(20, 8, [](int x, int y) { return (x >= 1 && x <= 6) || (x >= 13 && x <= 18) ? y >= 1 && y <= 6 : false; });
+    CHECK(steps(pair, bevelled(pair, open, mirrorX)) ==
+          "....................\n"
+          ".++++++......++++++.\n"
+          ".+oooo-......+oooo-.\n"
+          ".+oooo-......+oooo-.\n"
+          ".+oooo-......+oooo-.\n"
+          ".+oooo-......+oooo-.\n"
+          ".------......------.\n"
+          "....................\n");
+}
+
+TEST_CASE("under Mirror X with the guard a cell steps only with its whole orbit", "[bevel][symmetry]") {
+    // the documented limit (PLAN §10), the rim light's rule under its guard
+    StrokeOptions mirrorX;
+    mirrorX.symmetry = {SymmetryMode::MirrorX};
+    const BevelBrush kept(steel(), Compass::NW, 1, true);
+    const Canvas one = shape(20, 8, [](int x, int y) { return x >= 1 && x <= 6 && y >= 1 && y <= 6; });
+    CHECK(!changedCells(one, bevelled(one, kept)).empty());
+    CHECK(changedCells(one, bevelled(one, kept, mirrorX)).empty());
+    CHECK(changedCells(one, bevelled(one, RimLightBrush(steel(), Compass::NW, true), mirrorX)).empty());
+    // a centred block: the top and bottom step, the sides (lit left, dark
+    // right in one orbit) stay
+    const Canvas mid = shape(20, 8, [](int x, int y) { return x >= 5 && x <= 14 && y >= 1 && y <= 6; });
+    const std::string got = steps(mid, bevelled(mid, kept, mirrorX));
+    const auto row = [&](int y) { return got.substr(size_t(y) * 21, 20); };
+    CHECK(row(1) == ".....++++++++++.....");
+    for (int y = 2; y <= 5; ++y) {
+        INFO("row " << y);
+        CHECK(row(y) == ".....oooooooooo.....");
+    }
+}
 
 TEST_CASE("on a solid block with no shade glyph the guard keeps the one-glyph rule", "[bevel]") {
     // steel's steps either way from a solid w are both ░, the one glyph

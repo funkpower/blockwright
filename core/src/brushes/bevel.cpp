@@ -119,14 +119,20 @@ std::optional<Cell> BevelBrush::paintCell(const Stroke& stroke, int x, int y, do
 }
 
 void BevelBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) const {
+    // Without the guard each image of the dab is stamped on its own by the
+    // same light, as the rim light's are: a mirrored copy gets its own bevel
+    // whether or not the shape has a twin there.
+    if (!keepLint_) {
+        Brush::dab(stroke, d, size, strength);
+        return;
+    }
     const Canvas& c = stroke.canvas();
     const int W = c.width(), H = c.height();
     const Tip tip = stroke.settings().tip;
     using Pos = std::pair<int, int>;
-    // With keepLint, the stroke's lint guard, read from its start at the
-    // first dab, the canvas a stamp is judged on (the guard's, between
-    // stamps), and the cells a stamp would have stepped and the guard
-    // refused.
+    // The stroke's lint guard, read from its start at the first dab, the
+    // canvas a stamp is judged on (the guard's, between stamps), and the
+    // cells a stamp would have stepped and the guard refused.
     struct State {
         std::set<std::tuple<int, int, bool, bool, int, double>> done;
         int lastImage = 0;
@@ -138,7 +144,7 @@ void BevelBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) co
     if (!slot)
         slot = std::make_shared<State>();
     State& st = *static_cast<State*>(slot.get());
-    if (keepLint_ && !st.guard) {
+    if (!st.guard) {
         st.guard.emplace(c, ramp_);
         st.next = c;
     }
@@ -159,8 +165,8 @@ void BevelBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) co
         for (const Dab& o : images)
             st.done.insert({o.x, o.y, o.flipX, o.flipY, size, strength});
     }
-    // The cells the stamp would step, with the way they step, and with
-    // keepLint the ones refused before beside them.
+    // The cells the stamp would step, with the way they step, and the ones
+    // refused before beside them.
     std::map<Pos, std::pair<Cell, int>> stepped;  // (y, x) -> its cell, its step
     auto consider = [&](int x, int y) {
         if (stepped.count({y, x}))
@@ -186,7 +192,7 @@ void BevelBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) co
             consider(x, y);
     if (stepped.empty())
         return;
-    if (keepLint_) {
+    {
         std::set<Pos> again;  // (x, y)
         for (const auto& [at, out] : stepped)
             for (int dy = -1; dy <= 1; ++dy)
@@ -234,23 +240,22 @@ void BevelBrush::dab(Stroke& stroke, const Dab& d, int size, double strength) co
     // face more than three cells across, read as a gradient with its
     // middle rung too wide), the lit edge stays and the dark one gives way.
     std::vector<char> on(groups.size(), 1);
-    if (keepLint_)
-        for (const int sign : {1, -1}) {
-            std::vector<std::vector<GuardedCell>> part;
-            std::vector<size_t> at;
-            for (size_t g = 0; g < groups.size(); ++g) {
-                const auto& [p, out] = groups[g].front();
-                if (stepped.at({p.second, p.first}).second == sign) {
-                    part.push_back(groups[g]);
-                    at.push_back(g);
-                }
+    for (const int sign : {1, -1}) {
+        std::vector<std::vector<GuardedCell>> part;
+        std::vector<size_t> at;
+        for (size_t g = 0; g < groups.size(); ++g) {
+            const auto& [p, out] = groups[g].front();
+            if (stepped.at({p.second, p.first}).second == sign) {
+                part.push_back(groups[g]);
+                at.push_back(g);
             }
-            if (part.empty())
-                continue;
-            const std::vector<char> kept = keepGroups(*st.guard, *st.next, part);
-            for (size_t i = 0; i < at.size(); ++i)
-                on[at[i]] = kept[i];
         }
+        if (part.empty())
+            continue;
+        const std::vector<char> kept = keepGroups(*st.guard, *st.next, part);
+        for (size_t i = 0; i < at.size(); ++i)
+            on[at[i]] = kept[i];
+    }
     for (size_t g = 0; g < groups.size(); ++g)
         for (const auto& [p, out] : groups[g]) {
             if (on[g]) {

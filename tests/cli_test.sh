@@ -677,7 +677,12 @@ for y in $(seq 0 11); do
 done > "$tmp/shaded.ans"
 expect "shade --bevel" 0 '^bevelled [2-9][0-9] cells from NW along steel in 10,2-29,9$' -- \
   "$cli" shade --bevel --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel.ans"
-expect "shade --bevel adds no finding" 0 ': clean$' -- \
+# the editor's default: an accent the lint checks, so the far edges go dark
+# too (20 lit on top, 7 on the left, 6 dark on the right, 19 at the bottom)
+# and the lint reports the face between them
+expect "shade --bevel darkens the far edges, as the editor's default does" 0 '^bevelled 52 cells from NW' -- \
+  "$cli" shade --bevel --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel.ans"
+expect "shade --bevel is an accent the lint checks" 0 'a rung 6 cells wide' -- \
   "$cli" shade --bevel --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel.ans"
 expect "shade --bevel --bevel-width 2 from SE" 0 '^bevelled [1-9][0-9]* cells from SE along steel in 10,2-29,9$' -- \
   "$cli" shade --bevel --bevel-width 2 --light SE --ramp steel --box 10,2,29,9 "$tmp/shaded.ans" "$tmp/bevel-se.ans"

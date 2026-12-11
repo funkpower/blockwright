@@ -105,7 +105,7 @@ Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o) {
         edit = coverBox(c, bw::RimLightBrush(o.ramp, light), r.box, light, so);
         break;
     case ShadeMode::Bevel:
-        edit = coverBox(c, bw::BevelBrush(o.ramp, light, o.bevelWidth), r.box, light, so);
+        edit = coverBox(c, bw::BevelBrush(o.ramp, light, o.bevelWidth, false), r.box, light, so);
         break;
     }
     r.edit = bw::settleMarks(c, bw::settleWide(c, std::move(edit)));
