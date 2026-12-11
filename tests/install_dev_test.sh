@@ -7,7 +7,7 @@
 set -uo pipefail
 script=$1 tmp=$2
 rm -rf "$tmp" && mkdir -p "$tmp"
-tmp=$(cd "$tmp" && pwd)
+tmp=$(cd -P "$tmp" && pwd -P)
 fails=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fails=$((fails + 1)); }
@@ -209,11 +209,23 @@ detached() { # <name> <PATH>
   if [[ $err == *waiting* ]]; then bad "$1: waited $((SECONDS - start)) s for a detached child"; else ok "$1"; fi
   kill "$(cat "$tmp/detached.pid")" 2>/dev/null
 }
-if [ "${BASH_VERSINFO:-0}" -ge 4 ]; then
+# The cases above run the script with the bash that comes first on their PATH
+# ($lockbin/bash), not the bash running this test, so that is the one to test.
+bash_ok() { # <bash>: true when it is bash 4 or later
+  local v
+  v=$("$1" -c 'echo "${BASH_VERSINFO:-0}"' 2>/dev/null) || return 1
+  [ "${v:-0}" -ge 4 ] 2>/dev/null
+}
+if bash_ok "$lockbin/bash"; then
   each detached "a detached child does not hold the lock"
 else
-  echo "skip a detached child does not hold the lock: needs bash 4 or later (running ${BASH_VERSION})"
+  echo "skip a detached child does not hold the lock: $lockbin/bash is older than bash 4"
 fi
+# the gate itself: a bash 3 first on PATH is not ok, even under a bash 5 test
+mkdir -p "$tmp/fakebash3"
+printf '#!/bin/sh\necho 3\n' > "$tmp/fakebash3/bash"
+chmod +x "$tmp/fakebash3/bash"
+if bash_ok "$tmp/fakebash3/bash"; then bad "bash 3 first on PATH is not skipped"; else ok "bash 3 first on PATH is skipped"; fi
 
 # Under bash older than 4 the script refuses (exit 2) instead of running with a
 # lock a detached child could hold. Needs a bash 3 binary on PATH.
@@ -228,6 +240,18 @@ if [ -n "$bash3" ]; then
 else
   echo "skip refuses under bash 3: no bash older than 4 on PATH"
 fi
+
+# Run by a shell that isn't bash, the refusal says to use bash, not to install one.
+for sh in dash zsh ksh mksh; do
+  shbin=$(command -v "$sh") || continue
+  : > "$log"
+  out=$(HOME=$home PATH=$tmp/stubs:$PATH "$shbin" "$script" --check-paths 2>&1); st=$?
+  if [[ $st -eq 2 && $out == *"run it with bash 4.0 or later"* && $out != *unknown* && $out != *macOS* && ! -s $log ]]; then
+    ok "refuses under $sh and says to use bash"
+  else
+    bad "refuses under $sh (status $st): $out"
+  fi
+done
 
 rm -f "$home/.cache/dw/root-link"
 echo "$fails failure(s)"

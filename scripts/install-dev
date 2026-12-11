@@ -44,7 +44,11 @@
 # The lock below needs bash 4.0 or later (see the fd 9 note there), so refuse
 # an older bash, such as the 3.2 that macOS ships as /bin/bash, before anything runs.
 if [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
-  echo "install-dev: needs bash 4.0 or later (this is ${BASH_VERSION:-unknown}); on macOS install a newer bash and put it first on PATH" >&2
+  if [ -z "${BASH_VERSION:-}" ]; then
+    echo "install-dev: run it with bash 4.0 or later (scripts/install-dev or bash scripts/install-dev)" >&2
+  else
+    echo "install-dev: needs bash 4.0 or later (this is $BASH_VERSION); on macOS install a newer bash and put it first on PATH" >&2
+  fi
   exit 2
 fi
 set -euo pipefail
