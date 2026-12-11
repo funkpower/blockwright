@@ -38,7 +38,7 @@
 //   blockwright-cli replay [--project] [--render [--scale N] [--font-width 8|9]] [--allow-lossy]
 //                          [--output-encoding cp437|utf-8] [--user-library <dir>] <steps.json> -o <dir>
 //
-// info, convert, render, export, shade, lint, pack and unpack take
+// info, convert, render, export, shade, remap, lint, pack and unpack take
 // --encoding auto|cp437|utf-8: what an .ans input's text is read as (PLAN §8).
 // convert, shade and replay take --output-encoding cp437|utf-8: what an .ans
 // output's text is written as (default cp437). snapshot takes it too,
@@ -1178,7 +1178,7 @@ eyedropper) pixels, two rows to a cell row. "button": "right" is the right
 mouse button (default left).
 
   tool strokes   shade rampShade form soft despeckle smudge glyph colorize
-                 outline rimLight bevel crease texture spray:
+                 outline rimLight glow bevel crease texture spray:
                  "points": [[x, y], ...]
                  (cells; [x, y, pressure] for a pressure of 0-1,
                  which scales what "pressure" says; 1 when left out)
@@ -1331,7 +1331,9 @@ pointer is there before the step, and after it too when the step has no
 "points". A step with none, or a point the picture doesn't show, is refused.
 
 A tool step without points only sets Tool Options. Any step but a view,
-canvasSize, cropToSelection, trim or palette step may set Tool Options, which hold for the steps after it (but
+canvasSize, cropToSelection, trim, palette, fitToPalette, remapColours,
+snapMicronColours, snapIrc16Colours, bakeLayer or documentSettings step may
+set Tool Options, which hold for the steps after it (but
 for "aligned", which only clone takes, "sampleMerged", which only fill and
 eyedropper take, and "textOptions", which only text takes):
 
@@ -1354,6 +1356,7 @@ eyedropper take, and "textOptions", which only text takes):
              "seed", "direction": N|NE|E|SE|S|SW|W|NW|stroke (S),
              "length": [shortest, longest] (strands; [5, 12], 3-40)}
   "spray" {"kind": stars|haze|smoke, "density", "seed"}
+  "glow" {"reach": 1-6, "source": 1-8} (glow)
   "bevel" {"width": 1|2} (bevel)
   "crease" {"strength": 1|2, "inkTrough": bool} (crease)
   "frame" {"style": ID, "penColours": bool} (frame): ID is a bundled
@@ -2397,7 +2400,7 @@ int main(int argc, char** argv) {
                   << "       | replay [--project] [--render [--scale N] [--font-width 8|9]] [--allow-lossy]\n"
                   << "         [--user-library <dir>] <steps.json> -o <dir>   (replay --help gives the steps format)\n"
                   << "       | --version\n"
-                  << "       info, convert, render, export, shade, lint, pack and unpack take --encoding auto|cp437|utf-8\n"
+                  << "       info, convert, render, export, shade, remap, lint, pack and unpack take --encoding auto|cp437|utf-8\n"
                   << "       convert, shade, remap, snapshot and replay take --output-encoding cp437|utf-8\n"
                   << "       convert and render take --from irc: the input is IRC text (.txt)\n";
         return kUsage;
@@ -2767,6 +2770,8 @@ int main(int argc, char** argv) {
             if (parser.isSet(boxOpt))
                 o.box = boxValue(parser.value(boxOpt));
             o.json = parser.isSet(jsonOpt);
+            if (parser.isSet(targetOpt) && parser.isSet(coloursOpt) && targetValue() != bw::Target::Irc)
+                return usage("--colours is a lint --target irc option");
             return lint(args[1].toStdString(), o, targetValue(), coloursValue());
         }
         if (cmd == QLatin1String("pack") || cmd == QLatin1String("unpack")) {

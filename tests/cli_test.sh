@@ -1250,6 +1250,9 @@ if "$cli" lint --target ansi "$tmp/rgb-16.bwp" | grep -q irc-fold; then bad "lin
 expect "a bad --colours is a usage error" 2 "--colours takes 16 or 99, not '17'" -- "$cli" export --irc --colours 17 "$rgb" "$tmp/x496.txt"
 expect "--colours is an export --irc option" 2 '--colours is an export --irc option' -- "$cli" export --micron --colours 16 "$rgb" "$tmp/x496.mu"
 expect "--colours is a render --irc option" 2 '--colours is a render --irc option' -- "$cli" render --colours 16 "$rgb" "$tmp/x496.png"
+expect "lint --target ansi refuses --colours (#692)" 2 '^blockwright-cli: --colours is a lint --target irc option$' -- "$cli" lint --target ansi --colours 16 "$rgb"
+expect "lint --target micron refuses --colours (#692)" 2 '^blockwright-cli: --colours is a lint --target irc option$' -- "$cli" lint --target micron --colours 99 "$rgb"
+expect "lint --target irc takes --colours (#692)" 0 'clean' -- "$cli" lint --target irc --colours 16 "$rgb"
 expect "convert takes no --colours" 2 '--colours is an export, render, lint, pack or unpack option' -- "$cli" convert --colours 16 "$piece" "$tmp/x496.ans"
 if [[ -e $tmp/x496.txt || -e $tmp/x496.mu || -e $tmp/x496.png ]]; then bad "a refused --colours wrote a file"; else ok "refused --colours write nothing"; fi
 if [[ $("$cli" lint --target irc "$piece" 2>&1) == $("$cli" lint "$piece" 2>&1) ]]; then ok "lint --target irc of an .ans that loses nothing says what ANSI does"; else bad "lint --target irc of tux differs"; fi
@@ -1267,6 +1270,27 @@ if cmp -s "$tmp/rgb.txt" "$tmp/rgb-want.txt"; then ok "export --irc writes ^C77"
 rp=$tmp/replay
 mkdir -p "$rp"
 expect "replay --help documents the steps file" 0 '"capture": "before-after"' -- "$cli" replay --help
+# every step action and Tool Option the parser knows is in replay --help (#690);
+# BW_STEPS_CPP is core/src/steps.cpp, where the tables live
+if [[ -n ${BW_STEPS_CPP:-} && -r $BW_STEPS_CPP ]]; then
+  rhelp=$("$cli" replay --help)
+  actions=$(awk '/actionKeys\(\) \{/ { p = 1 } p && /^    \};/ { exit } p' "$BW_STEPS_CPP" | sed -n 's/^ *{"\([A-Za-z0-9]*\)", {.*/\1/p')
+  optkeys=$(awk '/kOptionKeys = \{/ { p = 1; next } p && /^\};/ { exit } p' "$BW_STEPS_CPP" | grep -o '"[A-Za-z]*"' | tr -d '"')
+  [[ $(echo "$actions" | wc -l) -gt 30 ]] || bad "replay --help drift: found too few actions in steps.cpp"
+  [[ $(echo "$optkeys" | wc -l) -gt 20 ]] || bad "replay --help drift: found too few option keys in steps.cpp"
+  missing=
+  for a in $actions; do grep -Eq -- "(^|[^A-Za-z0-9])$a([^A-Za-z0-9]|\$)" <<<"$rhelp" || missing="$missing $a"; done
+  for k in $optkeys; do grep -Fq -- "\"$k\"" <<<"$rhelp" || missing="$missing \"$k\""; done
+  if [[ -z $missing ]]; then ok "replay --help names every step action and Tool Option"; else bad "replay --help leaves out:$missing"; fi
+  # the actions that take no Tool Options are all named in the sentence about them
+  noopt=$(awk '/bool takesNoOptions/ { p = 1; next } p && /^}/ { exit } p' "$BW_STEPS_CPP" | grep -o '"[A-Za-z]*"' | tr -d '"')
+  sentence=$(tr '\n' ' ' <<<"$rhelp" | grep -o 'Any step but a view,.*step may set Tool Options')
+  gone=
+  for a in $noopt; do grep -Fq -- "$a" <<<"$sentence" || gone="$gone $a"; done
+  if [[ -z $gone && -n $sentence ]]; then ok "replay --help lists every action that takes no Tool Options"; else bad "replay --help's no-options sentence leaves out:$gone"; fi
+else
+  bad "BW_STEPS_CPP isn't set to core/src/steps.cpp"
+fi
 expect "replay --help names the pressure mode (#382)" 0 '"pressure" none\|size\|strength' -- "$cli" replay --help
 expect "replay --help gives NN's digits past 99 steps" 0 '^never fewer than two \(001 to 120 for 120 steps\)\. Nothing is written unless$' -- "$cli" replay --help
 long=$("$cli" replay --help | awk '/^Applies/ { p = 1 } p && /^$/ { exit } p && length > 79')

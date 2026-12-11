@@ -302,7 +302,7 @@ Edit > Preferences.
 
 ## Samples
 
-Nine sample projects install with the app and open from the start screen or
+Ten sample projects install with the app and open from the start screen or
 Help > Samples:
 
 - `01-layers-showcase`, Harbour at night: every layer kind, both blend modes,
@@ -349,7 +349,7 @@ composite) without a display:
 | `remap <in> <out>` | map the cells' colour indices with `--map FROM=TO,...`, or with `--fit-palette P` give the piece palette `P` and map each index to its nearest entry |
 | `shade` | one pass of the ramp shade, form, despeckle, rim-light, bevel or glow brush over a box or mask, or a crease along a path |
 | `lint <in>` | shading-ladder, pixel-noise and craft checks, as text or `--json` |
-| `library list [dir]`, `library check <dir>` | list or check stamps and text styles |
+| `library list [dir]`, `library check <dir>` | list or check stamps, text styles and smart prefabs |
 | `library new <collection>`, `library delete <collection> --yes`, `library rename <collection> <new name>` | make, delete (to the trash, or `--permanent`) or rename a collection in the user library or `--dir`; the bundled library never changes |
 | `library add <collection> <file.ans\|file.prefab.json\|folder>...`, `library remove <stamp.ans\|file.prefab.json>... --yes`, `library edit <stamp.ans>` | add stamps and smart prefabs to a collection, remove them (to the trash, or `--permanent`), or change a stamp's `--name`, `--category` or `--tags`. `library add` takes `.ans` stamps and `.prefab.json` files, not a project or another format: `convert` it first; the other library commands take `.ans` stamps (`remove` also a `.prefab.json`) |
 | `pack <in> <out.bwp>`, `unpack <in> <dir>` | write an `.ans` or project as a project zip or directory |

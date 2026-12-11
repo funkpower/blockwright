@@ -174,6 +174,7 @@ add_test(NAME cli
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-tmp)
 set_tests_properties(cli PROPERTIES ENVIRONMENT "${BW_CLI_ENV}")
 set_property(TEST cli APPEND PROPERTY ENVIRONMENT "BW_LOGO=${PROJECT_SOURCE_DIR}/branding/logo.txt")
+set_property(TEST cli APPEND PROPERTY ENVIRONMENT "BW_STEPS_CPP=${PROJECT_SOURCE_DIR}/core/src/steps.cpp")
 # BW_PNG_SAME compares a render with a golden PNG by its pixels; a cross
 # build's helper would need the emulator, so there the script leaves it out
 # (blockwright-render-tests checks the same golden's pixels)
