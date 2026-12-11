@@ -4,6 +4,7 @@
 
 #include "blockwright/generator.h"
 #include "blockwright/irc.h"
+#include "blockwright/irc_view.h"
 #include "blockwright/lint_rules.h"
 #include "blockwright/prefab.h"
 #include "blockwright/project.h"
@@ -340,4 +341,34 @@ TEST_CASE("with one row below the horizon Water leaves Ground visible", "[scene-
     o.bands = {false, false, false, false, false, false, true};
     o.horizon = o.rows - 1;
     CHECK(names(ss::build(o)) == std::vector<std::string>{"Water"});
+}
+
+TEST_CASE("every 80-column scene fits the IRC budget; 120 columns reports its lines over", "[scene-starter]") {
+    BundledCli cli;
+    const auto time = GENERATE(ss::Time::Dawn, ss::Time::Day, ss::Time::Dusk, ss::Time::Night);
+    const int width = GENERATE(80, 120);
+    ss::Options o;
+    o.time = time;
+    o.width = width;
+    o.rows = 25;
+    o.horizon = ss::defaultHorizon(25);
+    o.bands = ss::defaultBands(time);
+    INFO(ss::timeName(time) << " " << width);
+    const project::Project p = ss::build(o);
+    const auto over = ss::linesOverBudget(p, irc::kEfnetWeechatBudget);
+    // the same check, written out
+    const auto lines = irc::encodeCanvas(project::toAnsi(p).canvas, {.pad = true});
+    CHECK(over.size() == irc::txtOverBudget(lines, irc::kEfnetWeechatBudget).size());
+    if (width == 80) {
+        CHECK(over.empty());
+    } else {
+        // Sky rows are one 3-byte shade 120 times (360 bytes), so a tree line
+        // or star over them pushes a row past 407: the dialog warns of these.
+        CHECK_FALSE(over.empty());
+        for (const auto& l : over) {
+            CHECK(l.bytes > irc::kEfnetWeechatBudget);
+            CHECK(l.line >= 1);
+            CHECK(l.line <= 25);
+        }
+    }
 }

@@ -1,5 +1,6 @@
 #include "blockwright/scene_starter.h"
 
+#include "blockwright/irc.h"
 #include "blockwright/prefab.h"
 
 #include <algorithm>
@@ -158,6 +159,10 @@ project::Project build(const Options& options, const generator::RunOptions& run)
         generator::add(p, files, b.name, b.rect, run);
     }
     return p;
+}
+
+std::vector<irc::TxtLineSize> linesOverBudget(const project::Project& project, std::size_t budget) {
+    return irc::txtOverBudget(irc::encodeCanvas(project::toAnsi(project).canvas, {.pad = true}), budget);
 }
 
 } // namespace bw::sceneStarter

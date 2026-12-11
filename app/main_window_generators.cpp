@@ -15,7 +15,9 @@
 #include "preferences.h"
 
 #include "generator_runner.h"
+#include "irc_meter.h"
 #include "message_box.h"
+#include "plural.h"
 
 #include "blockwright/generator.h"
 #include "blockwright/library.h"
@@ -347,7 +349,29 @@ bool MainWindow::newSceneFile(const sceneStarter::Options& options, QString* err
     // Approved above, so the first form edit does not ask about the same program.
     if (needsAsk)
         generatorsTrusted_ = true;
-    statusBar()->showMessage(tr("Started a new scene"), 5000);
+    // What Export IRC Text measures: the meter's lines under the menu's Fit,
+    // Pad and Swap Shades, against the budget it shows.
+    const std::size_t budget = ircMeter_->budget().bytes;
+    std::vector<std::string> sent;
+    for (const irc::Line& l : ircMeter_->lines())
+        sent.push_back(l.text);
+    const auto over = irc::txtOverBudget(sent, budget);
+    if (over.empty()) {
+        statusBar()->showMessage(tr("Started a new scene"), 5000);
+    } else {
+        std::size_t longest = 0;
+        for (const auto& o : over)
+            longest = std::max(longest, o.bytes);
+        statusBar()->showMessage(
+            plural(int(over.size()),
+                   tr("Started a new scene: %n line is over the %1-byte budget, at %2 bytes as WeeChat's ascii "
+                      "script sends it; Fit Lines to the Budget merges colours to fit"),
+                   tr("Started a new scene: %n lines are over the %1-byte budget, the longest %2 bytes as "
+                      "WeeChat's ascii script sends them; Fit Lines to the Budget merges colours to fit"))
+                .arg(budget)
+                .arg(longest),
+            20000);
+    }
     return true;
 }
 

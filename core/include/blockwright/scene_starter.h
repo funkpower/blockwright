@@ -30,6 +30,7 @@
 // density (more at night than at dusk).
 
 #include "blockwright/generator.h"
+#include "blockwright/irc_view.h"
 #include "blockwright/project.h"
 
 #include <stdexcept>
@@ -92,5 +93,13 @@ std::vector<std::string> layerNames(const Options& options);
 // 1..rows-1, or no band chosen, and generator::GeneratorError when a layer's
 // run fails.
 project::Project build(const Options& options, const generator::RunOptions& run = {});
+
+// The lines of `project`'s composite that the ascii script cuts at `budget`
+// bytes (irc::txtOverBudget over irc::encodeCanvas) with the default options:
+// padded, no fit, no shade swap. Export IRC Text measures with the IRC menu's
+// current options, which File > New from Scene… follows instead. A 120-column scene can start with some: its
+// sky rows are 360 bytes of one shade glyph, so a tree line or a star over
+// one passes the 407 of EFnet/WeeChat. File > New from Scene… says so.
+std::vector<irc::TxtLineSize> linesOverBudget(const project::Project& project, std::size_t budget);
 
 } // namespace bw::sceneStarter

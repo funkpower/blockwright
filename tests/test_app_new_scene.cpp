@@ -7,6 +7,7 @@
 #include "document.h"
 #include "generator_form.h"
 #include "generator_runner.h"
+#include "irc_meter.h"
 #include "layers_dock.h"
 #include "main_window.h"
 #include "message_box.h"
@@ -33,6 +34,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <QStatusBar>
 #include <QTimer>
 
 #include <filesystem>
@@ -408,4 +410,54 @@ TEST_CASE("New from Scene keeps the session's light direction, as File > New doe
     runScene(w, [](NewSceneDialog*) {});
     CHECK(w.document()->layers().size() > 1);
     CHECK(w.document()->light() == Compass::E);
+}
+
+TEST_CASE("a 120-column scene that starts over the IRC budget says so in the status bar", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    auto start = [&](int index) {
+        return runScene(w, [index](NewSceneDialog* d) {
+            d->timeBox()->setCurrentIndex(d->timeBox()->findText(QStringLiteral("Day")));
+            d->widthBox()->setCurrentIndex(index);
+        });
+    };
+    const int wide = [] {
+        NewSceneDialog d;
+        return int(d.widthBox()->findData(120));
+    }();
+    REQUIRE(wide >= 0);
+    CHECK(start(wide).boxes == 0);
+    CHECK(w.document()->canvas().width() == 120);
+    const QString wideMsg = w.statusBar()->currentMessage();
+    CHECK(wideMsg.contains(QStringLiteral("over the 407-byte budget")));
+    CHECK(wideMsg.contains(QStringLiteral("Fit Lines to the Budget")));
+
+    const int narrow = [] {
+        NewSceneDialog d;
+        return int(d.widthBox()->findData(80));
+    }();
+    CHECK(start(narrow).boxes == 0);
+    CHECK(w.document()->canvas().width() == 80);
+    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Started a new scene"));
+}
+
+TEST_CASE("the New from Scene warning follows the meter's Fit, as Export does", "[new-scene]") {
+    BundledCli cli;
+    MainWindow w;
+    w.generatorRunner()->setDebounce(0);
+    w.ircMeter()->setFit(true);
+    const int wide = [] {
+        NewSceneDialog d;
+        return int(d.widthBox()->findData(120));
+    }();
+    REQUIRE(wide >= 0);
+    CHECK(runScene(w, [wide](NewSceneDialog* d) {
+              d->timeBox()->setCurrentIndex(d->timeBox()->findText(QStringLiteral("Day")));
+              d->widthBox()->setCurrentIndex(wide);
+          }).boxes == 0);
+    QTemporaryDir dir;
+    QString error;
+    CHECK(w.exportIrcText(dir.filePath(QStringLiteral("a.txt")), &error, false));
+    CHECK_FALSE(w.statusBar()->currentMessage().contains(QStringLiteral("over the")));
 }
