@@ -116,6 +116,8 @@ public:
     QComboBox* formBox() const { return form_; }
     QCheckBox* rimBox() const { return rim_; }
     QCheckBox* specularBox() const { return specular_; }
+    QCheckBox* backLightBox() const { return backLight_; }
+    QCheckBox* openEdgeBox() const { return openEdge_; }
     QSpinBox* hardnessBox() const { return hardness_; }
     QCheckBox* outlineSelectionBox() const { return outlineSelection_; }
     QComboBox* textureKindBox() const { return textureKind_; }
@@ -221,6 +223,8 @@ private:
     QComboBox* form_;
     QCheckBox* rim_;
     QCheckBox* specular_;
+    QCheckBox* backLight_;
+    QCheckBox* openEdge_;
     QSpinBox* hardness_;
     QCheckBox* outlineSelection_;
     QComboBox* textureKind_;

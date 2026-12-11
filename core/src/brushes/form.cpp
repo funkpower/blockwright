@@ -23,8 +23,10 @@ namespace {
 
 // A cell is twice as tall as it is wide: a row is two columns on screen.
 constexpr double kAspect = 2.0;
-// The light: raised a little off the canvas.
+// The light: raised a little off the canvas, or with a back light a little
+// behind it.
 constexpr double kLightZ = 0.6;
+constexpr double kBackLightZ = -0.3;
 // The glint stays this far (in columns) inside the edge.
 constexpr double kGlintInset = 2.0;
 
@@ -32,6 +34,12 @@ struct Grid {
     int w = 0, h = 0;
     bool in(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < h; }
     size_t at(int x, int y) const { return static_cast<size_t>(y) * w + x; }
+    // whether (x, y) is off the grid past an open side, and past no closed
+    // one: a cell of a shape that goes on there
+    bool beyond(int x, int y, const OpenSides& open) const {
+        return !in(x, y) && (x >= 0 || open.left) && (y >= 0 || open.top) && (x < w || open.right) &&
+               (y < h || open.bottom);
+    }
 };
 
 constexpr int kNeighbours[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
@@ -62,14 +70,54 @@ struct Normal {
     double x = 0, y = 0, z = 1;
 };
 
+//
+// A shape that goes on past an open side of the grid (`open`, the sides it
+// touches) is shaded as the part of a larger form: a dome's normal points
+// down the slope of its depth, away from its deepest cells, tilted as far
+// as the cell is from its deepest depth (1 - depth / deepest: r / R on a
+// disc, as about the centre), and a cylinder's run that ends on an open
+// side is half of one, its middle on that side. `radius` is then set to the
+// form's radius: a dome's deepest depth, a cylinder's mean half run.
 std::vector<Normal> normals(const Mask& shape, const Grid& g, const std::vector<double>& dist, int across, int ox,
-                            int oy) {
+                            int oy, const OpenSides& open, double& radius) {
     std::vector<Normal> n(static_cast<size_t>(g.w) * g.h);
     // r over the edge's distance, out along unit vector ux, uy
     auto round = [](double rho, double ux, double uy) {
         rho = std::min(rho, 0.999);
         return Normal{rho * ux, rho * uy, std::sqrt(1.0 - rho * rho)};
     };
+    if (across == 0 && open.any()) {
+        tally(3LL * g.w * g.h);
+        double deepest = 0;
+        for (int y = 0; y < g.h; ++y)
+            for (int x = 0; x < g.w; ++x)
+                if (shape.contains(x, y))
+                    deepest = std::max(deepest, dist[g.at(x, y)]);
+        radius = deepest;
+        // the edge is half a cell short of the nearest cell off the shape
+        const double reach = std::max(0.5, deepest - 0.5);
+        // a cell's depth; past an open side, the depth of the cell it is
+        // read from, as the shape goes on
+        auto depth = [&](int x, int y, int fromX, int fromY) {
+            if (g.in(x, y))
+                return shape.contains(x, y) ? dist[g.at(x, y)] : 0.0;
+            return g.beyond(x, y, open) ? dist[g.at(fromX, fromY)] : 0.0;
+        };
+        for (int y = 0; y < g.h; ++y)
+            for (int x = 0; x < g.w; ++x) {
+                if (!shape.contains(x, y))
+                    continue;
+                // the slope down, in columns on screen (a row is two)
+                const double gx = (depth(x + 1, y, x, y) - depth(x - 1, y, x, y)) / 2.0;
+                const double gy = (depth(x, y + 1, x, y) - depth(x, y - 1, x, y)) / (2.0 * kAspect);
+                const double len = std::hypot(gx, gy);
+                if (len < 1e-9)
+                    continue;
+                const double rho = 1.0 - std::max(0.5, dist[g.at(x, y)] - 0.5) / reach;
+                n[g.at(x, y)] = round(std::max(0.0, rho), -gx / len, -gy / len);
+            }
+        return n;
+    }
     if (across == 0) {
         tally(2LL * g.w * g.h);
         double cx = 0, cy = 0;
@@ -98,6 +146,10 @@ std::vector<Normal> normals(const Mask& shape, const Grid& g, const std::vector<
     }
     const int lines = across == 1 ? g.h : g.w, len = across == 1 ? g.w : g.h;
     const double unit = across == 1 ? 1.0 : kAspect;
+    // the sides of the grid a run starts and ends on
+    const bool openLow = across == 1 ? open.left : open.top, openHigh = across == 1 ? open.right : open.bottom;
+    double halves = 0;
+    int runs = 0;
     tally(static_cast<long long>(lines) * len);
     for (int l = 0; l < lines; ++l)
         for (int i = 0; i < len;) {
@@ -109,8 +161,16 @@ std::vector<Normal> normals(const Mask& shape, const Grid& g, const std::vector<
             int end = i;
             while (end < len && shape.contains(cell(end).first, cell(end).second))
                 ++end;
-            // the run's middle and half its width, to its cells' outer edges
-            const double mid = (i + end - 1) / 2.0, half = (end - i) * unit / 2.0;
+            // the run's middle and half its width, to its cells' outer edges;
+            // a run cut by one open side is half of one, its middle there
+            double mid = (i + end - 1) / 2.0, half = (end - i) * unit / 2.0;
+            const bool low = openLow && i == 0, high = openHigh && end == len;
+            if (low != high) {
+                mid = low ? -0.5 : len - 0.5;
+                half = (end - i) * unit;
+            }
+            halves += half;
+            ++runs;
             tally(end - i);
             for (int k = i; k < end; ++k) {
                 const double v = (k - mid) * unit;
@@ -120,6 +180,8 @@ std::vector<Normal> normals(const Mask& shape, const Grid& g, const std::vector<
             }
             i = end;
         }
+    if (open.any() && runs)
+        radius = halves / runs;
     return n;
 }
 
@@ -149,6 +211,33 @@ void ladder(std::vector<int>& v, const Mask& shape, const Grid& g, int top) {
                 if (shape.contains(nx, ny) && v[g.at(nx, ny)] < r - 1) {
                     v[g.at(nx, ny)] = r - 1;
                     at[r - 1].emplace_back(nx, ny);
+                }
+            }
+        }
+    }
+}
+
+// The ladder from the dark side: a cell more than a rung above a neighbour
+// comes down to one above it, so the cells a back light doesn't reach keep
+// their dark and the lit side falls to them.
+void ladderDown(std::vector<int>& v, const Mask& shape, const Grid& g, int top) {
+    std::vector<std::vector<std::pair<int, int>>> at(static_cast<size_t>(top) + 1);
+    tally(static_cast<long long>(g.w) * g.h);
+    for (int y = 0; y < g.h; ++y)
+        for (int x = 0; x < g.w; ++x)
+            if (shape.contains(x, y))
+                at[static_cast<size_t>(std::clamp(v[g.at(x, y)], 0, top))].emplace_back(x, y);
+    for (int r = 0; r < top; ++r) {
+        tally(static_cast<long long>(at[r].size()));
+        for (size_t i = 0; i < at[r].size(); ++i) {
+            const auto [x, y] = at[r][i];
+            if (v[g.at(x, y)] != r)
+                continue;
+            for (const auto& d : kNeighbours) {
+                const int nx = x + d[0], ny = y + d[1];
+                if (shape.contains(nx, ny) && v[g.at(nx, ny)] > r + 1) {
+                    v[g.at(nx, ny)] = r + 1;
+                    at[r + 1].emplace_back(nx, ny);
                 }
             }
         }
@@ -304,13 +393,21 @@ struct Geometry {
     double lx = 0, ly = 0;
     std::vector<double> dist, arc, dot;
     double nearest = 0, farthest = 0, span = 0, terminator = 0;
+    // the sides of the grid the shape goes on past
+    OpenSides open;
+    // whether (x, y) is a cell of the shape, or one past an open side
+    bool on(const Mask& shape, int x, int y) const { return shape.contains(x, y) || g.beyond(x, y, open); }
 };
 
 // The shape is a crop of the canvas at (ox, oy): the dome's centre and the
 // plane's distances are read in canvas cells, so a crop shades as the canvas
 // does.
+//
+// `open` is the sides of the crop the shape goes on past (the canvas's edges,
+// with FormOptions::openCanvasEdge); only the ones it touches count, and none
+// when the shape has no edge of its own.
 std::optional<Geometry> geometry(const Mask& shape, const FormOptions& options, Compass light, int ox = 0,
-                                 int oy = 0) {
+                                 int oy = 0, OpenSides open = {}) {
     Geometry geo;
     geo.g = Grid{shape.width(), shape.height()};
     const Grid& g = geo.g;
@@ -327,6 +424,10 @@ std::optional<Geometry> geometry(const Mask& shape, const FormOptions& options, 
     if (maxX < 0)
         return std::nullopt;
     geo.minX = minX, geo.minY = minY, geo.maxX = maxX, geo.maxY = maxY;
+    open.left = open.left && minX == 0;
+    open.top = open.top && minY == 0;
+    open.right = open.right && maxX == g.w - 1;
+    open.bottom = open.bottom && maxY == g.h - 1;
 
     // A cylinder lies along the shape's longer side on screen: a tall shape
     // is a pillar (shaded across its rows), a wide one a log (down its
@@ -351,15 +452,29 @@ std::optional<Geometry> geometry(const Mask& shape, const FormOptions& options, 
         }
     }
     geo.lx = lx, geo.ly = ly;
-    const double ll = std::sqrt(lx * lx + ly * ly + kLightZ * kLightZ);
-    const double Lx = lx / ll, Ly = ly / ll, Lz = kLightZ / ll;
+    const double lz = options.backLight ? kBackLightZ : kLightZ;
+    const double ll = std::sqrt(lx * lx + ly * ly + lz * lz);
+    const double Lx = lx / ll, Ly = ly / ll, Lz = lz / ll;
 #ifdef BW_TEST_HOOKS
-    geo.dist = edgeDistance(shape, &operations);
+    geo.dist = edgeDistance(shape, open, &operations);
 #else
-    geo.dist = edgeDistance(shape);
+    geo.dist = edgeDistance(shape, open);
 #endif
-    const std::vector<Normal> normal =
-        options.shape == FormShape::Plane ? std::vector<Normal>{} : normals(shape, g, geo.dist, across, ox, oy);
+    // a shape with no cell off it but past the open sides has no edge of its
+    // own: the frame is its edge after all
+    if (open.any() && std::any_of(geo.dist.begin(), geo.dist.end(), [](double d) { return d > 1e8; })) {
+        open = {};
+#ifdef BW_TEST_HOOKS
+        geo.dist = edgeDistance(shape, open, &operations);
+#else
+        geo.dist = edgeDistance(shape, open);
+#endif
+    }
+    geo.open = open;
+    double openRadius = 0;
+    const std::vector<Normal> normal = options.shape == FormShape::Plane
+                                           ? std::vector<Normal>{}
+                                           : normals(shape, g, geo.dist, across, ox, oy, open, openRadius);
 
     // How far each cell is from the brightest point (or line): on a dome
     // or a cylinder the angle between its normal and the light (the
@@ -378,8 +493,9 @@ std::optional<Geometry> geometry(const Mask& shape, const FormOptions& options, 
                 runs += across == 1 ? !shape.contains(x - 1, y) : across == 2 ? !shape.contains(x, y - 1) : 0;
             }
     geo.cells = cells;
-    const double radius = across == 0 ? std::sqrt(cells * kAspect / 3.141592653589793)
-                                      : cells * (across == 1 ? 1.0 : kAspect) / (2.0 * std::max(1, runs));
+    const double radius = open.any() && options.shape != FormShape::Plane ? openRadius
+                          : across == 0 ? std::sqrt(cells * kAspect / 3.141592653589793)
+                                        : cells * (across == 1 ? 1.0 : kAspect) / (2.0 * std::max(1, runs));
     geo.arc.assign(static_cast<size_t>(g.w) * g.h, 0.0);
     geo.dot.assign(geo.arc.size(), 0.0);
     double nearest = std::numeric_limits<double>::max(), farthest = std::numeric_limits<double>::lowest();
@@ -435,7 +551,8 @@ FormLight lightOf(const Geometry& geo, const Mask& shape, int plane, int top) {
 
 FormLight formLight(const Ramp& ramp, const Mask& shape, const FormOptions& options, Compass light, int plane,
                     int highest) {
-    const auto geo = geometry(shape, options, light);
+    const OpenSides open = options.openCanvasEdge ? OpenSides{true, true, true, true} : OpenSides{};
+    const auto geo = geometry(shape, options, light, 0, 0, open);
     if (!geo || ramp.colours.size() < 2)
         return {};
     return lightOf(*geo, shape, plane, std::clamp(highest < 0 ? ramp.topRung() : highest, 0, ramp.topRung()));
@@ -450,13 +567,13 @@ long long visited = 0;
 // formShade over a crop of the canvas at (ox, oy) that holds the shape
 // with a ring of cells off it (or the canvas's edge), with tries until they
 // have covered `budget` cells.
-FormResult shadeCrop(const Ramp& ramp, const Mask& shape, int ox, int oy, const FormOptions& options, Compass light,
-                     int highest, long budget) {
+FormResult shadeCrop(const Ramp& ramp, const Mask& shape, int ox, int oy, const OpenSides& open,
+                     const FormOptions& options, Compass light, int highest, long budget) {
     FormResult out;
     out.tones.assign(static_cast<size_t>(shape.width()) * shape.height(), -1);
     if (ramp.colours.size() < 2)
         return out;
-    const auto found = geometry(shape, options, light, ox, oy);
+    const auto found = geometry(shape, options, light, ox, oy, open);
     if (!found)
         return out;
     const Geometry& geo = *found;
@@ -478,7 +595,8 @@ FormResult shadeCrop(const Ramp& ramp, const Mask& shape, int ox, int oy, const 
                 --p;
         return p;
     };
-    const bool glinted = options.specular && options.shape != FormShape::Plane && planeOf(true) >= 1;
+    const bool glinted =
+        options.specular && !options.backLight && options.shape != FormShape::Plane && planeOf(true) >= 1;
 
     // Where the glint may go, most lit first: the cells clear of the edge
     // (on a cylinder the ones nearer the middle of its length first, of
@@ -596,8 +714,14 @@ FormResult shadeCrop(const Ramp& ramp, const Mask& shape, int ox, int oy, const 
                 if (shape.contains(x, y)) {
                     const double a = arc[g.at(x, y)];
                     v[g.at(x, y)] = a < start ? plane : std::max(0, plane - 1 - static_cast<int>((a - start) / band));
+                    // a back light reaches none of the cells turned from it
+                    if (options.backLight && geo.dot[g.at(x, y)] < 0)
+                        v[g.at(x, y)] = 0;
                 }
-        ladder(v, shape, g, top);
+        // the dark keeps its floor under a back light; else the dark side
+        // comes up to the light
+        const auto laddered = [&] { options.backLight ? ladderDown(v, shape, g, top) : ladder(v, shape, g, top); };
+        laddered();
         // A cylinder too thin for the ladder to come down to black still
         // has it on its shadow edge: the cells on the silhouette across the
         // axis that face away from the light, black against the fall as ink
@@ -608,7 +732,7 @@ FormResult shadeCrop(const Ramp& ramp, const Mask& shape, int ox, int oy, const 
             tally(boxCells);
             for (int y = minY; y <= maxY; ++y)
                 for (int x = minX; x <= maxX; ++x)
-                    if (shape.contains(x, y) && !shape.contains(x + ex, y + ey))
+                    if (shape.contains(x, y) && !geo.on(shape, x + ex, y + ey))
                         v[g.at(x, y)] = 0;
         }
         if (lit && !glintOn(v, plane, falloff))
@@ -622,13 +746,13 @@ FormResult shadeCrop(const Ramp& ramp, const Mask& shape, int ox, int oy, const 
                         continue;
                     double ox = 0, oy = 0;
                     for (const auto& d : kNeighbours)
-                        if (!shape.contains(x + d[0], y + d[1]))
+                        if (!geo.on(shape, x + d[0], y + d[1]))
                             ox += d[0], oy += d[1];
                     const double ol = std::sqrt(ox * ox + oy * oy);
                     if (ol > 0 && (ox * geo.lx + oy * geo.ly) / ol < -0.3)
                         v[g.at(x, y)] = std::min(plane, v[g.at(x, y)] + 1);
                 }
-            ladder(v, shape, g, top);
+            laddered();
         }
         despeckle(v, ramp, shape, g, ramp.topRung());
         if (lit) {
@@ -839,6 +963,13 @@ struct Crop {
     Mask shape;
 };
 
+// The crop's sides on the w x h canvas's edges, with open canvas edges.
+OpenSides openSides(const Crop& c, int w, int h, bool open) {
+    if (!open)
+        return {};
+    return {c.ox == 0, c.oy == 0, c.ox + c.shape.width() == w, c.oy + c.shape.height() == h};
+}
+
 template <class Cells>
 std::optional<Crop> crop(int w, int h, const Cells& cells) {
     int x0 = w, y0 = h, x1 = -1, y1 = -1;
@@ -874,7 +1005,8 @@ FormResult formShade(const Ramp& ramp, const Mask& shape, const FormOptions& opt
     const auto c = crop(w, h, cells);
     if (!c)
         return out;
-    FormResult in = shadeCrop(ramp, c->shape, c->ox, c->oy, options, light, highest, kWork);
+    FormResult in = shadeCrop(ramp, c->shape, c->ox, c->oy, openSides(*c, w, h, options.openCanvasEdge), options, light,
+                              highest, kWork);
     out.reading = in.reading;
     const int cw = c->shape.width();
     tally(static_cast<long long>(cw) * c->shape.height());
@@ -1114,7 +1246,8 @@ void FormShadeBrush::dab(Stroke& stroke, const Dab& d, int size, double strength
         if (tones.empty())
             tones.assign(static_cast<size_t>(w) * h, -1);
         if (const auto cut = crop(w, h, near)) {
-            const FormResult in = shadeCrop(ramp_, cut->shape, cut->ox, cut->oy, options_, light, high, kWork);
+            const FormResult in = shadeCrop(ramp_, cut->shape, cut->ox, cut->oy,
+                                            openSides(*cut, w, h, options_.openCanvasEdge), options_, light, high, kWork);
             if (in.reading.laid)
                 for (const auto& [x, y] : near)
                     if (laid.contains(x, y))

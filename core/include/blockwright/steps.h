@@ -286,7 +286,7 @@ struct Options {
     std::optional<Compass> light;         // default NW
     std::optional<Ramp> ramp;             // default fire
     std::optional<Symmetry> symmetry;     // default none
-    std::optional<FormOptions> form;      // the form brush's shape, rim and glint
+    std::optional<FormOptions> form;      // the form brush's shape, rim, glint, back light and open edge
     std::optional<double> hardness;       // the soft brush's, 0-1; default 0
     std::optional<OutlineShape> outline;  // the outline brush's shape; default ramp
     std::optional<bool> keepLint;         // the rim light brush's; default off

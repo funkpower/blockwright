@@ -563,6 +563,46 @@ TEST_CASE("edge distance is the exact distance to the nearest cell off the shape
     }
 }
 
+TEST_CASE("edge distance past an open side counts the cells beyond it as on the shape (#541)", "[shading][form]") {
+    std::mt19937 rng(541);
+    for (int trial = 0; trial < 200; ++trial) {
+        const int w = 1 + int(rng() % 24), h = 1 + int(rng() % 14), fill = 30 + int(rng() % 70);
+        Mask m(w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (int(rng() % 100) < fill)
+                    m.set(x, y);
+        const unsigned sides = rng() % 16;
+        const OpenSides open{bool(sides & 1), bool(sides & 2), bool(sides & 4), bool(sides & 8)};
+        const auto d = edgeDistance(m, open);
+        REQUIRE(d.size() == size_t(w) * h);
+        // off the mask, a cell is on the shape past an open side and past
+        // no closed one
+        auto off = [&](int x, int y) {
+            if (x >= 0 && y >= 0 && x < w && y < h)
+                return !m.contains(x, y);
+            return !((x >= 0 || open.left) && (y >= 0 || open.top) && (x < w || open.right) && (y < h || open.bottom));
+        };
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                if (!m.contains(x, y)) {
+                    CHECK(d[size_t(y) * w + x] == 0.0);
+                    continue;
+                }
+                double best = 1e300;
+                for (int by = -1; by <= h; ++by)
+                    for (int bx = -1; bx <= w; ++bx)
+                        if (off(bx, by))
+                            best = std::min(best, std::hypot(double(bx - x), 2.0 * (by - y)));
+                INFO("trial " << trial << " " << w << "x" << h << " sides " << sides << " cell " << x << "," << y);
+                if (best > 1e299)
+                    CHECK(d[size_t(y) * w + x] > 1e8);
+                else
+                    CHECK(std::abs(d[size_t(y) * w + x] - best) < 1e-9);
+            }
+    }
+}
+
 TEST_CASE("edge distance counts its steps", "[shading][form]") {
     // A 3x3 mask with its middle cell on: the mask's 9 cells, then the
     // padded box round the shape, 3x3, filled (9). Each envelope over 3

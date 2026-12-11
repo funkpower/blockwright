@@ -320,6 +320,32 @@ TEST_CASE("form under mirror symmetry paints what the core brush paints", "[repl
                  {{2, 3, 1.0}, {6, 3, 1.0}, {6, 6, 1.0}, {2, 6, 1.0}});
 }
 
+TEST_CASE("a form step takes the back light and open edge (#541)", "[replay]") {
+    // a log lit from the north whose bottom runs off the canvas
+    const std::string points = R"("points": [[2, 3], [16, 3], [16, 9], [2, 9]], "capture": "before-after"})";
+    const auto out = blank(R"({"name": "form", "action": "form", "ramp": "steel", "size": 3,
+                              "form": {"shape": "cylinder", "backLight": true, "openEdge": true}, )" +
+                           points);
+    REQUIRE(out.captures.size() == 2);
+    FormOptions form;
+    form.shape = FormShape::Cylinder;
+    form.backLight = true;
+    form.openCanvasEdge = true;
+    BrushSettings settings;
+    settings.size = 3;
+    const CellEdit edit = paintStroke(cellsOf(out.captures[0]), FormShadeBrush(*findRamp("steel"), form), settings,
+                                      {{2, 3, 1.0}, {16, 3, 1.0}, {16, 9, 1.0}, {2, 9, 1.0}}, {});
+    Canvas want = cellsOf(out.captures[0]);
+    edit.apply(want);
+    CHECK(cellsOf(out.captures[1]) == want);
+    // and they change what it lays
+    const auto plain =
+        blank(R"({"name": "form", "action": "form", "ramp": "steel", "size": 3, "form": {"shape": "cylinder"}, )" +
+              points);
+    REQUIRE(plain.captures.size() == 2);
+    CHECK(!(cellsOf(plain.captures[1]) == cellsOf(out.captures[1])));
+}
+
 // The cells one before-after step changed.
 int changedCells(const bwcli::replay::Outcome& out) {
     REQUIRE(out.captures.size() == 2);

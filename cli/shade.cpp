@@ -96,7 +96,8 @@ Shaded shadeDocument(bw::AnsiDocument& doc, const ShadeOptions& o) {
         edit = bw::paintRegion(c, bw::RampShadeBrush(o.ramp, o.direction, o.steps), {}, so);
         break;
     case ShadeMode::Form:
-        edit = coverBox(c, bw::FormShadeBrush(o.ramp, bw::FormOptions{o.form, false, o.glint}), r.box, light, so);
+        edit = coverBox(c, bw::FormShadeBrush(o.ramp, bw::FormOptions{o.form, false, o.glint, o.backLight, o.openEdge}),
+                        r.box, light, so);
         break;
     case ShadeMode::Despeckle:
         edit = coverBox(c, bw::DespeckleBrush(o.ramp), r.box, light, so);

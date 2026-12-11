@@ -12,6 +12,7 @@
 
 #include "system_input.h"
 #include "util.h"
+#include "scratch_settings.h"
 
 #include "blockwright/brush.h"
 #include "blockwright/brushes/form.h"
@@ -26,6 +27,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QSpinBox>
 #include <QMenu>
 #include <QTemporaryDir>
@@ -135,6 +137,73 @@ TEST_CASE("Tool Options sets the form, the light, rim light, glint and hardness"
     // the status bar names the form tool's settings
     use(w, "form");
     CHECK(w.tools()->active()->status().contains(QStringLiteral("plane")));
+}
+
+namespace {
+
+// The form brush's kept settings, forgotten before and after a test, from
+// the scratch settings only.
+struct FreshFormSettings {
+    static QString dir() { return QFileInfo(bwtest::scratchSettingsFile()).absolutePath(); }
+    FreshFormSettings() {
+        REQUIRE(bwtest::settingsInScratch(dir()));
+        appSettings()->remove(QStringLiteral("form"));
+    }
+    ~FreshFormSettings() {
+        if (bwtest::settingsInScratch(dir()))
+            appSettings()->remove(QStringLiteral("form"));
+    }
+};
+
+} // namespace
+
+TEST_CASE("Tool Options' Back light and Open edge set the form brush's and are kept between runs (#541)") {
+    FreshFormSettings fresh;
+    {
+        MainWindow w;
+        CanvasView* v = w.canvasView();
+        auto* dock = w.findChild<ToolOptions*>();
+        REQUIRE(dock);
+        QCheckBox* back = dock->findChild<QCheckBox*>(QStringLiteral("brushBackLight"));
+        QCheckBox* open = dock->findChild<QCheckBox*>(QStringLiteral("brushOpenEdge"));
+        REQUIRE(back);
+        REQUIRE(open);
+        CHECK(back == dock->backLightBox());
+        CHECK(open == dock->openEdgeBox());
+        CHECK_FALSE(back->isChecked());
+        CHECK_FALSE(open->isChecked());
+        // shown with the form brush
+        use(w, "form");
+        CHECK_FALSE(back->isHidden());
+        CHECK_FALSE(open->isHidden());
+        back->setChecked(true);
+        CHECK(v->formOptions().backLight);
+        CHECK_FALSE(v->formOptions().openCanvasEdge);
+        open->setChecked(true);
+        CHECK(v->formOptions().openCanvasEdge);
+        // and follow the view
+        FormOptions f = v->formOptions();
+        f.backLight = false;
+        v->setFormOptions(f);
+        CHECK_FALSE(back->isChecked());
+        CHECK(open->isChecked());
+        f.backLight = true;
+        v->setFormOptions(f);
+    }
+    // a new run keeps them
+    {
+        MainWindow w;
+        auto* dock = w.findChild<ToolOptions*>();
+        REQUIRE(dock);
+        CHECK(w.canvasView()->formOptions().backLight);
+        CHECK(w.canvasView()->formOptions().openCanvasEdge);
+        CHECK(dock->backLightBox()->isChecked());
+        CHECK(dock->openEdgeBox()->isChecked());
+        dock->openEdgeBox()->setChecked(false);
+    }
+    MainWindow w;
+    CHECK(w.canvasView()->formOptions().backLight);
+    CHECK_FALSE(w.canvasView()->formOptions().openCanvasEdge);
 }
 
 TEST_CASE("form brush: a mouse stroke shades the selection as a dome, one undo step") {

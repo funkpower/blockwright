@@ -33,9 +33,12 @@ struct ShadeOptions {
     // Step
     bw::ShadeDirection direction = bw::ShadeDirection::Lighten;
     int steps = 1;
-    // Form: the shape and the Brush dock's Glint toggle
+    // Form: the shape and the Brush dock's Glint, Back light and Open edge
+    // toggles
     bw::FormShape form = bw::FormShape::Dome;
     bool glint = false;
+    bool backLight = false;
+    bool openEdge = false;
     // Bevel: how many rings deep (bw::kMinBevelWidth-kMaxBevelWidth)
     int bevelWidth = 1;
     // Form, Rim and Bevel: where the light comes from (BrushSettings::lightDirection):

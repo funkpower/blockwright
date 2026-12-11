@@ -670,6 +670,10 @@ expect "shade --form by box" 0 '^shaded [1-9][0-9]* cells as a cylinder lit from
   "$cli" shade --form cylinder --light se --ramp steel --box 10,2,29,9 "$tmp/black.ans" "$tmp/cyl.ans"
 expect "shade --form plane --glint" 0 '^shaded [1-9][0-9]* cells as a plane lit from N along steel in 12,2-29,5$' -- \
   "$cli" shade --form plane --glint --light N --ramp steel --mask "$tmp/block.ans" --box 12,0,40,5 "$tmp/black.ans" "$tmp/plane.ans"
+expect "shade --form --back-light --open-edge" 0 "^shaded [1-9][0-9]* cells as a cylinder back-lit from N and open at the canvas's edges along steel in 10,2-29,9\$" -- \
+  "$cli" shade --form cylinder --back-light --open-edge --light N --ramp steel --mask "$tmp/block.ans" "$tmp/black.ans" "$tmp/back.ans"
+expect "shade --form --back-light adds no finding" 0 '^ladder: [0-9]+ of 160 cells on the ramp, [0-9]+ shaded, noise [0-9.]+: clean$' -- \
+  "$cli" shade --form dome --back-light --ramp steel --mask "$tmp/block.ans" "$tmp/black.ans" "$tmp/back.ans"
 expect "shade --despeckle" 0 '^despeckled [0-9]+ cells? along steel in 0,0-71,33$' -- \
   "$cli" shade --despeckle --ramp steel --box 0,0,100,100 "$sphere" "$tmp/despeckled.ans"
 expect "shade --rim" 0 '^rim-lit [1-9][0-9]* cells from NW along steel in 10,2-29,9$' -- \
@@ -736,6 +740,8 @@ expect "shade bad form" 2 "--form takes dome, cylinder or plane, not 'cone'" -- 
 expect "shade bad light" 2 "--light takes a compass point \(N, NE, E, SE, S, SW, W, NW\), not 'up'" -- \
   "$cli" shade --form dome --light up --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --glint without --form" 2 '--glint is a shade --form option' -- "$cli" shade --rim --glint --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --back-light without --form" 2 '--back-light is a shade --form option' -- "$cli" shade --rim --back-light --ramp steel "$sphere" "$tmp/x.ans"
+expect "shade --open-edge without --form" 2 '--open-edge is a shade --form option' -- "$cli" shade --bevel --open-edge --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --light without --form, --rim or --bevel" 2 '--light is a shade --form, --rim or --bevel option' -- \
   "$cli" shade --despeckle --light N --ramp steel "$sphere" "$tmp/x.ans"
 expect "shade --light on the rung step" 2 '--light is a shade --form, --rim or --bevel option' -- "$cli" shade --light N --ramp steel "$sphere" "$tmp/x.ans"

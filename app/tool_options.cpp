@@ -234,6 +234,14 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     specular_->setObjectName(QStringLiteral("brushSpecular"));
     specular_->setToolTip(tr("Form brush: the ramp's top colour at the brightest point"));
 
+    backLight_ = new QCheckBox(tr("Back light"));
+    backLight_->setObjectName(QStringLiteral("brushBackLight"));
+    backLight_->setToolTip(tr("Form brush: the light behind the form, which stays dark but for the edges facing it"));
+
+    openEdge_ = new QCheckBox(tr("Open edge"));
+    openEdge_->setObjectName(QStringLiteral("brushOpenEdge"));
+    openEdge_->setToolTip(tr("Form brush: a form cut by the canvas edge goes on past it, not turning down to it"));
+
     hardness_ = new QSpinBox;
     hardness_->setObjectName(QStringLiteral("brushHardness"));
     hardness_->setRange(0, 100);
@@ -462,8 +470,12 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     auto* formChecks = new FlowRow;
     formChecks->addWidget(rim_);
     formChecks->addWidget(specular_);
+    formChecks->addWidget(backLight_);
+    formChecks->addWidget(openEdge_);
     shared_.insert(rim_, {nullptr, formChecks});
     shared_.insert(specular_, {nullptr, formChecks});
+    shared_.insert(backLight_, {nullptr, formChecks});
+    shared_.insert(openEdge_, {nullptr, formChecks});
     form->addRow(formChecks);
     form->addRow(tr("Hardness"), hardness_);
     form->addRow(tr("Texture"), textureKind_);
@@ -580,6 +592,8 @@ ToolOptions::ToolOptions(CanvasView* view, ToolRegistry* tools, SelectTool* sele
     connect(form_, &QComboBox::currentIndexChanged, this, &ToolOptions::apply);
     connect(rim_, &QCheckBox::toggled, this, &ToolOptions::apply);
     connect(specular_, &QCheckBox::toggled, this, &ToolOptions::apply);
+    connect(backLight_, &QCheckBox::toggled, this, &ToolOptions::apply);
+    connect(openEdge_, &QCheckBox::toggled, this, &ToolOptions::apply);
     connect(hardness_, &QSpinBox::valueChanged, this, &ToolOptions::apply);
     connect(outlineSelection_, &QCheckBox::toggled, this, &ToolOptions::apply);
     connect(textureKind_, &QComboBox::currentIndexChanged, this, &ToolOptions::apply);
@@ -647,6 +661,8 @@ void ToolOptions::showFor(Tool* tool) {
     show(form_, o.testFlag(O::Form));
     show(rim_, o.testFlag(O::Form));
     show(specular_, o.testFlag(O::Form));
+    show(backLight_, o.testFlag(O::Form));
+    show(openEdge_, o.testFlag(O::Form));
     show(hardness_, o.testFlag(O::Hardness));
     show(outlineSelection_, o.testFlag(O::OutlineSelection));
     show(textureKind_, o.testFlag(O::Texture));
@@ -735,6 +751,8 @@ void ToolOptions::sync() {
     form_->setCurrentIndex(form_->findData(int(f.shape)));
     rim_->setChecked(f.rim);
     specular_->setChecked(f.specular);
+    backLight_->setChecked(f.backLight);
+    openEdge_->setChecked(f.openCanvasEdge);
     hardness_->setValue(int(std::lround(view_->hardness() * 100)));
     outlineSelection_->setChecked(view_->outlineShape() == OutlineShape::Selection);
     const TextureOptions& t = view_->textureOptions();
@@ -834,6 +852,8 @@ void ToolOptions::apply() {
     f.shape = FormShape(form_->currentData().toInt());
     f.rim = rim_->isChecked();
     f.specular = specular_->isChecked();
+    f.backLight = backLight_->isChecked();
+    f.openCanvasEdge = openEdge_->isChecked();
     const double hardness = hardness_->value() / 100.0;
     const OutlineShape outline = outlineSelection_->isChecked() ? OutlineShape::Selection : OutlineShape::Ramp;
     const TextureOptions texture{TextureKind(textureKind_->currentData().toInt()), textureDensity_->value(),
