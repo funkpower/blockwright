@@ -10,6 +10,7 @@
 #include "main_window.h"
 #include "replay.h"
 #include "scratch_settings.h"
+#include "system_input.h"
 #include "select_tool.h"
 #include "tool.h"
 #include "tool_options.h"
@@ -27,9 +28,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDockWidget>
 #include <QScrollArea>
 #include <QFile>
@@ -43,6 +47,9 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QStatusBar>
+#include <QHeaderView>
+#include <QTabletEvent>
+#include <QWheelEvent>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
@@ -1803,4 +1810,329 @@ TEST_CASE("under IRC the glyph brush paints with the formatting a steps file's e
         CHECK(doc->layers()[i].cells == replayed.layers[i].cells);
     }
     CHECK(doc->active()->cells.at(2, 0).attrs == attr::Bold);
+}
+
+TEST_CASE("the Layers dock locks a layer and sets its mode", "[layers][dock]") {
+    MainWindow w;
+    Document* doc = w.document();
+    LayersDock* d = w.layersWidget();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    const LayerId top = doc->activeLayer();
+    CHECK(rowOf(d, top)->checkState(LayersDock::LockColumn) == Qt::Unchecked);
+
+    // Lock: one undo step, modified, and a glyph-brush press is declined with the reason
+    doc->undoStack()->setClean();
+    const int steps = doc->undoStack()->count();
+    rowOf(d, top)->setCheckState(LayersDock::LockColumn, Qt::Checked);
+    CHECK(doc->active()->props.locked);
+    CHECK(doc->undoStack()->count() == steps + 1);
+    CHECK(doc->isModified());
+    use(w, "glyph");
+    w.statusBar()->clearMessage();
+    drag(w.canvasView(), {{1, 1}, {3, 1}});
+    CHECK(doc->active()->cells.at(1, 1) == transparentCell());
+    CHECK(doc->active()->cells.at(2, 1) == transparentCell());
+    CHECK(w.statusBar()->currentMessage().contains(QStringLiteral("locked")));
+    doc->undoStack()->undo();
+    CHECK_FALSE(doc->active()->props.locked);
+    CHECK(rowOf(d, top)->checkState(LayersDock::LockColumn) == Qt::Unchecked);
+
+    // Mode, one fixture per mode: a cells layer over a Background
+    Cell back;
+    back.ch = U'B';
+    back.fg = Color::indexed(Red);
+    back.bg = Color::indexed(Blue);
+    Cell over;
+    over.ch = U'T';
+    over.fg = Color::indexed(Green);
+    over.bg = Color::indexed(Yellow);
+    const LayerId bgId = doc->layers()[0].props.id;
+    doc->setActiveLayer(bgId);
+    REQUIRE(doc->edit(CellEdit{{{0, 0, Cell{}, back}}}));
+    doc->setActiveLayer(top);
+    REQUIRE(doc->edit(CellEdit{{{0, 0, Cell{}, over}}}));
+    const auto pick = [&](LayerId id, LayerMode m) {
+        const int before = doc->undoStack()->count();
+        QMenu* menu = d->rowMenu(id);
+        REQUIRE(menu);
+        QAction* a = menu->findChild<QAction*>(QStringLiteral("layerMode%1").arg(int(m)));
+        REQUIRE(a);
+        if (!a->isEnabled()) {
+            delete menu;
+            return false;
+        }
+        a->trigger();
+        delete menu;
+        return doc->undoStack()->count() == before + 1;
+    };
+    CHECK(rowOf(d, top)->text(LayersDock::ModeColumn) == QStringLiteral("Norm"));
+    CHECK(pick(top, LayerMode::ColoursOnly));
+    CHECK(doc->active()->props.mode == LayerMode::ColoursOnly);
+    CHECK(rowOf(d, top)->text(LayersDock::ModeColumn) == QStringLiteral("Colour"));
+    CHECK(doc->canvas().at(0, 0).ch == U'B');
+    CHECK(doc->canvas().at(0, 0).fg == over.fg);
+    CHECK(doc->canvas().at(0, 0).bg == over.bg);
+    CHECK(pick(top, LayerMode::CharsOnly));
+    CHECK(doc->active()->props.mode == LayerMode::CharsOnly);
+    CHECK(doc->canvas().at(0, 0).ch == U'T');
+    CHECK(doc->canvas().at(0, 0).fg == back.fg);
+    CHECK(doc->canvas().at(0, 0).bg == back.bg);
+    CHECK(pick(top, LayerMode::Normal));
+    CHECK(doc->active()->props.mode == LayerMode::Normal);
+    CHECK(doc->canvas().at(0, 0).ch == U'T');
+    CHECK(doc->canvas().at(0, 0).fg == over.fg);
+    CHECK(doc->canvas().at(0, 0).bg == over.bg);
+
+    // a Pixels layer has no mode
+    act(w, QStringLiteral("newPixelLayer"))->trigger();
+    const LayerId pix = doc->activeLayer();
+    CHECK_FALSE(pick(pix, LayerMode::CharsOnly));
+    CHECK(doc->active()->props.mode == LayerMode::Normal);
+    CHECK(rowOf(d, pix)->text(LayersDock::ModeColumn).isEmpty());
+
+    // the menu's Lock item is the Lock box
+    QMenu* menu = d->rowMenu(top);
+    REQUIRE(menu);
+    menu->findChild<QAction*>(QStringLiteral("layerLock"))->trigger();
+    delete menu;
+    CHECK(layerById(doc, top).props.locked);
+    CHECK(rowOf(d, top)->checkState(LayersDock::LockColumn) == Qt::Checked);
+}
+
+// The drop itself is tested through moveRow, not through a real drag: in Qt 6
+// QDropEvent::source() reads QDragManager::self()->source(), so a synthesized
+// QDropEvent never passes DragTree::dropEvent's source check, and an offscreen
+// QDrag::exec needs private QWindowSystemInterface input. What stays untested
+// is the drop position (indexAt and dropIndicatorPosition()).
+TEST_CASE("dragging a Layers dock row moves the layer in one undo step", "[layers][dock]") {
+    MainWindow w;
+    Document* doc = w.document();
+    LayersDock* d = w.layersWidget();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    const LayerId bottom = doc->layers()[0].props.id;
+    const LayerId mid = doc->layers()[1].props.id;
+    const LayerId top = doc->layers()[2].props.id;
+    REQUIRE(doc->activeLayer() == top);
+    const int steps = doc->undoStack()->count();
+    d->moveRow(2, 0);  // the bottom row, dropped above the top row
+    CHECK(doc->layers()[0].props.id == mid);
+    CHECK(doc->layers()[1].props.id == top);
+    CHECK(doc->layers()[2].props.id == bottom);
+    CHECK(doc->activeLayer() == bottom);
+    CHECK(doc->undoStack()->count() == steps + 1);
+    CHECK(LayersDock::layerOf(d->tree()->topLevelItem(0)) == bottom);
+    doc->undoStack()->undo();
+    CHECK(doc->layers()[0].props.id == bottom);
+    CHECK(doc->layers()[1].props.id == mid);
+    CHECK(doc->layers()[2].props.id == top);
+    CHECK(doc->undoStack()->count() == steps + 1);  // the stack keeps the redo
+    CHECK(LayersDock::layerOf(d->tree()->topLevelItem(2)) == bottom);
+}
+
+TEST_CASE("a layer's lock and mode survive a save and reopen", "[layers][dock]") {
+    QTemporaryDir tmp;
+    const QString dir = tmp.filePath(QStringLiteral("piece"));
+    LayerId id = 0;
+    {
+        MainWindow w;
+        Document* doc = w.document();
+        id = doc->addLayer(LayerKind::Cells);
+        REQUIRE(doc->setLayerLocked(id, true));
+        REQUIRE(doc->setLayerMode(id, LayerMode::CharsOnly));
+        QString error;
+        REQUIRE(doc->saveProject(dir, FileForm::ProjectDirectory, &error));
+    }
+    MainWindow w;
+    QString error;
+    REQUIRE(w.openFile(dir, &error));
+    const Layer* l = w.document()->layers().find(id);
+    REQUIRE(l);
+    CHECK(l->props.locked);
+    CHECK(l->props.mode == LayerMode::CharsOnly);
+    const QTreeWidgetItem* row = nullptr;
+    for (int i = 0; i < w.layersWidget()->tree()->topLevelItemCount(); ++i)
+        if (LayersDock::layerOf(w.layersWidget()->tree()->topLevelItem(i)) == id)
+            row = w.layersWidget()->tree()->topLevelItem(i);
+    REQUIRE(row);
+    CHECK(row->checkState(LayersDock::LockColumn) == Qt::Checked);
+}
+
+TEST_CASE("a wheel over the Mode column does not change a layer mode", "[layers][dock]") {
+    MainWindow w;
+    w.resize(1024, 720);
+    REQUIRE(bwtest::showExposed(&w));
+    Document* doc = w.document();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    const LayerId id = doc->activeLayer();
+    const int steps = doc->undoStack()->count();
+    QTreeWidget* tree = w.layersWidget()->tree();
+    QTreeWidgetItem* row = rowOf(w.layersWidget(), id);
+    const QModelIndex cell = tree->indexFromItem(row, LayersDock::ModeColumn);
+    const QPointF at = tree->visualRect(cell).center();
+    for (QWidget* target : {tree->viewport(), static_cast<QWidget*>(tree)}) {
+        const QPointF local = target == tree->viewport() ? at : at + QPointF(tree->viewport()->pos());
+        QWheelEvent e(local, target->mapToGlobal(local), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false);
+        QApplication::sendEvent(target, &e);
+    }
+    CHECK(doc->active()->props.mode == LayerMode::Normal);
+    CHECK(doc->undoStack()->count() == steps);
+    CHECK(tree->findChildren<QComboBox*>().isEmpty());
+}
+
+TEST_CASE("the Layers dock's columns fit at the default window", "[layers][dock]") {
+    MainWindow w;
+    w.resize(1024, 720);  // the screenshot tutorial's window
+    REQUIRE(bwtest::showExposed(&w));
+    QApplication::processEvents();
+    QTreeWidget* tree = w.layersWidget()->tree();
+    const int end = tree->header()->sectionPosition(LayersDock::StyleColumn) +
+                    tree->header()->sectionSize(LayersDock::StyleColumn);
+    CHECK(end <= tree->viewport()->width());
+    CHECK(tree->header()->sectionSize(LayersDock::NameColumn) >= 70);
+}
+
+TEST_CASE("Ctrl+click sets the clone source with the active layer locked", "[layers]") {
+    MainWindow w;
+    Document* doc = w.document();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    REQUIRE(doc->setLayerLocked(doc->activeLayer(), true));
+    use(w, "clone");
+    auto* t = dynamic_cast<CloneTool*>(w.tools()->active());
+    REQUIRE(t);
+    CanvasView* v = w.canvasView();
+    const QPointF at = pixel(v, 3, 2);
+    QMouseEvent press(QEvent::MouseButtonPress, at, v->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
+                      Qt::ControlModifier);
+    QApplication::sendEvent(v, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, at, v->mapToGlobal(at), Qt::LeftButton, Qt::NoButton,
+                        Qt::ControlModifier);
+    QApplication::sendEvent(v, &release);
+    CHECK(t->source().source == std::pair{3, 1});
+}
+
+static const QPointingDevice* stylus() {
+    static const QPointingDevice dev(QStringLiteral("test stylus"), 4243, QInputDevice::DeviceType::Stylus,
+                                     QPointingDevice::PointerType::Pen,
+                                     QInputDevice::Capability::Position | QInputDevice::Capability::Pressure, 1, 3);
+    return &dev;
+}
+
+TEST_CASE("a stylus press on a locked layer says the layer is locked", "[layers]") {
+    MainWindow w;
+    Document* doc = w.document();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    REQUIRE(doc->setLayerLocked(doc->activeLayer(), true));
+    use(w, "glyph");
+    w.statusBar()->clearMessage();
+    CanvasView* v = w.canvasView();
+    const QPointF at = pixel(v, 2, 4);
+    for (const QEvent::Type type : {QEvent::TabletPress, QEvent::TabletRelease}) {
+        QTabletEvent e(type, stylus(), at, v->mapToGlobal(at), 0.5, 0, 0, 0, 0, 0, Qt::NoModifier, Qt::LeftButton,
+                       type == QEvent::TabletRelease ? Qt::NoButton : Qt::LeftButton);
+        QApplication::sendEvent(v, &e);
+    }
+    CHECK(w.statusBar()->currentMessage().contains(QStringLiteral("locked")));
+    CHECK(doc->active()->cells.at(2, 2) == transparentCell());
+}
+
+namespace {
+// What QWidgetWindow::handleContextMenuEvent sends the focus widget for the Menu key.
+QMenu* menuKey(QTreeWidget* tree) {
+    tree->setFocus(Qt::OtherFocusReason);
+    const QPoint pos = tree->inputMethodQuery(Qt::ImCursorRectangle).toRect().center();
+    QContextMenuEvent e(QContextMenuEvent::Keyboard, pos, tree->mapToGlobal(pos));
+    QApplication::sendEvent(tree, &e);
+    return qobject_cast<QMenu*>(QApplication::activePopupWidget());
+}
+} // namespace
+
+TEST_CASE("the Menu key opens the current row's menu", "[layers][dock]") {
+    MainWindow w;
+    w.resize(1024, 720);
+    REQUIRE(bwtest::showExposed(&w));
+    Document* doc = w.document();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    doc->setActiveLayer(doc->layers()[1].props.id);
+    QMenu* menu = menuKey(w.layersWidget()->tree());
+    REQUIRE(menu);
+    menu->findChild<QAction*>(QStringLiteral("layerLock"))->trigger();
+    menu->close();
+    CHECK(doc->layers()[1].props.locked);
+    CHECK_FALSE(doc->layers()[0].props.locked);
+}
+
+TEST_CASE("the Menu key on the bottom row opens its menu", "[layers][dock]") {
+    MainWindow w;
+    w.resize(1024, 720);
+    REQUIRE(bwtest::showExposed(&w));
+    Document* doc = w.document();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    doc->setActiveLayer(doc->layers()[0].props.id);
+    QMenu* menu = menuKey(w.layersWidget()->tree());
+    REQUIRE(menu);
+    menu->close();
+}
+
+TEST_CASE("a right-click opens the menu of the row under the pointer", "[layers][dock]") {
+    MainWindow w;
+    w.resize(1024, 720);
+    REQUIRE(bwtest::showExposed(&w));
+    Document* doc = w.document();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    act(w, QStringLiteral("newCellsLayer"))->trigger();
+    const LayerId mid = doc->layers()[1].props.id;
+    REQUIRE(doc->activeLayer() != mid);
+    QTreeWidget* tree = w.layersWidget()->tree();
+    const QPoint at = tree->visualItemRect(rowOf(w.layersWidget(), mid)).center();
+    QContextMenuEvent e(QContextMenuEvent::Mouse, at, tree->viewport()->mapToGlobal(at));
+    QApplication::sendEvent(tree->viewport(), &e);
+    auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    REQUIRE(menu);
+    menu->findChild<QAction*>(QStringLiteral("layerLock"))->trigger();
+    menu->close();
+    CHECK(layerById(doc, mid).props.locked);
+    CHECK_FALSE(doc->layers()[0].props.locked);
+    CHECK_FALSE(doc->layers()[2].props.locked);
+}
+
+TEST_CASE("the Layers dock's short headers have spoken names", "[layers][dock]") {
+    MainWindow w;
+    QTreeWidget* tree = w.layersWidget()->tree();
+    QAccessibleInterface* acc = QAccessible::queryAccessibleInterface(tree);
+    REQUIRE(acc);
+    CHECK(acc->child(LayersDock::LockColumn)->text(QAccessible::Name) == QStringLiteral("Lock"));
+    CHECK(acc->child(LayersDock::AlphaLockColumn)->text(QAccessible::Name) == QStringLiteral("Alpha Lock"));
+    CHECK(acc->child(LayersDock::ModeColumn)->text(QAccessible::Name) == QStringLiteral("Mode"));
+    CHECK(acc->child(LayersDock::StyleColumn)->text(QAccessible::Name) == QStringLiteral("Style"));
+    CHECK(acc->child(LayersDock::LockColumn)->text(QAccessible::Description) ==
+          tree->headerItem()->toolTip(LayersDock::LockColumn));
+    CHECK_FALSE(tree->headerItem()->toolTip(LayersDock::NameColumn).isEmpty());
+}
+
+TEST_CASE("the Layers dock's Mode and lock cells have spoken names", "[layers][dock]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const LayerId id = doc->addLayer(LayerKind::Cells);
+    REQUIRE(doc->setLayerMode(id, LayerMode::CharsOnly));
+    QTreeWidget* tree = w.layersWidget()->tree();
+    QTreeWidgetItem* row = rowOf(w.layersWidget(), id);
+    REQUIRE(row);
+    QAccessibleInterface* acc = QAccessible::queryAccessibleInterface(tree);
+    REQUIRE(acc);
+    QAccessibleTableInterface* table = acc->tableInterface();
+    REQUIRE(table);
+    const int r = tree->indexOfTopLevelItem(row);
+    QAccessibleInterface* mode = table->cellAt(r, LayersDock::ModeColumn);
+    REQUIRE(mode);
+    CHECK(mode->text(QAccessible::Name) == QStringLiteral("Mode: Chars only"));
+    CHECK(mode->text(QAccessible::Description) == row->toolTip(LayersDock::ModeColumn));
+    QAccessibleInterface* lock = table->cellAt(r, LayersDock::LockColumn);
+    REQUIRE(lock);
+    CHECK(lock->text(QAccessible::Name) == QStringLiteral("Lock"));
+    QAccessibleInterface* alpha = table->cellAt(r, LayersDock::AlphaLockColumn);
+    REQUIRE(alpha);
+    CHECK(alpha->text(QAccessible::Name) == QStringLiteral("Alpha lock"));
 }

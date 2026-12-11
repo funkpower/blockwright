@@ -7,6 +7,11 @@
 #include "row_tree.h"
 
 #include <QAction>
+#include <QActionGroup>
+#include <QContextMenuEvent>
+#include <QCursor>
+#include <QMenu>
+#include <QDropEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -16,6 +21,10 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
+#include <utility>
 
 namespace bw {
 
@@ -60,12 +69,114 @@ QString effectsLabel(const TextStyle& style) {
     return on.isEmpty() ? LayersDock::tr("every effect off") : on.join(QStringLiteral(", "));
 }
 
+// A tree whose rows can be dragged, but whose drop is not performed by Qt:
+// the dock asks the document to move the layer and the rows follow.
+class DragTree : public RowTree {
+public:
+    DragTree(int rows, std::function<void(int, int)> drop, std::function<void(QTreeWidgetItem*, const QPoint&)> menu)
+        : RowTree(rows), drop_(std::move(drop)), menu_(std::move(menu)) {}
+
+protected:
+    // The row menu. A right-click arrives from the viewport in its
+    // coordinates; the Menu key arrives at the tree itself with a position in
+    // the tree's coordinates (QWidgetWindow takes it from the focus widget's
+    // ImCursorRectangle), so for the keyboard the row is the current one.
+    void contextMenuEvent(QContextMenuEvent* e) override {
+        QTreeWidgetItem* item = e->reason() == QContextMenuEvent::Keyboard ? currentItem() : itemAt(e->pos());
+        if (!item) {
+            e->ignore();
+            return;
+        }
+        e->accept();
+        menu_(item, e->globalPos());
+    }
+
+    void dropEvent(QDropEvent* e) override {
+        const QList<QTreeWidgetItem*> held = selectedItems();
+        if (held.isEmpty() || e->source() != this) {
+            e->ignore();
+            return;
+        }
+        const int from = indexOfTopLevelItem(held.first());
+        const QModelIndex at = indexAt(e->position().toPoint());
+        int before = topLevelItemCount();
+        if (at.isValid())
+            before = at.row() + (dropIndicatorPosition() == BelowItem ? 1 : 0);
+        // Never the base dropEvent: drop_ moves the layer and the dock rebuilds
+        // every row from the document inside this call, so Qt must not touch
+        // the rows afterwards. IgnoreAction keeps QDrag from removing the source.
+        e->setDropAction(Qt::IgnoreAction);
+        e->accept();
+        stopAutoScroll();
+        viewport()->update();
+        drop_(from, before);
+    }
+
+private:
+    std::function<void(int, int)> drop_;
+    std::function<void(QTreeWidgetItem*, const QPoint&)> menu_;
+};
+
+QString modeLabel(LayerMode mode) {
+    switch (mode) {
+    case LayerMode::Normal: return LayersDock::tr("Normal");
+    case LayerMode::CharsOnly: return LayersDock::tr("Chars only");
+    case LayerMode::ColoursOnly: return LayersDock::tr("Colours only");
+    }
+    return {};
+}
+
+// The Mode cell's text, short so the name keeps its room.
+QString modeCell(LayerMode mode) {
+    switch (mode) {
+    case LayerMode::Normal: return LayersDock::tr("Norm");
+    case LayerMode::CharsOnly: return LayersDock::tr("Chars");
+    case LayerMode::ColoursOnly: return LayersDock::tr("Colour");
+    }
+    return {};
+}
+
+// A screen reader's description of each column of a row or of the header is
+// what its tooltip says.
+void describeByToolTips(QTreeWidgetItem* item) {
+    for (int c = 0; c < item->columnCount(); ++c)
+        item->setData(c, Qt::AccessibleDescriptionRole, item->toolTip(c));
+}
+
+constexpr LayerMode kModes[] = {LayerMode::Normal, LayerMode::CharsOnly, LayerMode::ColoursOnly};
+
 } // namespace
 
-LayersDock::LayersDock(Document* doc, QWidget* parent) : QWidget(parent), doc_(doc), tree_(new RowTree(6)) {
+LayersDock::LayersDock(Document* doc, QWidget* parent)
+    : QWidget(parent), doc_(doc), tree_(new DragTree(
+          6, [this](int from, int before) { moveRow(from, before); },
+          [this](QTreeWidgetItem* item, const QPoint& global) {
+              if (QMenu* m = rowMenu(layerOf(item)))
+                  m->popup(global);
+          })) {
     tree_->setObjectName(QStringLiteral("layerList"));
-    tree_->setColumnCount(4);
-    tree_->setHeaderLabels({tr("Layer"), tr("Alpha Lock"), tr("Kind"), tr("Style")});
+    tree_->setColumnCount(6);
+    tree_->setHeaderLabels({tr("Layer"), tr("L"), tr("A"), tr("M"), tr("Kind"), tr("fx")});
+    tree_->header()->setMinimumSectionSize(20);
+    // What a screen reader says for each header: the short labels are for the eye.
+    const std::pair<int, QString> spoken[] = {{LockColumn, tr("Lock")},
+                                              {AlphaLockColumn, tr("Alpha Lock")},
+                                              {ModeColumn, tr("Mode")},
+                                              {StyleColumn, tr("Style")}};
+    for (const auto& [column, name] : spoken)
+        tree_->headerItem()->setData(column, Qt::AccessibleTextRole, name);
+    tree_->headerItem()->setToolTip(NameColumn, tr("Layer: its box shows or hides it; double-click its name to rename it"));
+    tree_->headerItem()->setToolTip(KindColumn, tr("Kind of layer"));
+    tree_->headerItem()->setToolTip(StyleColumn, tr("Layer style: double-click a cell to edit it"));
+    tree_->headerItem()->setToolTip(LockColumn, tr("Lock: no tool edits the layer"));
+    tree_->headerItem()->setToolTip(AlphaLockColumn, tr("Alpha lock: the tools paint only the layer's opaque cells or pixels"));
+    tree_->headerItem()->setToolTip(ModeColumn, tr("Mode: Normal, Chars only or Colours only; right-click a row, or double-click a cell here, to change it"));
+    describeByToolTips(tree_->headerItem());
+    tree_->setDragEnabled(true);
+    tree_->setAcceptDrops(true);
+    tree_->setDragDropMode(QAbstractItemView::InternalMove);
+    tree_->setDropIndicatorShown(true);
+    tree_->setItemDelegateForColumn(ModeColumn, new NoEditor(tree_));
     tree_->setItemDelegateForColumn(StyleColumn, new NoEditor(tree_));
     tree_->setRootIsDecorated(false);
     tree_->setUniformRowHeights(true);
@@ -74,7 +185,9 @@ LayersDock::LayersDock(Document* doc, QWidget* parent) : QWidget(parent), doc_(d
     tree_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     tree_->header()->setStretchLastSection(false);
     tree_->header()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
+    tree_->header()->setSectionResizeMode(LockColumn, QHeaderView::ResizeToContents);
     tree_->header()->setSectionResizeMode(AlphaLockColumn, QHeaderView::ResizeToContents);
+    tree_->header()->setSectionResizeMode(ModeColumn, QHeaderView::ResizeToContents);
     tree_->header()->setSectionResizeMode(KindColumn, QHeaderView::ResizeToContents);
     tree_->header()->setSectionResizeMode(StyleColumn, QHeaderView::ResizeToContents);
     tree_->setToolTip(tr("The layers, top first. The current row is the layer the tools edit; "
@@ -146,6 +259,11 @@ LayersDock::LayersDock(Document* doc, QWidget* parent) : QWidget(parent), doc_(d
     connect(tree_, &QTreeWidget::itemChanged, this, &LayersDock::itemChanged);
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
         const LayerId id = layerOf(item);
+        if (column == ModeColumn) {
+            if (QMenu* m = rowMenu(id))
+                m->popup(QCursor::pos());
+            return;
+        }
         if (column != StyleColumn)
             return;
         if (const Layer* l = doc_->layers().find(id); l && canHoldStyle(*l))
@@ -188,7 +306,8 @@ void LayersDock::sync() {
         tree_->clear();
         for (std::size_t row = 0; row < n; ++row) {
             auto* item = new QTreeWidgetItem(tree_);
-            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsUserCheckable);
+            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable | Qt::ItemIsUserCheckable |
+                           Qt::ItemIsDragEnabled);
         }
     }
     for (std::size_t row = 0; row < n; ++row) {
@@ -205,7 +324,20 @@ void LayersDock::fill(QTreeWidgetItem* item, const Layer& layer) {
     item->setData(NameColumn, kIdRole, QVariant::fromValue<LayerId>(p.id));
     item->setText(NameColumn, QString::fromStdString(p.name));
     item->setCheckState(NameColumn, checkState(p.visible));
+    item->setCheckState(LockColumn, checkState(p.locked));
     item->setCheckState(AlphaLockColumn, checkState(p.alphaLocked));
+    item->setText(ModeColumn, p.kind == LayerKind::Pixels ? QString() : modeCell(p.mode));
+    item->setData(ModeColumn, Qt::AccessibleTextRole,
+                  p.kind == LayerKind::Pixels ? tr("No mode") : tr("Mode: %1").arg(modeLabel(p.mode)));
+    // The boxes' state is their check state; the name says which box it is.
+    item->setData(LockColumn, Qt::AccessibleTextRole, tr("Lock"));
+    item->setData(AlphaLockColumn, Qt::AccessibleTextRole, tr("Alpha lock"));
+    item->setToolTip(ModeColumn, p.kind == LayerKind::Pixels
+                                     ? tr("A Pixels layer has no mode")
+                                     : tr("Mode: Normal draws the layer's cells; Chars only takes its glyphs and keeps "
+                                          "the colours below; Colours only takes its colours and keeps the glyphs "
+                                          "below. Right-click the row or double-click here to change it"));
+    item->setToolTip(LockColumn, tr("Lock: no tool edits the layer"));
     item->setText(KindColumn, kindLabel(p.kind));
     item->setToolTip(KindColumn, kindToolTip(p.kind));
     item->setText(StyleColumn, p.style ? QStringLiteral("fx") : QString());
@@ -216,6 +348,45 @@ void LayersDock::fill(QTreeWidgetItem* item, const Layer& layer) {
     item->setToolTip(AlphaLockColumn, p.kind == LayerKind::Pixels
                                           ? tr("Alpha lock: the tools paint only the layer's opaque pixels")
                                           : tr("Alpha lock: the tools paint only the layer's opaque cells"));
+    describeByToolTips(item);
+}
+
+void LayersDock::moveRow(int from, int before) {
+    const LayerStack& stack = doc_->layers();
+    const int n = int(stack.size());
+    if (from < 0 || from >= n)
+        return;
+    before = std::clamp(before, 0, n);
+    const int to = before > from ? before - 1 : before;  // the row the layer ends on
+    const LayerId id = stack[std::size_t(n - 1 - from)].props.id;
+    if (id != doc_->activeLayer())
+        doc_->setActiveLayer(id);
+    doc_->moveLayer(id, std::size_t(n - 1 - to));
+}
+
+QMenu* LayersDock::rowMenu(LayerId id) {
+    const Layer* layer = doc_->layers().find(id);
+    if (!layer)
+        return nullptr;
+    auto* menu = new QMenu(tree_);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    auto* lock = menu->addAction(tr("&Lock"));
+    lock->setObjectName(QStringLiteral("layerLock"));
+    lock->setCheckable(true);
+    lock->setChecked(layer->props.locked);
+    connect(lock, &QAction::triggered, this, [this, id](bool on) { doc_->setLayerLocked(id, on); });
+    menu->addSeparator();
+    auto* group = new QActionGroup(menu);
+    for (const LayerMode m : kModes) {
+        auto* a = menu->addAction(tr("Mode: %1").arg(modeLabel(m)));
+        a->setObjectName(QStringLiteral("layerMode%1").arg(int(m)));
+        a->setCheckable(true);
+        a->setChecked(layer->props.mode == m);
+        a->setEnabled(layer->props.kind != LayerKind::Pixels);
+        group->addAction(a);
+        connect(a, &QAction::triggered, this, [this, id, m] { doc_->setLayerMode(id, m); });
+    }
+    return menu;
 }
 
 void LayersDock::updateActions() {
@@ -238,6 +409,8 @@ void LayersDock::itemChanged(QTreeWidgetItem* item, int column) {
             doc_->setLayerVisible(id, visible);
         else if (item->text(NameColumn) != QString::fromStdString(layer->props.name))
             doc_->renameLayer(id, item->text(NameColumn));
+    } else if (column == LockColumn) {
+        doc_->setLayerLocked(id, item->checkState(LockColumn) == Qt::Checked);
     } else if (column == AlphaLockColumn) {
         doc_->setLayerAlphaLocked(id, item->checkState(AlphaLockColumn) == Qt::Checked);
     }

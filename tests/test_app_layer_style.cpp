@@ -670,7 +670,7 @@ TEST_CASE("the Layers dock shows a layer's style and a double-click there opens 
     auto* dock = w.findChild<LayersDock*>();
     REQUIRE(dock);
     QTreeWidget* tree = dock->tree();
-    REQUIRE(tree->columnCount() == 4);
+    REQUIRE(tree->columnCount() == 6);
     QTreeWidgetItem* row = tree->topLevelItem(0);
     REQUIRE(LayersDock::layerOf(row) == id);
     CHECK(row->text(LayersDock::StyleColumn).isEmpty());

@@ -465,6 +465,8 @@ public:
     bool renameLayer(LayerId id, const QString& name);
     bool setLayerVisible(LayerId id, bool visible);
     bool setLayerAlphaLocked(LayerId id, bool on);
+    bool setLayerLocked(LayerId id, bool on);
+    bool setLayerMode(LayerId id, LayerMode mode);
 
     // ---- generator layers (PLAN §7) ----------------------------------------
 

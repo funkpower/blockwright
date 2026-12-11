@@ -1604,6 +1604,9 @@ bool CanvasView::stylusEvent(QTabletEvent* e) {
             beginLayerMove(p);
             taken = true;
             setDrag(Pointer::Stylus);
+        } else if (tool_ && tool_->paints(te) && doc_->active() && doc_->active()->props.locked) {
+            notify(tr("The layer is locked"));
+            taken = true;
         } else if (tool_ && tool_->mousePress(te)) {
             taken = true;
             setDrag(Pointer::Stylus);
@@ -1671,7 +1674,12 @@ void CanvasView::mousePressEvent(QMouseEvent* e) {
         setDrag(pointerOf(e));
         return;
     }
-    if (tool_ && tool_->mousePress(toolEvent(*this, e))) {
+    const ToolEvent te = toolEvent(*this, e);
+    if (tool_ && tool_->paints(te) && doc_->active() && doc_->active()->props.locked) {
+        notify(tr("The layer is locked"));
+        return;
+    }
+    if (tool_ && tool_->mousePress(te)) {
         setDrag(pointerOf(e));
         setFocus(Qt::MouseFocusReason);
         return;

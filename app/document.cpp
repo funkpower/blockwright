@@ -1556,6 +1556,24 @@ bool Document::setLayerAlphaLocked(LayerId id, bool on) {
     return setLayerProperties(id, p, on ? tr("Alpha Lock On") : tr("Alpha Lock Off"));
 }
 
+bool Document::setLayerLocked(LayerId id, bool on) {
+    const Layer* l = stack_.find(id);
+    if (!l)
+        return false;
+    LayerProperties p = l->props;
+    p.locked = on;
+    return setLayerProperties(id, p, on ? tr("Lock Layer") : tr("Unlock Layer"));
+}
+
+bool Document::setLayerMode(LayerId id, LayerMode mode) {
+    const Layer* l = stack_.find(id);
+    if (!l || l->props.kind == LayerKind::Pixels)
+        return false;
+    LayerProperties p = l->props;
+    p.mode = mode;
+    return setLayerProperties(id, p, tr("Layer Mode"));
+}
+
 void Document::resetLayers(LayerStack stack) {
     stack_ = std::move(stack);
     active_ = stack_.empty() ? 0 : stack_[0].props.id;

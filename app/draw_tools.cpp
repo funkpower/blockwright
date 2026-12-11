@@ -856,11 +856,15 @@ std::optional<QPoint> CloneTool::mark() const {
     return QPoint(clone_.source->first, clone_.source->second);
 }
 
+bool CloneTool::isSourcePress(const ToolEvent& e) const {
+    return !dragging() && view() && (e.modifiers & Qt::ControlModifier) &&
+           (e.button == Qt::LeftButton || e.button == Qt::RightButton);
+}
+
 bool CloneTool::mousePress(const ToolEvent& e) {
     // Ctrl+click sets the source; it takes the press so it doesn't move the
     // cell cursor, and starts no drag.
-    if (!dragging() && view() && (e.modifiers & Qt::ControlModifier) &&
-        (e.button == Qt::LeftButton || e.button == Qt::RightButton)) {
+    if (isSourcePress(e)) {
         setSource(e.cell);
         return true;
     }
