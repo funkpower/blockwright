@@ -26,6 +26,7 @@
 #include <QMouseEvent>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QStatusBar>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QStyle>
@@ -132,10 +133,40 @@ void MainWindow::createDocks() {
     addGenerator->setStatusTip(tr("Add a Generator layer above the active layer from a directory holding a "
                                   "generator.json, and run its program once"));
     addGenerator->setToolTip(addGenerator->statusTip());
+    // Duplicate Layer: a copy of the active layer just above it (PLAN §5).
+    QAction* duplicate =
+        layerMenu_->addAction(tr("D&uplicate Layer"), this, [this] { doc_.duplicateLayer(doc_.activeLayer()); });
+    duplicate->setObjectName(QStringLiteral("duplicateLayer"));
+    duplicate->setStatusTip(tr("Add a copy of the active layer just above it"));
+    duplicate->setToolTip(duplicate->statusTip());
     layerMenu_->addAction(layers_->deleteAction());
     layerMenu_->addSeparator();
     layerMenu_->addAction(layers_->raiseAction());
     layerMenu_->addAction(layers_->lowerAction());
+    // Merge Down: the active layer merged into the one under it (PLAN §5).
+    // Enabled by the layers' kinds, visibility, locks and modes; a merge
+    // its cells refuse says why in the status bar.
+    QAction* merge = layerMenu_->addAction(tr("&Merge Down"), this, [this] {
+        QString why;
+        if (!doc_.mergeDown(doc_.activeLayer(), &why) && !why.isEmpty())
+            statusBar()->showMessage(tr("Nothing merged: %1").arg(why), 5000);
+    });
+    merge->setObjectName(QStringLiteral("mergeDown"));
+    merge->setStatusTip(tr("Merge the active layer into the layer under it, keeping what the two show"));
+    merge->setToolTip(merge->statusTip());
+    const auto layerOps = [this, duplicate, merge] {
+        const LayerId id = doc_.activeLayer();
+        duplicate->setEnabled(doc_.canDuplicate(id));
+        const std::optional<QString> problem = doc_.mergeDownProblem(id, false);
+        merge->setEnabled(!problem);
+        merge->setStatusTip(problem ? *problem
+                                    : tr("Merge the active layer into the layer under it, keeping what the two show"));
+        merge->setToolTip(merge->statusTip());
+    };
+    connect(&doc_, &Document::layersChanged, merge, layerOps);
+    connect(&doc_, &Document::activeLayerChanged, merge, layerOps);
+    connect(&doc_, &Document::reset, merge, layerOps);
+    layerOps();
     // Layer Style…: the style dialog for a cells, pixels or live text layer
     // (PLAN §15). Bake: a live text layer's cells kept, its source dropped,
     // or a styled layer's styled cells kept, its style dropped; one undo step.

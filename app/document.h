@@ -460,6 +460,31 @@ public:
     bool bakeLayer(LayerId id);
     // Whether bakeLayer bakes the layer.
     static bool canBake(const Layer* layer);
+    // Layer > Duplicate Layer (PLAN §5): a copy of the layer with every
+    // property but its id, named "<name> copy" ("<name> copy 2"… when that is
+    // taken), just above it and made active; a generator layer's copy gets a
+    // copy of its scripts/<id>/ files under its own id. One undo step,
+    // "Duplicate Layer"; undo takes the copy (and those files) away and makes
+    // the layer that was active active again. Returns the copy's id, or 0
+    // and nothing pushed when canDuplicate is false.
+    LayerId duplicateLayer(LayerId id);
+    // Whether duplicateLayer copies the layer: the stack holds it, and a
+    // project could hold the copy too (project::kMaxLayers layers,
+    // project::kMaxTotalCells cells; a generator's copy needs a free id).
+    bool canDuplicate(LayerId id) const;
+    // Layer > Merge Down (PLAN §5): the layer merged into the one just under
+    // it (mergeLayers, merge.h, with the document's iCE setting), which
+    // stays, keeps its properties and becomes active; the layer goes. One
+    // undo step, "Merge Down", whose undo puts both layers back exactly and
+    // makes the layer that was active active again. False, with nothing
+    // pushed and `why` set when given, when mergeDownProblem says why.
+    bool mergeDown(LayerId id, QString* why = nullptr);
+    // Why mergeDown refuses the layer, as the status bar says it, or nothing
+    // when it merges. With `cells` false only what the Layer menu's item
+    // reads (the layers, their kinds, visibility, locks and modes) is
+    // checked, not their cells, their size or the composite the merge
+    // would leave (mergeKeepsPicture, merge.h).
+    std::optional<QString> mergeDownProblem(LayerId id, bool cells = true) const;
     // Deletes the layer; the one below it (or, for the bottom one, the new
     // bottom) becomes active if it was. The last layer can't be deleted.
     bool removeLayer(LayerId id);
@@ -676,6 +701,7 @@ private:
     friend class LayerEditCommand;
     friend class LayerStackCommand;
     friend class LayerPropsCommand;
+    friend class MergeDownCommand;
     friend class SnapshotCommand;
     friend class IrcBudgetCommand;
     friend class TargetCommand;
@@ -695,6 +721,11 @@ private:
     bool fontCountAllowed(const FaceRef& face, const Layer* replaced);
     // `pattern` ("Layer %1") with the first number no layer's name takes.
     std::string freeLayerName(const QString& pattern) const;
+    // mergeDownProblem, and with `cells` the merged layer in `out` (when
+    // given) when there is none.
+    std::optional<QString> checkMergeDown(LayerId id, bool cells, Layer* out) const;
+    // "<name> copy", or "<name> copy N" (the lowest N from 2 free).
+    std::string copyLayerName(const std::string& name) const;
     void applyIrcBudget(const project::IrcBudget& budget);
     void applyPalette(const std::optional<Palette>& palette);
     void applyTarget(Target target);

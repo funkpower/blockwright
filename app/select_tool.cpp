@@ -4,12 +4,17 @@
 #include "document.h"
 
 #include "blockwright/ansi.h"
+#include "blockwright/clip_text.h"
 #include "blockwright/brushes/drawing.h"
 #include "blockwright/canvas_renderer.h"
 #include "blockwright/render.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QPainter>
+#include <QUuid>
 
 #include <algorithm>
 #include <cmath>
@@ -19,7 +24,28 @@
 
 namespace bw {
 
-SelectTool::SelectTool(QObject* parent) : Tool(QStringLiteral("select"), tr("&Select"), parent) {}
+namespace {
+
+QClipboard* systemClipboard() {
+    return qobject_cast<QGuiApplication*>(QCoreApplication::instance()) ? QGuiApplication::clipboard() : nullptr;
+}
+
+bool holdsText(const QClipboard* clip) {
+    const QMimeData* mime = clip ? clip->mimeData() : nullptr;
+    return mime && (mime->hasText() || mime->hasFormat(QLatin1String(clip::kIrcMime)));
+}
+
+} // namespace
+
+SelectTool::SelectTool(QObject* parent) : Tool(QStringLiteral("select"), tr("&Select"), parent) {
+    if (QClipboard* clip = systemClipboard()) {
+        systemText_ = holdsText(clip);
+        connect(clip, &QClipboard::dataChanged, this, [this, clip] {
+            systemText_ = holdsText(clip);
+            emit changed();
+        });
+    }
+}
 
 const Canvas& SelectTool::canvas() const { return view()->document()->layerCanvas(); }
 
@@ -243,7 +269,40 @@ void SelectTool::copy() {
         clipboard_ = copied(selection());
     else
         return;
+    toSystemClipboard(clipboard_);
     emit changed();
+}
+
+void SelectTool::toSystemClipboard(const CellBlock& block) {
+    QClipboard* clip = systemClipboard();
+    if (!clip || !view())
+        return;
+    const Document* doc = view()->document();
+    const bool ice = doc->ansi().ice;
+    auto* mime = new QMimeData;
+    mime->setText(QString::fromStdString(clip::plainText(block, ice)));
+    mime->setData(QLatin1String(clip::kIrcMime),
+                  QByteArray::fromStdString(clip::ircText(block, ice, doc->target(), doc->sentIrcColours())));
+    mime->setData(QLatin1String(clip::kAnsiMime), QByteArray::fromStdString(clip::ansiText(block, ice)));
+    copyMark_ = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    mime->setData(QLatin1String(clip::kCopyMime), copyMark_);
+    clip->setMimeData(mime);
+}
+
+std::optional<CellBlock> SelectTool::fromSystemClipboard(std::vector<std::string>* cuts) const {
+    const QClipboard* clip = systemClipboard();
+    const QMimeData* mime = clip ? clip->mimeData() : nullptr;
+    if (!mime || !view())
+        return std::nullopt;
+    if (!copyMark_.isEmpty() && mime->data(QLatin1String(clip::kCopyMime)) == copyMark_)
+        return std::nullopt;
+    const Pen& pen = view()->pen();
+    // another Blockwright's copy: its IRC text keeps the colours
+    if (mime->hasFormat(QLatin1String(clip::kIrcMime)))
+        return clip::readText(mime->data(QLatin1String(clip::kIrcMime)).toStdString(), pen, clip::TextKind::Irc, cuts);
+    if (mime->hasText())
+        return clip::readText(mime->text().toStdString(), pen, std::nullopt, cuts);
+    return std::nullopt;
 }
 
 // A cut or a clear that would edit the layer (a lifted float's source, the
@@ -283,10 +342,24 @@ void SelectTool::clear() {
 }
 
 void SelectTool::paste() {
-    if (!view() || clipboard_.empty())
+    if (!view())
+        return;
+    std::vector<std::string> cuts;
+    const std::optional<CellBlock> text = fromSystemClipboard(&cuts);
+    QStringList cutNotes;
+    for (const std::string& note : cuts)
+        cutNotes << QString::fromStdString(note);
+    if (text && text->empty()) {
+        view()->notify(cutNotes.isEmpty() ? tr("Nothing to paste: the clipboard's text is blank")
+                                          : tr("Nothing to paste: %1").arg(cutNotes.join(QStringLiteral("; "))));
+        return;
+    }
+    const CellBlock& block = text ? *text : clipboard_;
+    if (block.empty())
         return;
     const Cursor c = view()->cellCursor();
-    floatBlock(clipboard_, {c.x, c.y});
+    if (floatBlock(block, {c.x, c.y}) && !cutNotes.isEmpty())
+        view()->notify(tr("Pasted with the text cut: %1").arg(cutNotes.join(QStringLiteral("; "))));
 }
 
 bool SelectTool::floatBlock(const CellBlock& block, QPoint cell, std::optional<PasteMode> mode,

@@ -24,6 +24,7 @@ add_library(blockwright_core STATIC
   src/brushes/texture.cpp
   src/brushes/spray.cpp
   src/canvas.cpp
+  src/clip_text.cpp
   src/cp437.cpp
   src/edit.cpp
   src/face.cpp
@@ -48,6 +49,7 @@ add_library(blockwright_core STATIC
   src/irc_read.cpp
   src/irc_view.cpp
   src/layer.cpp
+  src/merge.cpp
   src/library.cpp
   src/links.cpp
   src/lint.cpp
