@@ -191,6 +191,7 @@ void saveFormOptions(const FormOptions& f) {
 const QString kPenForegroundKey = QStringLiteral("pen/foreground");
 const QString kPenBackgroundKey = QStringLiteral("pen/background");
 const QString kGlyphSetKey = QStringLiteral("glyphSet/index");
+const QString kZoomKey = QStringLiteral("view/zoom");
 
 QVariant colourSetting(const Color& c) {
     if (c.isIndexed())
@@ -231,6 +232,12 @@ int savedGlyphSet() {
     return ok && set >= 0 && set < kGlyphSetCount ? set : kDefaultGlyphSet;
 }
 
+int savedZoom() {
+    bool ok = false;
+    const int z = appSettings()->value(kZoomKey).toString().toInt(&ok);
+    return ok ? std::clamp(z, CanvasView::kMinZoom, CanvasView::kMaxZoom) : CanvasView::kMinZoom;
+}
+
 // Saves the painter's state and puts it back, even when drawing throws.
 class SavedPainter {
 public:
@@ -255,7 +262,7 @@ Pen typingPen(const Document& doc, Pen pen) {
 } // namespace
 
 CanvasView::CanvasView(Document* doc, CanvasRenderer* renderer, QWidget* parent)
-    : QWidget(parent), doc_(doc), renderer_(renderer), pen_(savedPen()), glyphSet_(savedGlyphSet()) {
+    : QWidget(parent), doc_(doc), renderer_(renderer), zoom_(savedZoom()), pen_(savedPen()), glyphSet_(savedGlyphSet()) {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
     // A quarter strength is one rung a pass on the ramp shade brush; a
@@ -477,33 +484,39 @@ void CanvasView::setGlyphSet(int set) {
     emit glyphSetChanged(glyphSet_);
 }
 
-void CanvasView::setZoom(int zoom) {
+void CanvasView::setZoom(int zoom, std::optional<QPoint> anchor) {
     zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
     if (zoom == zoom_)
         return;
-    // The cell under the view's centre stays there, and a cell cursor that was
-    // in view stays in view (#723): the scroll offsets are pixels of the old size.
+    // The cell under the anchor (the view's centre without one) stays there,
+    // and without an anchor a cell cursor that was in view stays in view
+    // (#723): the scroll offsets are pixels of the old size.
     auto* area = qobject_cast<QAbstractScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr);
     QPointF centre;
+    QPoint held;
     bool cursorWasShown = false;
     if (area) {
         const QRect port = area->viewport()->rect();
-        const QPoint c = mapFrom(area->viewport(), port.center());
-        centre = QPointF(double(c.x()) / width(), double(c.y()) / height());
-        const QRect r = cellRect(cursor_);
-        cursorWasShown = port.contains(QRect(mapTo(area->viewport(), r.topLeft()), r.size()));
+        held = anchor.value_or(port.center());
+        const QPoint c = mapFrom(area->viewport(), held);
+        centre = QPointF(std::clamp(double(c.x()) / width(), 0.0, 1.0), std::clamp(double(c.y()) / height(), 0.0, 1.0));
+        if (!anchor) {
+            const QRect r = cellRect(cursor_);
+            cursorWasShown = port.contains(QRect(mapTo(area->viewport(), r.topLeft()), r.size()));
+        }
     }
     zoom_ = zoom;
+    appSettings()->setValue(kZoomKey, zoom_);
     updateSize();
     if (area) {
-        const QRect port = area->viewport()->rect();
         // the widget's position inside the viewport is -scroll, so setting the
-        // bars to (centre in new pixels - half the viewport) puts it in the middle
-        const int cx = int(centre.x() * width()) - port.width() / 2;
-        const int cy = int(centre.y() * height()) - port.height() / 2;
+        // bars to (held point in new pixels - its place in the viewport) keeps it there
+        const int cx = int(centre.x() * width()) - held.x();
+        const int cy = int(centre.y() * height()) - held.y();
         area->horizontalScrollBar()->setValue(cx);  // QScrollBar clamps to its range
         area->verticalScrollBar()->setValue(cy);
         if (cursorWasShown) {
+            const QRect port = area->viewport()->rect();
             const QRect r = cellRect(cursor_);
             const QPoint p = mapTo(area->viewport(), r.topLeft());
             if (!port.contains(QRect(p, r.size()))) {
@@ -514,6 +527,34 @@ void CanvasView::setZoom(int zoom) {
     }
     update();
     emit zoomChanged(zoom_);
+}
+
+// Ctrl+wheel zooms around the pointer, a step for each notch (120 units of
+// angle delta; a trackpad's small deltas add up to one). A plain wheel is
+// left to the scroll area.
+void CanvasView::wheelEvent(QWheelEvent* e) {
+    if (!(e->modifiers() & Qt::ControlModifier)) {
+        e->ignore();
+        return;
+    }
+    int delta = e->angleDelta().y();
+    if (delta == 0)
+        delta = e->pixelDelta().y() * 3;  // no angle: 40 pixels is a notch
+    if (delta == 0) {
+        e->ignore();
+        return;
+    }
+    e->accept();
+    if ((delta > 0) != (wheelAccum_ > 0))
+        wheelAccum_ = 0;
+    wheelAccum_ += delta;
+    const int steps = wheelAccum_ / 120;  // truncates toward zero
+    wheelAccum_ -= steps * 120;
+    if (steps == 0)
+        return;
+    auto* area = qobject_cast<QAbstractScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr);
+    const QPoint at = e->position().toPoint();
+    setZoom(zoom_ + steps, area ? std::optional<QPoint>(mapTo(area->viewport(), at)) : std::nullopt);
 }
 
 void CanvasView::setCellCursor(Cursor c) {

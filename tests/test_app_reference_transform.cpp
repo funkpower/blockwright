@@ -56,7 +56,7 @@ QImage filled(int w, int h, QColor c) {
     return image;
 }
 
-// A left-button event at view pixel `at` (the default zoom is 2: a canvas
+// A left-button event at view pixel `at` (these cases set zoom 2: a canvas
 // pixel is two view pixels).
 void mouse(CanvasView* v, QEvent::Type type, QPoint at, Qt::KeyboardModifiers mods = Qt::NoModifier) {
     const QPointF p = v->toWidget(QRect(at, QSize(1, 1))).center();
@@ -132,6 +132,7 @@ TEST_CASE("Alt+drag moves a reference layer by canvas pixels, previewed, one Mov
     MainWindow w;
     Document* d = w.document();
     CanvasView* v = w.canvasView();
+    v->setZoom(2);  // the zoom these cases' view pixels are worked out at
     REQUIRE(v->zoom() == 2);
     const LayerId id = addPicture(d);
     const int steps = d->undoStack()->count();
@@ -172,6 +173,7 @@ TEST_CASE("Esc during a reference layer's move drops it with no edit", "[referen
     MainWindow w;
     Document* d = w.document();
     CanvasView* v = w.canvasView();
+    v->setZoom(2);  // the zoom these cases' view pixels are worked out at
     const LayerId id = addPicture(d);
     const int steps = d->undoStack()->count();
 
@@ -192,6 +194,7 @@ TEST_CASE("the Move/Transform tool's plain drag moves the active layer", "[refer
     MainWindow w;
     Document* d = w.document();
     CanvasView* v = w.canvasView();
+    v->setZoom(2);  // the zoom these cases' view pixels are worked out at
     w.tools()->setActive(QStringLiteral("move"));
     REQUIRE(v->tool()->movesLayer());
 
@@ -225,6 +228,7 @@ TEST_CASE("a corner handle resizes a reference layer, its aspect kept unless Shi
     MainWindow w;
     Document* d = w.document();
     CanvasView* v = w.canvasView();
+    v->setZoom(2);  // the zoom these cases' view pixels are worked out at
     const LayerId id = addPicture(d);
     w.tools()->setActive(QStringLiteral("move"));
     // the frame's corners, in view pixels: (16, 16) and (176, 96)
@@ -311,6 +315,7 @@ TEST_CASE("a stylus Alt+drag moves a reference layer", "[reference]") {
     MainWindow w;
     Document* d = w.document();
     CanvasView* v = w.canvasView();
+    v->setZoom(2);  // the zoom these cases' view pixels are worked out at
     const LayerId id = addPicture(d);
     CHECK(tablet(v, QEvent::TabletPress, {40, 40}, Qt::AltModifier));
     CHECK(tablet(v, QEvent::TabletMove, {50, 46}, Qt::AltModifier));
@@ -379,6 +384,7 @@ TEST_CASE("Tool Options places and sizes a reference layer by numbers", "[refere
     CHECK(t->scaleBox()->value() == 50.0);
 
     // a drag shows in the fields once it lands
+    w.canvasView()->setZoom(2);
     drag(w.canvasView(), {0, 20}, {10, 24});
     CHECK(t->xBox()->value() == 0);
     CHECK(t->yBox()->value() == 10);
@@ -1038,6 +1044,7 @@ TEST_CASE("a moved and resized reference layer saves and opens where it was put"
         MainWindow w;
         Document* d = w.document();
         CanvasView* v = w.canvasView();
+        v->setZoom(2);  // the zoom these cases' view pixels are worked out at
         const LayerId id = addPicture(d);
         w.tools()->setActive(QStringLiteral("move"));
         drag(v, {40, 40}, {20, 30});                        // to (-2, 3)
@@ -1070,6 +1077,7 @@ TEST_CASE("A reference layer stays over the same cells when letter spacing goes 
     MainWindow w;
     Document* d = w.document();
     CanvasView* v = w.canvasView();
+    v->setZoom(2);  // the zoom these cases' view pixels are worked out at
     REQUIRE(v->zoom() == 2);
     const LayerId id = addPicture(d);
     // 8 px cells: x 8, width 80 canvas pixels, row 8, height 40

@@ -335,6 +335,8 @@ TEST_CASE("the view scrolls only to keep the cursor in sight") {
     w.show();
     QString error;
     REQUIRE(w.openFile(qpath(goldenDir() / "tux.ans"), &error));
+    w.canvasView()->setZoom(2);  // wide enough to need scrolling in this window
+    QApplication::processEvents();
     auto* scroll = qobject_cast<QScrollArea*>(w.centralWidget());
     REQUIRE(scroll);
     QScrollBar* h = scroll->horizontalScrollBar();
@@ -829,6 +831,7 @@ TEST_CASE("the cursor frames both cells of a wide glyph (PLAN §16)") {
     doc.canvas.at(2, 0).ch = Glyph::continuation();
     w.document()->replace(std::move(doc), QString());
     CanvasView* v = w.canvasView();
+    v->setZoom(2);
     const QRect pair = v->cellRect(QPoint(1, 0)).united(v->cellRect(QPoint(2, 0)));
     // on the lead and on the continuation alike; a narrow cell keeps its own
     for (int x : {1, 2}) {
@@ -839,7 +842,6 @@ TEST_CASE("the cursor frames both cells of a wide glyph (PLAN §16)") {
     v->setCellCursor({4, 0});
     CHECK(v->cursorRect() == v->cellRect(QPoint(4, 0)));
     // drawn: the frame runs round the pair, with no side between its cells
-    v->setZoom(2);
     const QImage away = v->grab().toImage();
     v->setCellCursor({2, 0});
     const QImage on = v->grab().toImage();

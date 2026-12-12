@@ -786,6 +786,14 @@ void MainWindow::createActions() {
     a->setObjectName(QStringLiteral("zoomReset"));
     a->setStatusTip(tr("Show the canvas at its actual size"));
     a->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    // Zoom In is off at the largest zoom and Zoom Out at the smallest, also
+    // at start-up with a remembered zoom.
+    const auto zoomLimits = [this](int zoom) {
+        findChild<QAction*>(QStringLiteral("zoomIn"))->setEnabled(zoom < CanvasView::kMaxZoom);
+        findChild<QAction*>(QStringLiteral("zoomOut"))->setEnabled(zoom > CanvasView::kMinZoom);
+    };
+    connect(view_, &CanvasView::zoomChanged, this, zoomLimits);
+    zoomLimits(view_->zoom());
     createFormatActions(view);
     createTargetActions(menuBar()->addMenu(tr("F&ormat")));
     createIrcActions(file, view);

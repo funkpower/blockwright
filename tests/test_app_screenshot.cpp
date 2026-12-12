@@ -961,6 +961,7 @@ TEST_CASE("a crop of cells a device pixel wider than the viewport is refused (#3
         "steps": [{"name": "size", "action": "deselect", "screenshot": {}},
                   {"name": "crop", "action": "deselect", "screenshot": {"crop": {"cells": [0, 0, 61, 1]}}}]})");
     MainWindow w;
+    w.canvasView()->setZoom(2);  // the zoom the 975 pixels below are worked out at
     CHECK_THROWS_AS(screenshot::take(w, s, startOf(s),
                                      [&](const screenshot::Shot& shot) {
                                          if (shot.stem != "01-size")

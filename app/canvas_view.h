@@ -49,7 +49,12 @@ public:
     CanvasView(Document* doc, CanvasRenderer* renderer, QWidget* parent = nullptr);
 
     int zoom() const { return zoom_; }
-    void setZoom(int zoom);  // clamped to kMinZoom-kMaxZoom
+    // Clamped to kMinZoom-kMaxZoom, and remembered for the next run. Without
+    // an anchor the view's centre cell stays at the centre and a cell cursor
+    // that was in view stays in view (#723); with one (a point in the scroll
+    // area's viewport) the canvas point under it stays under it, and the cursor
+    // is left where it falls (the Ctrl+wheel zoom).
+    void setZoom(int zoom, std::optional<QPoint> anchor = std::nullopt);
     // Whether a middle drag is panning the view in its scroll area (mousePressEvent).
     bool panning() const { return pan_.has_value(); }
 
@@ -310,6 +315,7 @@ protected:
     void inputMethodEvent(QInputMethodEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
+    void wheelEvent(QWheelEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
     // A stylus drives the tool as the mouse does, with its pressure in the
     // ToolEvent; what the tool doesn't take is left for the mouse event Qt
@@ -360,7 +366,8 @@ private:
 
     Document* doc_;
     CanvasRenderer* renderer_;
-    int zoom_ = 2;
+    int zoom_ = kMinZoom;
+    int wheelAccum_ = 0;  // wheel delta not yet worth a zoom step
     Cursor cursor_;
     bool cursorShown_ = true;
     Pen pen_;
