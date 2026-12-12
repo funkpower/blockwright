@@ -42,6 +42,7 @@
 #include <QTimer>
 #include "undo_stack.h"
 
+#include <algorithm>
 #include <functional>
 #include <vector>
 #include <memory>
@@ -1164,5 +1165,170 @@ TEST_CASE("Zoom In and Zoom Out keep the cell cursor in the viewport (#723)") {
         QApplication::processEvents();
         REQUIRE(view->zoom() == z);
         CHECK(cursorShown());
+    }
+}
+
+TEST_CASE("undo and redo of Canvas Size keep the cursor at the nearest cell, not 0,0") {
+    MainWindow w;
+    Document* doc = w.document();
+    CanvasView* view = w.canvasView();
+    runDialog(w, [](CanvasSizeDialog* d) {
+        d->widthBox()->setValue(80);
+        d->heightBox()->setValue(40);
+    });
+    REQUIRE(doc->canvas().width() == 80);
+    REQUIRE(doc->canvas().height() == 40);
+    view->setCellCursor(Cursor{70, 30});
+    REQUIRE(view->cellCursor() == Cursor{70, 30});
+
+    runDialog(w, [](CanvasSizeDialog* d) {
+        d->widthBox()->setValue(40);
+        d->heightBox()->setValue(20);
+        d->setAnchor(Anchor::TopLeft);
+    });
+    REQUIRE(doc->canvas().width() == 40);
+    CHECK(view->cellCursor() == Cursor{39, 19});
+
+    doc->undoStack()->undo();
+    CHECK(doc->canvas().width() == 80);
+    CHECK(view->cellCursor() == Cursor{70, 30});
+
+    doc->undoStack()->redo();
+    CHECK(view->cellCursor() == Cursor{39, 19});
+}
+
+namespace {
+
+// A 80x40 canvas with the cursor at (70, 30); a size step to 40x20 follows
+// from `step`, and undo and redo must keep the cursor at the nearest cell.
+// `back` is where the cursor should be after the step.
+void cursorAcrossStep(MainWindow& w, const std::function<void()>& step, Cursor back) {
+    Document* doc = w.document();
+    CanvasView* view = w.canvasView();
+    const int steps = doc->undoStack()->index();
+    const Cursor far = view->cellCursor();
+    step();
+    REQUIRE(doc->undoStack()->index() == steps + 1);
+    CHECK(view->cellCursor() == back);
+    doc->undoStack()->undo();
+    CHECK(view->cellCursor() == far);
+    doc->undoStack()->redo();
+    CHECK(view->cellCursor() == back);
+    doc->undoStack()->undo();
+    CHECK(view->cellCursor() == far);
+}
+
+void bigCanvas(MainWindow& w) {
+    QString error;
+    REQUIRE(w.newCanvas(QSize(80, 40), true, &error));
+    // art in the lower right, so Trim leaves a box that excludes the origin
+    Document* doc = w.document();
+    CellEdit e;
+    Cell c;
+    c.ch = U'x';
+    for (int y = 20; y < 36; ++y)
+        for (int x = 50; x < 76; ++x)
+            e.changes.push_back({x, y, doc->canvas().at(x, y), c});
+    REQUIRE(doc->edit(e));
+}
+
+} // namespace
+
+TEST_CASE("Crop to Selection and Trim, undone and redone, keep the cursor at the nearest cell (#729)",
+          "[crop][trim][cursor]") {
+    MainWindow w;
+    bigCanvas(w);
+    CanvasView* view = w.canvasView();
+
+    // cursor outside the selection: it clamps into the new canvas, undo puts it back
+    view->setSelection(Selection(CellRect{50, 20, 10, 5}));
+    view->setCellCursor(Cursor{70, 30});
+    cursorAcrossStep(w, [&] { action(w, "cropToSelection")->trigger(); }, Cursor{9, 4});
+    CHECK(view->selection() == Selection(CellRect{50, 20, 10, 5}));
+
+    // a cursor inside the selection moves with its cell
+    view->setSelection(Selection(CellRect{50, 20, 10, 5}));
+    view->setCellCursor(Cursor{52, 22});
+    cursorAcrossStep(w, [&] { action(w, "cropToSelection")->trigger(); }, Cursor{2, 2});
+
+    // Trim: art covers x 50..75, y 20..35 of 80x40; (2, 3) is in the blank margin
+    for (Cursor at : {Cursor{70, 30}, Cursor{2, 3}, Cursor{79, 39}}) {
+        view->setCellCursor(at);
+        const Cursor expect{std::clamp(at.x - 50, 0, 25), std::clamp(at.y - 20, 0, 15)};
+        cursorAcrossStep(w, [&] { action(w, "trim")->trigger(); }, expect);
+    }
+}
+
+TEST_CASE("Canvas Size from any anchor, undone and redone, keeps the cursor at the nearest cell (#729)",
+          "[cursor]") {
+    for (Anchor a : {Anchor::TopRight, Anchor::Centre, Anchor::Bottom, Anchor::BottomLeft, Anchor::BottomRight}) {
+        MainWindow w;
+        bigCanvas(w);
+        CanvasView* view = w.canvasView();
+        view->setCellCursor(Cursor{70, 30});
+        const CellShift s = anchorShift(80, 40, 40, 20, a);
+        const Cursor expect{std::clamp(70 + s.dx, 0, 39), std::clamp(30 + s.dy, 0, 19)};
+        cursorAcrossStep(w,
+                         [&] {
+                             runDialog(w, [a](CanvasSizeDialog* d) {
+                                 d->widthBox()->setValue(40);
+                                 d->heightBox()->setValue(20);
+                                 d->setAnchor(a);
+                             });
+                         },
+                         expect);
+    }
+}
+
+TEST_CASE("undo across several Canvas Size steps in a row keeps the cursor at the nearest cell (#729)",
+          "[cursor]") {
+    MainWindow w;
+    bigCanvas(w);
+    Document* doc = w.document();
+    CanvasView* view = w.canvasView();
+    view->setCellCursor(Cursor{70, 30});
+    const std::vector<std::pair<int, int>> sizes{{60, 30}, {30, 15}, {90, 50}, {10, 5}};
+    std::vector<Cursor> seen{view->cellCursor()};
+    for (auto [wd, ht] : sizes) {
+        runDialog(w, [&](CanvasSizeDialog* d) {
+            d->widthBox()->setValue(wd);
+            d->heightBox()->setValue(ht);
+            d->setAnchor(Anchor::TopLeft);
+        });
+        REQUIRE(doc->canvas().width() == wd);
+        seen.push_back(view->cellCursor());
+    }
+    CHECK(seen.back() == Cursor{9, 4});
+    for (std::size_t i = sizes.size(); i-- > 0;) {
+        doc->undoStack()->undo();
+        CHECK(view->cellCursor() == seen[i]);
+    }
+    for (std::size_t i = 0; i < sizes.size(); ++i) {
+        doc->undoStack()->redo();
+        CHECK(view->cellCursor() == seen[i + 1]);
+    }
+}
+
+TEST_CASE("undo of a Canvas Size step keeps the cursor when the active layer is a reference or generator (#729)",
+          "[cursor]") {
+    for (LayerKind kind : {LayerKind::Reference, LayerKind::Generator}) {
+        MainWindow w;
+        project::Project p;
+        p.layers = LayerStack(80, 40);
+        p.layers.add(makeLayer(LayerKind::Cells, 80, 40));
+        const LayerId top = p.layers.add(makeLayer(kind, 80, 40));
+        Document* doc = w.document();
+        doc->replace(p, QStringLiteral("cursor.bwp"), FileForm::ProjectZip);
+        REQUIRE(doc->setActiveLayer(top));
+        w.canvasView()->setCellCursor(Cursor{70, 30});
+        REQUIRE(w.canvasView()->cellCursor() == Cursor{70, 30});
+        cursorAcrossStep(w,
+                         [&] {
+                             runDialog(w, [](CanvasSizeDialog* d) {
+                                 d->widthBox()->setValue(40);
+                                 d->heightBox()->setValue(20);
+                             });
+                         },
+                         Cursor{39, 19});
     }
 }
