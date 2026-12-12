@@ -44,8 +44,10 @@
 // output's text is written as (default cp437). snapshot takes it too,
 // defaulting to the project's own encoding (its ansEncoding).
 //
-// convert and render take --from irc: the input is IRC text (mIRC colour
-// codes, irc_read.h), whatever its name; a .txt is never taken for it.
+// info, convert, render, remap, export, shade, lint, pack and unpack take
+// --from irc: the input is IRC text (mIRC colour codes, irc_read.h), whatever
+// its name; a .txt is never taken for it (one that looks like it gets a note
+// on stderr). pack and unpack make an IRC project of it.
 //
 // --palette and --fit-palette take a preset's name (cga, xterm, ...;
 // bw::palettePresets) or a palette file (bw::readPaletteFile).
@@ -165,7 +167,9 @@ bw::project::Project loadProject(const std::string& path) {
 // --encoding: the character set every .ans a command reads is read as;
 // nothing: what bw::detectEncoding finds in each.
 std::optional<bw::TextEncoding> gEncoding;
-// --from irc: the input of convert or render is IRC text (irc::readIrcText).
+// --from irc: the input art file is IRC text (irc::readIrcText), for every
+// command that reads one (convert, render, info, lint, export, shade, remap,
+// pack, unpack).
 bool gFromIrc = false;
 // --output-encoding: the character set convert, shade and replay write an .ans
 // in (snapshot's default is the project's own).
@@ -195,6 +199,10 @@ bw::AnsiDocument load(const std::string& path) {
             throw Failure{path + ": " + e.what()};
         }
     }
+    // A .txt is never taken for IRC text without --from irc; one that looks
+    // like it gets a note, and is read as before.
+    if (!gFromIrc && bw::irc::isIrcTextName(path) && bw::irc::looksLikeIrcText(data))
+        std::cerr << "blockwright-cli: note: " << path << " looks like IRC text; --from irc reads it as such\n";
     bw::AnsiDocument doc;
     try {
         doc = gFromIrc                    ? bw::irc::readIrcText(data)
@@ -640,7 +648,10 @@ bw::project::Project asProject(const std::string& in, const std::string& out, bo
     if (loss.fontDropped && !allowLossy)
         throw Failure{out + ": not written: the project loses data (--allow-lossy writes it anyway)"};
     // a Micron page packs as a Micron project
-    p.target = target.value_or(bw::micron::isPage(in) ? bw::Target::Micron : bw::Target::Ansi);
+    // and IRC text as an IRC project
+    p.target = target.value_or(bw::micron::isPage(in) ? bw::Target::Micron
+                               : gFromIrc             ? bw::Target::Irc
+                                                      : bw::Target::Ansi);
     p.ircColours = colours.value_or(bw::IrcColours::Mirc99);
     return p;
 }
@@ -2168,11 +2179,14 @@ int main(int argc, char** argv) {
         "BIN <out> of a piece with its own palette is lossy (--allow-lossy).\n"
         "convert, shade, export --irc and render refuse an <out> named .bwp:\n"
         "pack writes a project.\n\n"
-        "convert and render read their input as IRC text (mIRC colour codes, as\n"
-        "export --irc writes it) with --from irc, whatever its name: a .txt is\n"
-        "never taken for IRC text without it, and a project input is refused with\n"
-        "it. Under it colours 16-98 are their exact RGB, and what the cells can't\n"
-        "keep (^V, ^^, ^Q, ^D, control bytes) is warned of.\n\n"
+        "info, convert, render, remap, export, shade, lint, pack and unpack read\n"
+        "their input as IRC text (mIRC colour codes, as export --irc writes it)\n"
+        "with --from irc, whatever its name: a .txt is never taken for IRC text\n"
+        "without it (a .txt that looks like IRC text gets a note on stderr), and a\n"
+        "project input is refused with it. Under it colours 16-98 are their exact\n"
+        "RGB, and what the cells can't keep (^V, ^^, ^Q, ^D, control bytes) is\n"
+        "warned of. pack and unpack make an IRC project of it (--target changes\n"
+        "that), which keeps colours 16-98 and bold, italic and underline.\n\n"
         "An .ans is read as CP437, or as UTF-8 when it starts with a byte order\n"
         "mark or is all well-formed UTF-8 with a sequence of three bytes or more\n"
         "(the block and box glyphs terminals draw with); --encoding cp437 or\n"
@@ -2414,7 +2428,8 @@ int main(int argc, char** argv) {
     parser.addOption(outputEncodingOpt);
     const QCommandLineOption fromOpt(
         QStringLiteral("from"),
-        QStringLiteral("convert, render: read the input as irc, IRC text (mIRC colour codes), whatever its name"),
+        QStringLiteral("info, convert, render, remap, export, shade, lint, pack, unpack: read the input as irc, IRC text "
+                       "(mIRC colour codes), whatever its name"),
         QStringLiteral("format"));
     parser.addOption(fromOpt);
     const QCommandLineOption targetOpt(
@@ -2479,7 +2494,7 @@ int main(int argc, char** argv) {
                   << "       | --version\n"
                   << "       info, convert, render, export, shade, remap, lint, pack and unpack take --encoding auto|cp437|utf-8\n"
                   << "       convert, shade, remap, snapshot and replay take --output-encoding cp437|utf-8\n"
-                  << "       convert and render take --from irc: the input is IRC text (.txt)\n";
+                  << "       info, convert, render, remap, export, shade, lint, pack and unpack take --from irc: the input is IRC text (.txt)\n";
         return kUsage;
     };
     if (!parser.parse(QCoreApplication::arguments()))
@@ -2527,7 +2542,7 @@ int main(int argc, char** argv) {
         {&bakeOpt, {"import-scene"}},      {&authorOpt, {"import-scene"}}, {&dateOpt, {"import-scene"}},
         {&encodingOpt, {"info", "convert", "render", "remap", "export", "shade", "lint", "pack", "unpack"}},
         {&outputEncodingOpt, {"convert", "shade", "remap", "snapshot", "replay"}},
-        {&fromOpt, {"convert", "render"}},
+        {&fromOpt, {"info", "convert", "render", "remap", "export", "shade", "lint", "pack", "unpack"}},
         {&targetOpt, {"lint", "pack", "unpack"}},
         {&coloursOpt, {"export", "render", "lint", "pack", "unpack"}},
         {&outputOpt, {"replay"}},          {&projectOpt, {"replay"}}, {&renderOpt, {"replay"}},
@@ -2550,7 +2565,8 @@ int main(int argc, char** argv) {
                 owner += std::string(i == 0 ? "" : i + 1 == cmds.size() ? " or " : ", ") + cmds[i];
             const bool vowel = std::string_view("aeiou").find(owner[0]) != std::string_view::npos;
             return usage((optionName(*o) + " is " + (vowel ? "an " : "a ") + owner +
-                          " option, not a " + cmd.toStdString() + " option")
+                          " option, not " + (std::string_view("aeiou").find(cmd.toStdString()[0]) != std::string_view::npos ? "an " : "a ") +
+                          cmd.toStdString() + " option")
                              .c_str());
         }
     // --target, read the same way for lint, pack and unpack.

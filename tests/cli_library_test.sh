@@ -43,7 +43,7 @@ expect "new refuses a name in use" 1 'library new: a collection named "My Trees"
   "$cli" library new "My Trees"
 expect "new needs a name" 2 'library new takes a collection' -- "$cli" library new
 expect "new refuses --yes" 2 '--yes isn.t a library new option' -- "$cli" library new --yes Rocks
-expect "--dir is a library option only" 2 '--dir is a library option, not a info option' -- \
+expect "--dir is a library option only" 2 '--dir is a library option, not an info option' -- \
   "$cli" info --dir "$lib" "$data/library/sky/small-star.ans"
 
 # list: the empty collection, from a fresh run
