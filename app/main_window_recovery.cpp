@@ -13,7 +13,6 @@
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTimer>
-#include <QUndoStack>
 
 #include <utility>
 
@@ -26,7 +25,7 @@ void MainWindow::createRecovery() {
     // Every edit, its undo and redo move the stack's index; what changes
     // outside the stack (open, new, the light, a save under another name)
     // says so itself.
-    connect(doc_.undoStack(), &QUndoStack::indexChanged, this, &MainWindow::recoveryChanged);
+    connect(doc_.undoStack(), &UndoStack::indexChanged, this, &MainWindow::recoveryChanged);
     connect(&doc_, &Document::reset, this, &MainWindow::recoveryChanged);
     connect(&doc_, &Document::lightChanged, this, &MainWindow::recoveryChanged);
     connect(&doc_, &Document::pathChanged, this, &MainWindow::recoveryChanged);

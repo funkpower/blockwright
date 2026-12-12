@@ -32,7 +32,6 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
-#include <QUndoStack>
 
 #include <filesystem>
 #include <functional>
@@ -126,7 +125,8 @@ void answerBox(QObject* context, QMessageBox::StandardButton button, QString* te
         auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
         if (!box || box->objectName() == QLatin1String("recoveryBox"))
             return;
-        *text = box->text();
+        // a box with a heading (macOS) carries the message as its informative text
+        *text = box->text() + QLatin1Char('\n') + box->informativeText();
         QAbstractButton* b = box->button(button);
         REQUIRE(b);
         b->click();
