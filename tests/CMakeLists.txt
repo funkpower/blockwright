@@ -687,6 +687,7 @@ add_executable(blockwright-app-tests
   test_app_irc_colours.cpp
   test_app_irc_read.cpp
   test_app_micron.cpp
+  test_app_export_png.cpp
   test_app_micron_target.cpp
   test_app_library.cpp
   test_app_library_styles.cpp

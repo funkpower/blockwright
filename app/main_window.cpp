@@ -740,7 +740,7 @@ void MainWindow::createActions() {
     a->setObjectName(QStringLiteral("sauce"));
     a->setStatusTip(tr("Edit the SAUCE record: title, author, group, date and comments"));
     file->addSeparator();
-    // above Quit: Export IRC Text and Export Micron go before it
+    // above Quit: Export IRC Text, Export Micron and Export PNG go before it
     // (createIrcActions), then Open Reference Image (createEditingActions)
     file->addSeparator()->setObjectName(QStringLiteral("quitSeparator"));
     a = file->addAction(tr("&Quit"), this, &QWidget::close);

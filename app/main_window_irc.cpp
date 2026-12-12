@@ -12,7 +12,11 @@
 #include "blockwright/irc_view.h"
 #include "blockwright/micron.h"
 
+#include "blockwright/render.h"
+
 #include <QAction>
+#include <QBuffer>
+#include <QImageWriter>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -54,6 +58,12 @@ void MainWindow::createIrcActions(QMenu* file, QMenu* view) {
     a->setStatusTip(tr("Write the canvas as a Micron page (.mu) for NomadNet"));
     a->setToolTip(a->statusTip());
     connect(a, &QAction::triggered, this, &MainWindow::exportMicron);
+    file->insertAction(quitSeparator, a);
+    a = new QAction(tr("Export &PNG..."), this);
+    a->setObjectName(QStringLiteral("exportPng"));
+    a->setStatusTip(tr("Write the canvas as a PNG picture, as blockwright-cli render draws it"));
+    a->setToolTip(a->statusTip());
+    connect(a, &QAction::triggered, this, &MainWindow::exportPng);
     file->insertAction(quitSeparator, a);
 
     QMenu* m = view->addMenu(tr("I&RC"));
@@ -129,6 +139,61 @@ bool MainWindow::exportMicronText(const QString& path, QString* error, const mic
         return false;
     }
     return true;
+}
+
+bool MainWindow::exportPngImage(const QString& path, QString* error) {
+    if (const QString why = view_->finishTool(); !why.isEmpty()) {
+        *error = tr("the floating selection can't land: %1").arg(why);
+        return false;
+    }
+    // what blockwright-cli render draws: the visible composite in the
+    // document's palette, font and letter spacing, at 1x
+    QImage img;
+    try {
+        img = renderDocument(doc_.ansi());
+    } catch (const std::length_error&) {
+        *error = tr("the image would be too large");
+        return false;
+    } catch (const std::invalid_argument& e) {
+        *error = QString::fromUtf8(e.what());
+        return false;
+    }
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    QImageWriter w(&buf, "png");
+    if (!w.write(img)) {
+        *error = tr("PNG encoding failed: %1").arg(w.errorString());
+        return false;
+    }
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(png) != png.size() || !f.commit()) {
+        *error = f.errorString();
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::exportPng() {
+    if (const QString why = view_->finishTool(); !why.isEmpty()) {
+        statusBar()->showMessage(tr("Not exported: the floating selection can't land: %1").arg(why), 5000);
+        return;
+    }
+    QString start;
+    if (!doc_.path().isEmpty()) {
+        const QFileInfo fi(doc_.path());
+        start = fi.absoluteDir().filePath(fi.completeBaseName() + QStringLiteral(".png"));
+    }
+    const QString path = QFileDialog::getSaveFileName(this, tr("Export PNG"), start,
+                                                      tr("PNG images (*.png);;All files (*)"));
+    if (path.isEmpty())
+        return;
+    QString error;
+    if (!exportPngImage(path, &error)) {
+        bw::warning(this, tr("Export PNG"), tr("Could not write %1:\n%2").arg(path, error));
+        return;
+    }
+    statusBar()->showMessage(tr("Exported a PNG to %1").arg(path), 3000);
 }
 
 void MainWindow::exportMicron() {

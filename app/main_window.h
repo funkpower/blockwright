@@ -394,6 +394,9 @@ public:
     // selection stamped first, as Save does. Refused, with `error`, if a
     // line is over the budget, unless `allowOverBudget`.
     bool exportIrcText(const QString& path, QString* error, bool allowOverBudget = false);
+    // File > Export PNG...'s writer: the composite as renderDocument draws it
+    // (what blockwright-cli render writes), false with `error` set on failure.
+    bool exportPngImage(const QString& path, QString* error);
     // Writes the canvas as a Micron page (micron::encodeCanvas, in the
     // document's palette and iCE setting) to `path`, a floating selection
     // stamped first, as Save does.
@@ -496,6 +499,8 @@ public slots:
     // File > Export Micron...: asks whether to centre the piece and write a
     // cache header, then where to write the .mu.
     void exportMicron();
+    // File > Export PNG...: asks for the file, then writes exportPngImage.
+    void exportPng();
 
     // QMainWindow's, as the user's own sizes: a horizontal resize of a side
     // dock ends the default widths, and a vertical one the default heights
