@@ -380,6 +380,20 @@ void save(const std::string& out, const std::string& bytes) {
     // a flat file never replaces a project (shade a.bwp a.bwp, say)
     if (bw::project::isProject(out))
         throw Failure{out + ": not written: it is a project (pack and unpack write projects)"};
+    // a device or a pipe (/dev/null, /dev/stdout on a pipe) has nothing to
+    // rename over: write to it directly
+    if (const QFileInfo info(QString::fromStdString(out)); info.exists() && !info.isFile() && !info.isDir()) {
+        QFile f(QString::fromStdString(out));
+        errno = 0;
+        if (!f.open(QIODevice::WriteOnly))
+            throw Failure{out + ": not written: " + (errno ? std::strerror(errno) : f.errorString().toStdString())};
+        const auto n = static_cast<qint64>(bytes.size());
+        errno = 0;
+        if (f.write(bytes.data(), n) != n || !f.flush())
+            throw Failure{out + ": write failed: " + (errno ? std::strerror(errno) : f.errorString().toStdString())};
+        faultPoint("save");
+        return;
+    }
     // QSaveFile writes a temporary file beside the destination, syncs it and
     // renames it over the destination on commit, or removes it on failure, so
     // a failed write never leaves a partial file or damages the input.

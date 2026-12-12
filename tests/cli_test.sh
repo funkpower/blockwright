@@ -1796,5 +1796,29 @@ else
   bad "the IRC round trip of ddos-king changed: $(cmp "$tmp/irc-rt.a.txt" "$tmp/irc-rt.c.txt" 2>&1)"
 fi
 
+# (#716) a device or a pipe as the output is written to directly, not through
+# a temporary file and a rename
+if [[ -z ${BW_CLI_WINDOWS:-} && -c /dev/null ]]; then
+  expect "convert to /dev/null succeeds" 0 '^$' -- "$cli" convert "$piece" /dev/null
+  expect "render to /dev/null succeeds" 0 '^$' -- "$cli" render "$piece" /dev/null
+  "$cli" convert "$piece" "$tmp/dev-ref.ans" >/dev/null 2>&1
+  want=$(wc -c <"$tmp/dev-ref.ans" | tr -d ' ')
+  got=$("$cli" convert "$piece" /dev/stdout 2>"$tmp/dev-pipe.err" | wc -c | tr -d ' ')
+  if [[ -s "$tmp/dev-ref.ans" && $got == "$want" && ! -s "$tmp/dev-pipe.err" ]]; then
+    ok "convert to /dev/stdout on a pipe gives the file's bytes"
+  else
+    bad "convert to /dev/stdout on a pipe gave $got bytes, wanted $want: $(cat "$tmp/dev-pipe.err")"
+  fi
+  if mkfifo "$tmp/dev.fifo" 2>/dev/null; then
+    # bounded too: if the CLI exits without opening the FIFO, the reader
+    # must not wait for a writer forever
+    timeout 20 cat "$tmp/dev.fifo" >"$tmp/dev-fifo.out" &
+    reader=$!
+    expect "convert to a FIFO succeeds" 0 '^$' -- timeout 20 "$cli" convert "$piece" "$tmp/dev.fifo"
+    wait "$reader" || true
+    if cmp -s "$tmp/dev-fifo.out" "$tmp/dev-ref.ans"; then ok "a FIFO output gets the file's bytes"; else bad "a FIFO output got different bytes"; fi
+  fi
+fi
+
 echo "$fails failure(s)"
 [[ $fails -eq 0 ]]
