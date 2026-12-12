@@ -493,13 +493,27 @@ bool Document::read(const QString& path, AnsiDocument* out, QString* error, std:
         *error = Document::readError(e);
         return false;
     }
+    const std::string name = QFile::encodeName(path).toStdString();
     if (data.empty()) {
-        *error = tr("the file is empty");
-        return false;
+        // What File > Export IRC Text writes for a blank canvas: an empty
+        // IRC text file is a blank document, as the CLI reads it. An empty
+        // .ans (or anything read as art) is still refused.
+        // (.irc too, as the CLI reads it: there is no content to sniff)
+        const bool ircName = irc::isIrcTextName(name) ||
+                             QFileInfo(path).suffix().compare(QLatin1String("irc"), Qt::CaseInsensitive) == 0;
+        const bool asIrc = txt == TxtAs::Irc || (txt == TxtAs::Sniff && !encoding && ircName);
+        if (!asIrc) {
+            *error = tr("the file is empty");
+            return false;
+        }
+        *out = irc::readIrcText(std::string_view(data));
+        if (readIrc)
+            *readIrc = true;
+        openAsEditor(*out);
+        return true;
     }
     try {
         const std::string_view bytes(data);
-        const std::string name = QFile::encodeName(path).toStdString();
         // a Micron page is UTF-8 whatever `encoding` says, as NomadNet reads it
         if (micron::isPage(name)) {
             *out = micron::parse(bytes);
@@ -1594,6 +1608,11 @@ bool Document::setGeneratorParam(LayerId id, const std::string& name, const gene
     const std::optional<generator::Spec> spec = generatorSpec(id, error);
     if (!spec)
         return false;
+    if (const Layer* locked = stack_.find(id); locked && locked->props.locked) {
+        if (error)
+            *error = tr("The layer is locked");
+        return false;
+    }
     const std::optional<std::string> before = keptFile(paramsPath(id));
     std::string after;
     try {
@@ -1613,10 +1632,15 @@ bool Document::setGeneratorParam(LayerId id, const std::string& name, const gene
     return true;
 }
 
-bool Document::requestGeneratorRun(LayerId id) {
+bool Document::requestGeneratorRun(LayerId id, QString* error) {
     const Layer* l = stack_.find(id);
     if (!l || l->props.kind != LayerKind::Generator)
         return false;
+    if (l->props.locked) {
+        if (error)
+            *error = tr("The layer is locked");
+        return false;
+    }
     runAsked_[id] = undoMoves_;
     emit generatorRunWanted(id, 0);
     return true;
@@ -1629,6 +1653,9 @@ bool Document::applyGeneratorRun(std::uint64_t serial, LayerId id, const std::op
         keptFile(specPath(id)) != spec)
         return false;
     if (serial == 0) {
+        // A Run asked for before a lock lands nothing on the locked layer.
+        if (l->props.locked)
+            return false;
         // An edit undone since the Run was asked for (a parameter step put
         // back to the params the run read, or any other) stays to be
         // redone: the result, which would push over it, is dropped.

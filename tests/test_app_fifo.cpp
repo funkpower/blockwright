@@ -103,3 +103,29 @@ TEST_CASE("Open Reference Image refuses a FIFO or a directory promptly and still
     REQUIRE(red.save(png));
     CHECK(w.loadReferenceImage(png, &error));
 }
+
+TEST_CASE("app opens an empty .irc or .txt as a blank IRC document and still refuses an empty .ans", "[app][io][irc]") {
+    QTemporaryDir dir;
+    REQUIRE(dir.isValid());
+    for (const char* name : {"empty.irc", "empty.txt"}) {
+        const QString path = dir.filePath(QString::fromLatin1(name));
+        QFile f(path);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.close();
+        AnsiDocument doc;
+        QString error;
+        bool readIrc = false;
+        INFO(name);
+        CHECK(Document::read(path, &doc, &error, std::nullopt, TxtAs::Sniff, &readIrc));
+        INFO(error.toStdString());
+        CHECK(error.isEmpty());
+        CHECK(readIrc);
+        CHECK(doc.canvas.width() == 80);
+        CHECK(doc.canvas.height() == 1);
+    }
+    const QString ans = dir.filePath(QStringLiteral("empty.ans"));
+    QFile f(ans);
+    REQUIRE(f.open(QIODevice::WriteOnly));
+    f.close();
+    CHECK(openRefusal(ans) == "the file is empty");
+}

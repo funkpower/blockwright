@@ -223,6 +223,10 @@ QString readLossDescription(const ReadLoss& loss) {
     if (loss.poolRefused)
         parts << plural(loss.poolRefused, QObject::tr("%n cluster read as its base: too many distinct clusters"),
                         QObject::tr("%n clusters read as their base: too many distinct clusters"));
+    if (loss.sauceHeightClamped)
+        parts << QObject::tr("its SAUCE height is %1 rows; the canvas is cut to %2")
+                     .arg(loss.sauceHeightClamped)
+                     .arg(kMaxRows);
     for (const std::string& note : micron::readNotes(loss))
         parts << QString::fromStdString(note);
     for (const std::string& note : irc::readNotes(loss))

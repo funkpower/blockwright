@@ -218,6 +218,10 @@ add_test(NAME cli_prefab
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_prefab_test.sh
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-prefab-tmp)
 set_tests_properties(cli_prefab PROPERTIES ENVIRONMENT "${BW_CLI_ENV}" SKIP_RETURN_CODE 77)
+add_test(NAME cli_polish
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_polish_test.sh
+          ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-polish-tmp)
+set_tests_properties(cli_polish PROPERTIES ENVIRONMENT "${BW_CLI_ENV}")
 add_test(NAME cli_library
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/cli_library_test.sh
           ${BW_CLI_COMMAND} ${CMAKE_CURRENT_SOURCE_DIR}/data ${CMAKE_CURRENT_BINARY_DIR}/cli-library-tmp)
