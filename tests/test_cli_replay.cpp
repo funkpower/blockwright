@@ -2088,9 +2088,9 @@ TEST_CASE("a canvasSize step resizes every layer of a project as the dialog does
     CHECK(dots.cells.at(15, 8).ch == kFullBlock);
     // a smaller layer keeps its size and moves by the shift
     CHECK(layerNamed(grown, "patch").bounds() == CellRect{10, 4, 3, 2});
-    // a reference picture moves by the shift in canvas pixels: 6 cells of 9 px across, 3 of 16 px down
+    // a reference picture moves by the shift in canvas pixels: 6 cells of 8 px (the stored base) across, 3 of 16 px down
     const Layer& ref = layerNamed(grown, "sketch");
-    CHECK(ref.props.reference->x == 5 + 6 * 9);
+    CHECK(ref.props.reference->x == 5 + 6 * 8);
     CHECK(ref.props.reference->y == -3 + 3 * 16);
     // the same as the core's resize the dialog runs
     CHECK(grown.layers == resizeCanvas(p.layers, 16, 9, anchorShift(10, 6, 16, 9, Anchor::BottomRight), 9));
@@ -3494,7 +3494,7 @@ TEST_CASE("an openReferenceImage step adds the picture byte for byte as a refere
     }
 }
 
-TEST_CASE("an openReferenceImage step scales to a 9-pixel canvas's width (#422)", "[replay][reference]") {
+TEST_CASE("an openReferenceImage step stores the 8-pixel base width on a 9-pixel canvas (#422, #711)", "[replay][reference]") {
     const std::string sample = bwcli::readFile((fs::path(BW_TEST_DATA) / "replay/reference/grid.png").string());
     QTemporaryDir tmp;
     REQUIRE(tmp.isValid());
@@ -3512,8 +3512,8 @@ TEST_CASE("an openReferenceImage step scales to a 9-pixel canvas's width (#422)"
         {"name": "ref", "action": "openReferenceImage", "file": "grid.png"}]})",
                               dir);
     const ReferenceImage& r = *layerNamed(out.captures[0].project, "Reference 1").props.reference;
-    CHECK(r.width == 90);
-    CHECK(r.height == 45);
+    CHECK(r.width == 80);
+    CHECK(r.height == 40);
 }
 
 TEST_CASE("an openReferenceImage step turns a JPEG as its EXIF orientation says, as File > Open Reference Image... does (#422)",
@@ -4204,4 +4204,23 @@ TEST_CASE("steps: layerProperties mode is refused on a pixels layer, as the Laye
                                    .captures.back()
                                    .project;
     CHECK_FALSE(layerNamed(p, "px").props.visible);
+}
+
+TEST_CASE("move on a reference layer at 9 px stores the 8 px base, as the Move tool's drag does (#711)", "[replay]") {
+    const steps::Script script = steps::parse(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [
+        {"name": "to-ref", "action": "setActiveLayer", "layer": "sketch"},
+        {"name": "shift", "action": "move", "by": [9, 0]}]})");
+    project::Project p;
+    p.layers = LayerStack::fromCanvas(Canvas(20, 10));
+    p.sauce = Sauce::fresh(20, 10);
+    p.sauce->flags = std::uint8_t((p.sauce->flags & ~6) | (2 << 1));
+    REQUIRE(canvasCellWidth(p.sauce) == 9);
+    Layer ref = makeLayer(LayerKind::Reference, 20, 10, "sketch");
+    ref.props.reference = ReferenceImage{};
+    ref.props.reference->width = 160;
+    ref.props.reference->height = 160;
+    p.layers.add(std::move(ref), 1);
+    const auto out = bwcli::replay::run(script, p);
+    const Layer& moved = layerNamed(out.captures.back().project, "sketch");
+    CHECK(moved.props.reference->x == 8);
 }

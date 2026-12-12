@@ -233,4 +233,22 @@ QImage readReferencePicture(const QByteArray& bytes, qint64 limit, QSize* origin
     return image;
 }
 
+namespace {
+
+QRect scaledColumns(const QRect& r, long long num, long long den) {
+    const auto at = [&](long long v) { return std::llround(double(v) * double(num) / double(den)); };
+    const long long left = at(r.x()), right = at((long long)r.x() + r.width());
+    return QRect(int(left), r.y(), int(std::max<long long>(1, right - left)), r.height());
+}
+
+} // namespace
+
+QRect referenceShownRect(const QRect& stored, int cellWidth) {
+    return cellWidth <= 0 || cellWidth == 8 ? stored : scaledColumns(stored, cellWidth, 8);
+}
+
+QRect referenceStoredRect(const QRect& shown, int cellWidth) {
+    return cellWidth <= 0 || cellWidth == 8 ? shown : scaledColumns(shown, 8, cellWidth);
+}
+
 }  // namespace bw

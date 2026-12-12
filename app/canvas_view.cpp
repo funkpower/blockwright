@@ -896,7 +896,8 @@ void CanvasView::paintReferenceLayers(QPainter& p, const QRect& clip) {
         // the copy made for where it was stretched across that: a resize
         // scales it again only once it lands.
         const bool dragged = layerMove_ && layerMove_->reference && layerMove_->id == l->props.id;
-        const QRect place = dragged ? layerMove_->frame : QRect(r.x, r.y, r.width, r.height);
+        const QRect place = dragged ? layerMove_->frame
+                                       : referenceShownRect(QRect(r.x, r.y, r.width, r.height), renderer_->cellSize().width());
         // canvas pixels to view pixels: the zoom
         const QRectF to(QPointF(place.x(), place.y()) * zoom_, QSizeF(place.width(), place.height()) * zoom_);
         const QSize target(int(std::min<double>(to.width(), INT_MAX)), int(std::min<double>(to.height(), INT_MAX)));
@@ -1321,7 +1322,10 @@ QPoint CanvasView::canvasPixelAt(QPoint p) const {
 namespace {
 
 // A reference layer's place and size in canvas pixels, as a rect.
-QRect referenceRect(const ReferenceImage& r) { return {r.x, r.y, r.width, r.height}; }
+// The stored place is at 8 px letter spacing; `cellWidth` is the view's.
+QRect referenceRect(const ReferenceImage& r, int cellWidth) {
+    return referenceShownRect({r.x, r.y, r.width, r.height}, cellWidth);
+}
 
 // The corners of a frame, in referenceHandleAt's order: its edges, not
 // its last pixels.
@@ -1342,7 +1346,7 @@ std::optional<QRect> CanvasView::referenceFrame() const {
         return std::nullopt;
     const QRect r = layerMove_ && layerMove_->reference && layerMove_->id == layer->props.id
                         ? layerMove_->frame
-                        : referenceRect(*layer->props.reference);
+                        : referenceRect(*layer->props.reference, renderer_->cellSize().width());
     const auto view = [&](long long v) { return clampInt(v * zoom_); };
     return QRect(QPoint(view(r.x()), view(r.y())),
                  QSize(view((long long)r.width()), view((long long)r.height())));
@@ -1379,7 +1383,7 @@ void CanvasView::beginLayerMove(QPoint p) {
                              : !layer->props.visible ? tr("Cannot move layer: hidden")
                                                      : tr("Cannot move layer: no picture"));
     } else if (reference) {
-        const QRect from = referenceRect(*layer->props.reference);
+        const QRect from = referenceRect(*layer->props.reference, renderer_->cellSize().width());
         LayerMove m{layer->props.id, canvasPixelAt(p), from.topLeft(), from.topLeft(), from.size()};
         m.reference = true;
         m.from = m.frame = from;
@@ -1481,10 +1485,18 @@ void CanvasView::endLayerMove(bool commit) {
         const Layer* layer = doc_->layers().find(m.id);
         if (commit && m.frame != m.from && layer && layer->props.reference) {
             LayerProperties props = layer->props;
-            props.reference->x = m.frame.x();
-            props.reference->y = m.frame.y();
-            props.reference->width = m.frame.width();
-            props.reference->height = m.frame.height();
+            const ReferenceImage& was = *props.reference;
+            const int cw = renderer_->cellSize().width();
+            // stored at 8 px; a move keeps the stored size, whatever the view's rounding
+            QRect place = referenceStoredRect(m.frame, cw);
+            if (m.frame.size() == m.from.size())
+                place.setSize({was.width, was.height});
+            if (place == QRect(was.x, was.y, was.width, was.height))
+                return;
+            props.reference->x = place.x();
+            props.reference->y = place.y();
+            props.reference->width = place.width();
+            props.reference->height = place.height();
             ownChange([&] {
                 doc_->setLayerProperties(m.id, std::move(props),
                                          m.frame.size() == m.from.size() ? tr("Move Layer") : tr("Resize Layer"));

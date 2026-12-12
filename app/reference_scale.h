@@ -53,6 +53,13 @@ bool areaScale(const QImage& src, QImage& dst, double kx, double ky);
 // larger than w x h.
 QSize fitPixels(double w, double h, qint64 budget);
 
+// A reference layer's place is stored in canvas pixels at 8 px letter spacing.
+// At `cellWidth` (8 or 9) px it is shown with its horizontal edges scaled by
+// cellWidth / 8, so it stays over the same cells; rows are 16 px at both.
+// referenceStoredRect is the inverse, for a place the view has dragged.
+QRect referenceShownRect(const QRect& stored, int cellWidth);
+QRect referenceStoredRect(const QRect& shown, int cellWidth);
+
 // Returns a reference picture of at most `limit` px (PLAN §4). Uses native
 // scaled decoding where supported (JPEG); otherwise refuses headers beyond
 // kMaxReferenceDecodePixels before decoding in full and shrinking. Caps Qt's

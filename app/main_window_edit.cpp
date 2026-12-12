@@ -68,7 +68,8 @@ bool MainWindow::loadReferenceImage(const QString& path, QString* error) {
     }
     ReferenceImage picture;
     picture.bytes = std::make_shared<const std::string>(bytes.toStdString());
-    picture.width = std::max(1, view_->canvasPixels().width());
+    // stored at 8 px letter spacing: the canvas width in cells, 8 px each
+    picture.width = std::max(1, doc_.canvas().width() * 8);
     picture.height = int(std::clamp<double>(std::round(double(picture.width) * original.height() / original.width()),
                                             1, ReferenceImage::kMaxPlace));
     const auto kept = picture.bytes;

@@ -163,7 +163,7 @@ TEST_CASE("text, generator, smaller, moved and larger layers keep all their cell
         }
 }
 
-TEST_CASE("a reference picture moves in canvas pixels, a cell 8 or 9 by 16, clamped") {
+TEST_CASE("a reference picture moves in canvas pixels, a cell 8 by 16 at either spacing, clamped") {
     LayerStack old = background(10, 6);
     Layer ref = makeLayer(LayerKind::Reference, 0, 0, "Sketch");
     ref.props.reference = ReferenceImage{std::make_shared<const std::string>("not a real png"), 5, -7, 300, 200, 40};
@@ -177,7 +177,7 @@ TEST_CASE("a reference picture moves in canvas pixels, a cell 8 or 9 by 16, clam
         CHECK(r.props.y == 0);
         CHECK(r.bounds() == CellRect{0, 0, 0, 0});
         REQUIRE(r.props.reference);
-        CHECK(r.props.reference->x == 5 + 10 * cellWidth);
+        CHECK(r.props.reference->x == 5 + 10 * 8);  // stored on the 8 px base at either spacing
         CHECK(r.props.reference->y == -7 + 4 * 16);
         CHECK(r.props.reference->width == 300);
         CHECK(r.props.reference->height == 200);
@@ -363,6 +363,6 @@ TEST_CASE("cropping to the top-left rectangle shifts nothing, and a rectangle mo
     CHECK(same[1].props.reference->x == 40);
     const LayerStack moved = cropCanvas(old, CellRect{2, 1, 5, 2}, 9);
     REQUIRE(moved[1].props.reference);
-    CHECK(moved[1].props.reference->x == 40 - 2 * 9);
+    CHECK(moved[1].props.reference->x == 40 - 2 * 8);  // 8 px base at 9 px spacing
     CHECK(moved[1].props.reference->y == 50 - 1 * 16);
 }

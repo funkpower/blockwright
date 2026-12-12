@@ -659,7 +659,11 @@ void moveLayer(State& s, const Step& st) {
     const auto place = [](long long v) {
         return int(std::clamp<long long>(v, -ReferenceImage::kMaxPlace, ReferenceImage::kMaxPlace));
     };
-    l.props.reference->x = place((long long)l.props.reference->x + st.dx);
+    // The drag moves the picture as shown (the stored place scaled to the
+    // cell width) and stores it back on the 8 px base (endLayerMove).
+    const long long cw = canvasCellWidth(s.p.sauce);
+    const long long shown = std::llround(double(l.props.reference->x) * double(cw) / 8.0);
+    l.props.reference->x = place(std::llround(double(shown + st.dx) * 8.0 / double(cw)));
     l.props.reference->y = place((long long)l.props.reference->y + st.dy);
 }
 
@@ -1055,7 +1059,7 @@ void openReferenceImage(State& s, const Step& st) {
                      std::to_string(ReferenceImage::kMaxDecodePixels) + "), as File > Open Reference Image... refuses it");
     ReferenceImage picture;
     picture.bytes = std::make_shared<const std::string>(bytes);
-    picture.width = std::max(1, s.width() * canvasCellWidth(s.p.sauce));
+    picture.width = std::max(1, s.width() * 8);
     picture.height = int(std::clamp<double>(std::round(double(picture.width) * size->second / size->first), 1,
                                             ReferenceImage::kMaxPlace));
     Layer layer = makeLayer(LayerKind::Reference, 0, 0, freeLayerName(s, "Reference"));

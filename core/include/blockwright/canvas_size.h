@@ -49,8 +49,8 @@ std::optional<std::string> canvasSizeProblem(const LayerStack& stack, int width,
 // the canvas as a space in that half's colours (PLAN §16). Every other
 // layer (smaller, moved or larger, and every text, generator and reference
 // layer) keeps all its cells and moves by `shift`; a reference picture by
-// `shift` in canvas pixels, a cell being `cellWidth` (8, or 9 with 9 px
-// letter spacing) by 16, clamped to ReferenceImage::kMaxPlace. Ids, order,
+// `shift` in canvas pixels on the 8 px base the picture is stored in, a cell
+// being 8 by 16 at either letter spacing (`cellWidth` is not used), clamped to ReferenceImage::kMaxPlace. Ids, order,
 // the next id and every other property stay as they are. `shift` may put
 // the old canvas anywhere; nothing here checks the size (canvasSizeProblem).
 LayerStack resizeCanvas(const LayerStack& stack, int width, int height, CellShift shift, int cellWidth);

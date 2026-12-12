@@ -83,7 +83,7 @@ std::optional<std::string> canvasSizeProblem(const LayerStack& stack, int width,
     return std::nullopt;
 }
 
-LayerStack resizeCanvas(const LayerStack& stack, int width, int height, CellShift shift, int cellWidth) {
+LayerStack resizeCanvas(const LayerStack& stack, int width, int height, CellShift shift, [[maybe_unused]] int cellWidth) {
     LayerStack out = stack;
     const CellRect canvas = stack.canvasRect();
     out.resize(width, height);
@@ -102,7 +102,7 @@ LayerStack resizeCanvas(const LayerStack& stack, int width, int height, CellShif
             l.props.y = int(std::clamp<long long>(1LL * l.props.y + shift.dy, INT_MIN, INT_MAX));
         }
         if (l.props.reference) {
-            l.props.reference->x = movePlace(l.props.reference->x, 1LL * shift.dx * cellWidth);
+            l.props.reference->x = movePlace(l.props.reference->x, 1LL * shift.dx * 8);
             l.props.reference->y = movePlace(l.props.reference->y, 1LL * shift.dy * 16);
         }
     }

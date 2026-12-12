@@ -1065,3 +1065,25 @@ TEST_CASE("a moved and resized reference layer saves and opens where it was put"
     REQUIRE(w.document()->setActiveLayer(layer->props.id));
     CHECK(w.canvasView()->referenceFrame() == QRect(-4, 6, 200, 80));
 }
+
+TEST_CASE("A reference layer stays over the same cells when letter spacing goes from 8 to 9 px", "[reference]") {
+    MainWindow w;
+    Document* d = w.document();
+    CanvasView* v = w.canvasView();
+    REQUIRE(v->zoom() == 2);
+    const LayerId id = addPicture(d);
+    // 8 px cells: x 8, width 80 canvas pixels, row 8, height 40
+    CHECK(v->referenceFrame() == QRect(16, 16, 160, 80));
+
+    REQUIRE(d->setLetterSpacing(9));
+    // 9 px cells: the columns scale by 9/8, the rows don't
+    CHECK(v->referenceFrame() == QRect(18, 16, 180, 80));
+    CHECK(place(d, id) == QRect(8, 8, 80, 40));  // the stored place stays at the 8 px base
+
+    // moving it by 9 canvas pixels (one cell) at 9 px is 8 stored pixels
+    drag(v, {40, 40}, {58, 40}, Qt::AltModifier);
+    CHECK(place(d, id) == QRect(16, 8, 80, 40));
+
+    REQUIRE(d->setLetterSpacing(8));
+    CHECK(v->referenceFrame() == QRect(32, 16, 160, 80));
+}
