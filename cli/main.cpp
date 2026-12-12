@@ -183,8 +183,18 @@ bw::AnsiDocument load(const std::string& path) {
     if (bw::project::isProjectInput(path))
         return bw::project::toAnsi(loadProject(path));
     const std::string data = readFile(path, kMaxFlatBytes);
-    if (data.empty())
-        throw Failure{path + ": empty file"};
+    if (data.empty()) {
+        // What exporting a blank canvas to IRC writes: an empty .irc or .txt
+        // is a blank document, not a damaged file.
+        const QString ext = QFileInfo(QString::fromStdString(path)).suffix().toLower();
+        if (!gFromIrc && ext != QLatin1String("irc") && ext != QLatin1String("txt"))
+            throw Failure{path + ": empty file"};
+        try {
+            return bw::irc::readIrcText(data);
+        } catch (const bw::AnsiError& e) {
+            throw Failure{path + ": " + e.what()};
+        }
+    }
     bw::AnsiDocument doc;
     try {
         doc = gFromIrc                    ? bw::irc::readIrcText(data)
@@ -476,6 +486,44 @@ void refuseProjectOutput(const char* cmd, const char* writes, const QString& out
     if (QFileInfo(out).suffix().compare(QLatin1String("bwp"), Qt::CaseInsensitive) == 0)
         throw Failure{out.toStdString() + ": not written: " + cmd + " writes " + writes +
                       "; use pack for a project"};
+}
+
+// The format an output's extension names, when it names one of ours: an
+// unknown or missing extension names none.
+struct NamedFormat {
+    const char* format;
+    std::vector<const char*> exts;
+};
+const NamedFormat kNamedFormats[] = {
+    {"PNG", {"png"}}, {"ANSI", {"ans"}}, {"XBIN", {"xb", "xbin"}}, {"BIN", {"bin"}},
+    {"IRC text", {"irc"}}, {"Micron", {"mu"}}, {"project", {"bwp"}},
+};
+
+// render and convert refuse an output named for another format than the one
+// they write (render x.ans out.ans would write a PNG under an .ans name): a
+// usage error naming the format and its extensions. `format` and `exts` say
+// what `cmd` writes; an unknown or missing extension passes.
+void refuseOtherFormat(const char* cmd, const char* format, std::initializer_list<const char*> exts,
+                       const QString& out, const QString& in) {
+    // an output that is the input is refused for that, with its own status
+    std::error_code ec;
+    if (std::filesystem::equivalent(QFile::encodeName(in).toStdString(), QFile::encodeName(out).toStdString(), ec))
+        return;
+    const QString suffix = QFileInfo(out).suffix().toLower();
+    if (suffix.isEmpty())
+        return;
+    for (const char* e : exts)
+        if (suffix == QLatin1String(e))
+            return;
+    for (const NamedFormat& f : kNamedFormats)
+        for (const char* e : f.exts)
+            if (suffix == QLatin1String(e)) {
+                std::string want;
+                for (const char* x : exts)
+                    want += std::string(want.empty() ? "" : ", ") + "." + x;
+                throw Usage{out.toStdString() + ": " + cmd + " writes " + format + " (" + want + "), but ." +
+                            e + " names " + f.format + "; name the output " + want};
+            }
 }
 
 // A --palette or --fit-palette value: a preset's name, else a palette
@@ -926,10 +974,33 @@ void refuseUtf8Binary(const QString& out) {
         throw Usage{"--output-encoding utf-8 writes an .ans; " + out.toStdString() + " is XBIN or BIN, which are CP437"};
 }
 
+// The one parser for numeric option values: plain decimal digits and nothing
+// else (no sign, no spaces; leading zeros are fine). No option takes a
+// negative number. nullopt for anything else, or for more than 18 digits after any leading zeros.
+std::optional<long long> plainNumber(const QString& s) {
+    if (s.isEmpty())
+        return std::nullopt;
+    for (const QChar c : s)
+        if (c < QLatin1Char('0') || c > QLatin1Char('9'))
+            return std::nullopt;
+    qsizetype lead = 0;
+    while (lead < s.size() - 1 && s[lead] == QLatin1Char('0'))
+        ++lead;
+    if (s.size() - lead > 18)
+        return std::nullopt;
+    long long v = 0;
+    for (qsizetype i = lead; i < s.size(); ++i) {
+        const QChar c = s[i];
+        v = v * 10 + (c.unicode() - u'0');
+    }
+    return v;
+}
+
 // A positive integer option value, or a usage error naming the option.
 int intValue(const QString& s, const char* option, int lo, int hi) {
-    bool ok = false;
-    const int v = s.toInt(&ok);
+    const std::optional<long long> n = plainNumber(s);
+    const bool ok = n.has_value();
+    const long long v = n.value_or(0);
     if (!ok || v < lo || v > hi)
         throw Usage{std::string("--") + option + " must be " + std::to_string(lo) + "-" + std::to_string(hi) +
                     ", not '" + s.toStdString() + "'"};
@@ -943,9 +1014,9 @@ bw::Ramp rampValue(const QString& s) {
     bw::Ramp r;
     r.name = s.toStdString();
     for (const QString& part : s.split(QLatin1Char(','))) {
-        bool ok = false;
-        const int v = part.trimmed().toInt(&ok);
-        if (!ok || v < 0 || v > 15) {
+        const std::optional<long long> num = plainNumber(part);
+        const long long v = num.value_or(0);
+        if (!num || v > 15) {
             std::string names;
             for (const bw::Ramp& n : bw::namedRamps())
                 names += (names.empty() ? "" : ", ") + n.name;
@@ -963,8 +1034,9 @@ bw::Ramp rampValue(const QString& s) {
 // bytes, the range the app's Budget dialog and a project take
 // (irc::validBudget).
 std::size_t budgetValue(const QString& s) {
-    bool ok = false;
-    const qulonglong v = s.toULongLong(&ok);
+    const std::optional<long long> n = plainNumber(s);
+    const bool ok = n.has_value();
+    const auto v = static_cast<qulonglong>(n.value_or(0));
     if (!ok || v > bw::irc::kMaxBudget || !bw::irc::validBudget(static_cast<std::size_t>(v)))
         throw Usage{"--budget takes " + std::to_string(bw::irc::kMinBudget) + " to " +
                     std::to_string(bw::irc::kMaxBudget) + " bytes"};
@@ -977,8 +1049,9 @@ bw::lint::Box boxValue(const QString& s) {
     int v[4] = {};
     bool ok = parts.size() == 4;
     for (int i = 0; ok && i < 4; ++i) {
-        v[i] = parts[i].trimmed().toInt(&ok);
-        ok = ok && v[i] >= 0;
+        const std::optional<long long> n = plainNumber(parts[i]);
+        ok = n.has_value() && *n <= std::numeric_limits<int>::max();
+        v[i] = ok ? int(*n) : 0;
     }
     if (!ok)
         throw Usage{"--box takes x0,y0,x1,y1 (cells from 0, corners included), not '" + s.toStdString() + "'"};
@@ -994,8 +1067,9 @@ std::vector<std::pair<int, int>> pathValue(const QString& s) {
         int v[2] = {};
         ok = xy.size() == 2;
         for (int i = 0; ok && i < 2; ++i) {
-            v[i] = xy[i].trimmed().toInt(&ok);
-            ok = ok && v[i] >= 0;
+            const std::optional<long long> n = plainNumber(xy[i]);
+            ok = n.has_value() && *n <= std::numeric_limits<int>::max();
+            v[i] = ok ? int(*n) : 0;
         }
         if (!ok)
             break;
@@ -1632,7 +1706,7 @@ int libraryList(const std::optional<std::string>& dir, const std::optional<std::
     if (dir) {
         dirs.push_back(libraryDir(*dir));
     } else if (userDir) {
-        dirs.push_back(*userDir);
+        dirs.push_back(libraryDir(userDir->string()));
     } else {
         // Beside the real binary, not a symlink to it.
         const auto native = [](const QString& p) { return std::filesystem::path(QFile::encodeName(p).toStdString()); };
@@ -1845,6 +1919,12 @@ int libraryAdd(const std::filesystem::path& lib, const std::string& collection,
 // nothing.
 int libraryRemove(const std::filesystem::path& lib, const std::vector<std::filesystem::path>& stamps, bool yes,
                   bool permanent) {
+    // a path that isn't a stamp's .ans (or a .prefab.json) is a bad
+    // argument, with or without --yes
+    for (const std::filesystem::path& s : stamps)
+        if (!bw::library::isArtName(s) && !bw::library::isPrefabName(s))
+            throw Usage{"library remove takes one or more stamps' .ans files: " + printable(s.string()) +
+                        " isn't one"};
     if (!yes) {
         for (const std::filesystem::path& s : stamps) {
             try {
@@ -1904,15 +1984,21 @@ int main(int argc, char** argv) {
     parser.setApplicationDescription(QStringLiteral(
         "Headless Blockwright.\n\n"
         "Commands:\n"
-        "  info <file>          dimensions and SAUCE fields\n"
+        "  info <file>          dimensions and SAUCE fields (an empty .irc or .txt is\n"
+        "                       a blank document, as export --irc of a blank canvas\n"
+        "                       writes one); a SAUCE height past 5000 rows is cut to\n"
+        "                       5000 with a warning\n"
         "  convert <in> <out>   read an .ans and write it back out as .ans, XBIN\n"
         "                       (<out> named .xb) or BIN (.bin); <out> may be\n"
         "                       <in>, which is rewritten in place (export and\n"
         "                       render refuse to write over their input); a\n"
-        "                       .bwp <out> is refused: pack writes a project\n"
+        "                       .bwp <out> is refused: pack writes a project; an\n"
+        "                       <out> named .png, .irc or .mu is a usage error\n"
         "  render <in> <out>    draw an .ans as a PNG in its own palette (an XBIN's\n"
         "                       or a project's) or the one --palette gives, with\n"
         "                       the IBM VGA font; a .bwp <out> is refused\n"
+        "                       (so is an <out> named .ans, .xb, .bin, .irc or .mu:\n"
+        "                       a usage error, as it names another format)\n"
         "  remap --map M <in> <out>\n"
         "                       map the cells' colour indices (3=11,11=3 swaps 3\n"
         "                       and 11; or 16 hex digits, digit n what n becomes)\n"
@@ -2361,29 +2447,6 @@ int main(int argc, char** argv) {
     parser.addOption(userLibraryOpt);
     parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("info, convert, render, remap, export, shade, lint, library, pack, unpack, snapshot, add-generator, run-generators, import-scene, prefab or replay"));
     parser.addPositionalArgument(QStringLiteral("args"), QStringLiteral("command arguments"), QStringLiteral("[args...]"));
-    if (!parser.parse(QCoreApplication::arguments())) {
-        std::cerr << "blockwright-cli: " << parser.errorText().toStdString() << "\n";
-        return kUsage;
-    }
-    if (parser.isSet(versionOpt)) {
-        // The version stays the first line, for the scripts that read it
-        std::cout << "blockwright-cli " << BLOCKWRIGHT_VERSION << " (" << BLOCKWRIGHT_GIT_COMMIT << ")\n\n"
-                  << bw::kLogoText << "\n"
-                  << bw::kFontCredit << bw::kUnifontCredit;
-        return kOk;
-    }
-    // Printed here rather than by showHelp(), which on Windows puts the text
-    // in a message box when it finds no console, as under a pipe it may not.
-    if (parser.isSet(helpOpt)) {
-        if (parser.positionalArguments().value(0) == QLatin1String("replay")) {
-            std::cout << kReplayHelp;
-            return kOk;
-        }
-        std::cout << bw::kLogoText << "\n" << parser.helpText().toStdString();
-        return kOk;
-    }
-
-    const QStringList args = parser.positionalArguments();
     auto usage = [](const char* msg) {
         std::cerr << "blockwright-cli: " << msg << "\n"
                   << "usage: blockwright-cli info <file> | convert [--allow-lossy] [--palette P] <in> <out>\n"
@@ -2419,6 +2482,27 @@ int main(int argc, char** argv) {
                   << "       convert and render take --from irc: the input is IRC text (.txt)\n";
         return kUsage;
     };
+    if (!parser.parse(QCoreApplication::arguments()))
+        return usage(parser.errorText().toStdString().c_str());
+    if (parser.isSet(versionOpt)) {
+        // The version stays the first line, for the scripts that read it
+        std::cout << "blockwright-cli " << BLOCKWRIGHT_VERSION << " (" << BLOCKWRIGHT_GIT_COMMIT << ")\n\n"
+                  << bw::kLogoText << "\n"
+                  << bw::kFontCredit << bw::kUnifontCredit;
+        return kOk;
+    }
+    // Printed here rather than by showHelp(), which on Windows puts the text
+    // in a message box when it finds no console, as under a pipe it may not.
+    if (parser.isSet(helpOpt)) {
+        if (parser.positionalArguments().value(0) == QLatin1String("replay")) {
+            std::cout << kReplayHelp;
+            return kOk;
+        }
+        std::cout << bw::kLogoText << "\n" << parser.helpText().toStdString();
+        return kOk;
+    }
+
+    const QStringList args = parser.positionalArguments();
     if (args.isEmpty())
         return usage("no command given");
     const QString cmd = args.first();
@@ -2518,6 +2602,7 @@ int main(int argc, char** argv) {
             if (args.size() != 3)
                 return usage("convert takes an input and an output file");
             refuseProjectOutput("convert", ".ans, .xb or .bin", args[2]);
+            refuseOtherFormat("convert", "ANSI, XBIN or BIN", {"ans", "xb", "xbin", "bin"}, args[2], args[1]);
             refuseUtf8Binary(args[2]);
             std::optional<std::optional<bw::Palette>> palette;
             if (parser.isSet(paletteOpt))
@@ -2547,6 +2632,7 @@ int main(int argc, char** argv) {
             if (args.size() != 3)
                 return usage("render takes an input .ans and an output .png");
             refuseProjectOutput(parser.isSet(ircOpt) ? "render --irc" : "render", "a PNG", args[2]);
+            refuseOtherFormat(parser.isSet(ircOpt) ? "render --irc" : "render", "a PNG", {"png"}, args[2], args[1]);
             bw::RenderOptions opts;
             opts.scale = intValue(parser.value(scaleOpt), "scale", 1, bw::kMaxScale);
             if (parser.isSet(fontWidthOpt))
@@ -2819,8 +2905,9 @@ int main(int argc, char** argv) {
                 return usage("run-generators takes one project");
             std::vector<bw::LayerId> ids;
             for (const QString& v : parser.values(layerOpt)) {
-                bool ok = false;
-                const qulonglong id = v.toULongLong(&ok);
+                const std::optional<long long> n = plainNumber(v);
+                const bool ok = n.has_value();
+                const auto id = static_cast<qulonglong>(n.value_or(0));
                 if (!ok || id == 0 || id > std::numeric_limits<bw::LayerId>::max())
                     return usage(("--layer takes a layer id, not '" + v.toStdString() + "'").c_str());
                 ids.push_back(static_cast<bw::LayerId>(id));

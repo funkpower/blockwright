@@ -95,13 +95,16 @@ struct ReadLoss {
     int markX = -1, markY = -1;
     // Clusters read as their base, their marks dropped: the pool was full.
     int poolRefused = 0;
+    // The SAUCE height (TInfo2) when it is past kMaxRows and the canvas was
+    // cut to kMaxRows; 0 when it was not.
+    int sauceHeightClamped = 0;
 
     // What a Micron page had that its cells don't keep.
     MicronReadLoss micron;
     // What IRC text had that its cells don't keep.
     IrcReadLoss irc;
 
-    bool lossy() const { return marksDropped || poolRefused || micron.lossy() || irc.lossy(); }
+    bool lossy() const { return marksDropped || poolRefused || sauceHeightClamped || micron.lossy() || irc.lossy(); }
 };
 
 struct AnsiDocument {

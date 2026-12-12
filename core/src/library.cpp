@@ -2164,9 +2164,19 @@ namespace {
 std::pair<std::string, StampFiles> stampFromFile(const Collection& c, const fs::path& ans) {
     std::string name;
     StampFiles files;
-    if (present(pairedSidecar(ans))) {
+    if (const fs::path side = pairedSidecar(ans); present(side)) {
         // A stamp: copied as it is, into the collection's category.
-        const Stamp s = readStamp(ans);
+        Stamp s;
+        try {
+            s = readStamp(ans);
+        } catch (const LibraryError& e) {
+            // An .ans with an unrelated .json of its stem beside it is refused
+            // for the .json: say which file was taken as the sidecar.
+            const std::string what = e.what();
+            if (what.rfind("sidecar", 0) != 0)
+                throw;
+            throw LibraryError(what + " (" + side.filename().string() + ", the .json beside it with its name, was read as its sidecar)");
+        }
         StampMeta meta = s.meta;
         meta.category = c.name;
         try {

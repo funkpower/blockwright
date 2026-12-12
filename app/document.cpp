@@ -493,13 +493,27 @@ bool Document::read(const QString& path, AnsiDocument* out, QString* error, std:
         *error = Document::readError(e);
         return false;
     }
+    const std::string name = QFile::encodeName(path).toStdString();
     if (data.empty()) {
-        *error = tr("the file is empty");
-        return false;
+        // What File > Export IRC Text writes for a blank canvas: an empty
+        // IRC text file is a blank document, as the CLI reads it. An empty
+        // .ans (or anything read as art) is still refused.
+        // (.irc too, as the CLI reads it: there is no content to sniff)
+        const bool ircName = irc::isIrcTextName(name) ||
+                             QFileInfo(path).suffix().compare(QLatin1String("irc"), Qt::CaseInsensitive) == 0;
+        const bool asIrc = txt == TxtAs::Irc || (txt == TxtAs::Sniff && !encoding && ircName);
+        if (!asIrc) {
+            *error = tr("the file is empty");
+            return false;
+        }
+        *out = irc::readIrcText(std::string_view(data));
+        if (readIrc)
+            *readIrc = true;
+        openAsEditor(*out);
+        return true;
     }
     try {
         const std::string_view bytes(data);
-        const std::string name = QFile::encodeName(path).toStdString();
         // a Micron page is UTF-8 whatever `encoding` says, as NomadNet reads it
         if (micron::isPage(name)) {
             *out = micron::parse(bytes);

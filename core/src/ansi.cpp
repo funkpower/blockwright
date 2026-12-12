@@ -694,11 +694,12 @@ AnsiDocument parseAnsi(std::string_view file, const ParseOptions& opts) {
     AnsiDocument doc;
     doc.sauce = std::move(split.sauce);
     doc.encoding = opts.encoding.value_or(detectEncoding(split.content));
-    int width = opts.defaultWidth, minHeight = 0;
+    int width = opts.defaultWidth, minHeight = 0, sauceHeightClamped = 0;
     if (doc.sauce && doc.sauce->isCharacterArt()) {
         if (doc.sauce->tinfo1)
             width = doc.sauce->tinfo1;
         minHeight = std::min<int>(doc.sauce->tinfo2, kMaxRows);
+        sauceHeightClamped = doc.sauce->tinfo2 > kMaxRows ? doc.sauce->tinfo2 : 0;
         doc.ice = doc.sauce->ice();
     }
     if (width < 1 || width > kMaxColumns)
@@ -706,6 +707,7 @@ AnsiDocument parseAnsi(std::string_view file, const ParseOptions& opts) {
     Parser parser(width, doc.ice, doc.encoding == TextEncoding::Utf8, opts.poolCap);
     parser.run(split.content);
     doc.readLoss = parser.loss();
+    doc.readLoss.sauceHeightClamped = sauceHeightClamped;
     if (parser.empty())
         throw AnsiError("no ANSI content (nothing is drawn)");
     doc.canvas = parser.canvas();
