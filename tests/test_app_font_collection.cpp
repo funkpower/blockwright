@@ -29,6 +29,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <atomic>
+#include <functional>
 
 using namespace bw;
 

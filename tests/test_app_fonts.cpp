@@ -34,6 +34,7 @@
 #include "undo_stack.h"
 
 #include <filesystem>
+#include <functional>
 
 using namespace bw;
 namespace fs = std::filesystem;

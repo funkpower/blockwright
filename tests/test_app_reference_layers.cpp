@@ -240,6 +240,22 @@ TEST_CASE("Layer > Reference Opacity sets the active reference layer's, as an un
     CHECK(act(w, "referenceOpacity50")->isChecked());
 }
 
+TEST_CASE("Layer > Reference Opacity shows no check for an opacity off the menu, and still sets one", "[reference]") {
+    MainWindow w;
+    Document* d = w.document();
+    const LayerId id = d->addReferenceLayer(ReferenceImage{encoded(filled(2, 2, Qt::red)), 0, 0, 8, 8, 60});
+    REQUIRE(id);
+    for (const char* name : {"referenceOpacity25", "referenceOpacity50", "referenceOpacity75", "referenceOpacity100"})
+        CHECK_FALSE(act(w, name)->isChecked());
+    act(w, "referenceOpacity75")->trigger();
+    CHECK(d->layers().find(id)->props.reference->opacity == 75);
+    CHECK(act(w, "referenceOpacity75")->isChecked());
+    d->undoStack()->undo();
+    CHECK(d->layers().find(id)->props.reference->opacity == 60);
+    for (const char* name : {"referenceOpacity25", "referenceOpacity50", "referenceOpacity75", "referenceOpacity100"})
+        CHECK_FALSE(act(w, name)->isChecked());
+}
+
 TEST_CASE("paint tools leave a reference layer alone; Alt+drag refuses a hidden one", "[reference]") {
     MainWindow w;
     Document* d = w.document();

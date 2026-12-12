@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QGridLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QLineEdit>
 #include <QRegularExpressionValidator>
 #include <QSlider>
@@ -57,6 +58,9 @@ MicronColourDialog::MicronColourDialog(Rgb initial, const QString& title, QWidge
     code_->setToolTip(tr("Three hex digits, as `F and `B write them"));
     codeLabel->setBuddy(code_);
     connect(code_, &QLineEdit::textEdited, this, [this](const QString& text) {
+        // OK waits for a whole code: a short one would silently keep the sliders' colour
+        if (buttons_)
+            buttons_->button(QDialogButtonBox::Ok)->setEnabled(text.size() == 3);
         if (text.size() != 3)
             return;
         for (int i = 0; i < 3; ++i)
@@ -71,7 +75,7 @@ MicronColourDialog::MicronColourDialog(Rgb initial, const QString& title, QWidge
     swatch_->setAutoFillBackground(true);
     swatch_->setFrameShape(QFrame::Box);
     grid->addWidget(swatch_, 0, 3, 4, 1);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto* buttons = buttons_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto* layout = new QVBoxLayout(this);
@@ -98,6 +102,8 @@ void MicronColourDialog::sync() {
     // a field being typed in keeps what was typed
     if (code_->text().compare(code(), Qt::CaseInsensitive) != 0)
         code_->setText(code());
+    if (buttons_)
+        buttons_->button(QDialogButtonBox::Ok)->setEnabled(true);
     const Rgb c = colour();
     QPalette pal = swatch_->palette();
     pal.setColor(QPalette::Window, QColor(c.r, c.g, c.b));

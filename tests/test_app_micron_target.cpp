@@ -43,6 +43,8 @@
 #include <QTimer>
 #include "undo_stack.h"
 
+#include <functional>
+
 using namespace bw;
 
 namespace {
@@ -211,6 +213,20 @@ TEST_CASE("the Micron colour dialog offers the 4096 twelve-bit colours", "[app][
     code->setText(QStringLiteral("0"));
     emit code->textEdited(code->text());
     CHECK(dialog.digits() == std::array<int, 3>{10, 5, 15});
+    // and OK waits for a whole code
+    auto* ok = dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+    CHECK_FALSE(ok->isEnabled());
+    code->setText(QStringLiteral("12"));
+    emit code->textEdited(code->text());
+    CHECK_FALSE(ok->isEnabled());
+    code->setText(QStringLiteral("123"));
+    emit code->textEdited(code->text());
+    CHECK(ok->isEnabled());
+    code->setText(QStringLiteral("1"));
+    emit code->textEdited(code->text());
+    CHECK_FALSE(ok->isEnabled());
+    red->setValue(3);  // a slider move rewrites the field, so OK is back
+    CHECK(ok->isEnabled());
 
     dialog.setDigits(2, 4, 6);
     CHECK(code->text() == QStringLiteral("246"));
