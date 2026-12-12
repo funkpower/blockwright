@@ -476,12 +476,35 @@ bool looksLikeIrcText(std::string_view bytes) {
     return true;
 }
 
-bool isIrcTextName(std::string_view path) {
-    if (path.size() < 4)
+namespace {
+bool endsInsensitive(std::string_view path, std::string_view suffix) {
+    if (path.size() < suffix.size())
         return false;
-    std::string ext(path.substr(path.size() - 4));
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return ext == ".txt";
+    const std::string_view tail = path.substr(path.size() - suffix.size());
+    return std::equal(tail.begin(), tail.end(), suffix.begin(), [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) == b;
+    });
+}
+} // namespace
+
+bool isDotIrcName(std::string_view path) { return endsInsensitive(path, ".irc"); }
+
+bool isIrcTextName(std::string_view path) {
+    auto ends = [&](std::string_view suffix) {
+        if (path.size() < suffix.size())
+            return false;
+        const std::string_view tail = path.substr(path.size() - suffix.size());
+        return std::equal(tail.begin(), tail.end(), suffix.begin(), [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == b;
+        });
+    };
+    return ends(".txt") || ends(".irc");
+}
+
+bool isBlankIrcText(std::string_view bytes) {
+    if (bytes.starts_with("\xEF\xBB\xBF"))
+        bytes.remove_prefix(3);
+    return std::all_of(bytes.begin(), bytes.end(), [](char c) { return c == '\n' || c == '\r'; });
 }
 
 } // namespace bw::irc

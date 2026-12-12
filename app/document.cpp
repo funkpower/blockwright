@@ -522,32 +522,25 @@ bool Document::read(const QString& path, AnsiDocument* out, QString* error, std:
         return false;
     }
     const std::string name = QFile::encodeName(path).toStdString();
-    if (data.empty()) {
-        // What File > Export IRC Text writes for a blank canvas: an empty
-        // IRC text file is a blank document, as the CLI reads it. An empty
-        // .ans (or anything read as art) is still refused.
-        // (.irc too, as the CLI reads it: there is no content to sniff)
-        const bool ircName = irc::isIrcTextName(name) ||
-                             QFileInfo(path).suffix().compare(QLatin1String("irc"), Qt::CaseInsensitive) == 0;
-        const bool asIrc = txt == TxtAs::Irc || (txt == TxtAs::Sniff && !encoding && ircName);
-        if (!asIrc) {
-            *error = tr("the file is empty");
-            return false;
-        }
-        *out = irc::readIrcText(std::string_view(data));
-        if (readIrc)
-            *readIrc = true;
-        openAsEditor(*out);
-        return true;
+    // IRC text is read for the IRC filter, or for a .txt or .irc that holds
+    // mIRC codes or nothing but blank lines (what File > Export IRC Text
+    // writes for a blank canvas); an empty .ans is still refused
+    const std::string_view bytes(data);
+    // A .irc is IRC text unless it holds an ANSI escape (`ESC [`); a .txt only
+    // when it holds mIRC codes or nothing but blank lines.
+    const bool sniffIrc = irc::isDotIrcName(name) ? bytes.find("\x1b[") == std::string_view::npos
+                                                  : (irc::looksLikeIrcText(bytes) || irc::isBlankIrcText(bytes));
+    const bool asIrc = txt == TxtAs::Irc || (txt == TxtAs::Sniff && !encoding && irc::isIrcTextName(name) && sniffIrc);
+    if (data.empty() && !asIrc) {
+        *error = tr("the file is empty");
+        return false;
     }
     try {
-        const std::string_view bytes(data);
         // a Micron page is UTF-8 whatever `encoding` says, as NomadNet reads it
         if (micron::isPage(name)) {
             *out = micron::parse(bytes);
-        } else if (txt == TxtAs::Irc || (txt == TxtAs::Sniff && !encoding && irc::isIrcTextName(name) &&
-                                          irc::looksLikeIrcText(bytes))) {
-            // IRC text is UTF-8, as a client reads it; a .txt without mIRC
+        } else if (asIrc) {
+            // IRC text is UTF-8, as a client reads it; a .txt or .irc without mIRC
             // codes, with an ANSI escape or with bytes that aren't UTF-8 is
             // read as an .ans below
             *out = irc::readIrcText(bytes);

@@ -72,9 +72,18 @@ std::vector<std::string> readNotes(const ReadLoss& loss);
 // Reading IRC text).
 bool looksLikeIrcText(std::string_view bytes);
 
-// Whether `path` names IRC text: it ends in .txt, in any case. The app opens
-// such a file with readIrcText when looksLikeIrcText; the CLI only with
-// --from irc.
+// Whether `bytes` hold nothing but newlines, CRs and an optional BOM (an
+// empty file too): a blank IRC document, with no code to sniff.
+bool isBlankIrcText(std::string_view bytes);
+
+// Whether `path` ends in .irc, in any case: a file that is IRC text and
+// nothing else, so the app opens it untitled and never saves ANSI to it.
+bool isDotIrcName(std::string_view path);
+
+// Whether `path` names IRC text: it ends in .txt or .irc, in any case. The
+// app opens such a file with readIrcText when looksLikeIrcText or
+// isBlankIrcText; the CLI never takes a name for IRC, only --from irc (and
+// an empty .txt or .irc, which it reads blank).
 bool isIrcTextName(std::string_view path);
 
 } // namespace bw::irc

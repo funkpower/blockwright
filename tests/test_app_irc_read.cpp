@@ -131,9 +131,9 @@ TEST_CASE("File > Open offers IRC text", "[irc][read]") {
     const QStringList filters = openNameFilters();
     REQUIRE_FALSE(filters.isEmpty());
     CHECK(filters.front().contains(QStringLiteral("*.txt")));
-    CHECK(filters.contains(QStringLiteral("IRC text (*.txt)")));
-    CHECK_FALSE(openFilterEncoding(QStringLiteral("IRC text (*.txt)")).has_value());
-    CHECK(openFilterTxt(QStringLiteral("IRC text (*.txt)")) == TxtAs::Irc);
+    CHECK(filters.contains(QStringLiteral("IRC text (*.txt *.irc)")));
+    CHECK_FALSE(openFilterEncoding(QStringLiteral("IRC text (*.txt *.irc)")).has_value());
+    CHECK(openFilterTxt(QStringLiteral("IRC text (*.txt *.irc)")) == TxtAs::Irc);
     CHECK(openFilterTxt(QStringLiteral("ANSI art, CP437 (*.ans)")) == TxtAs::Art);
     CHECK(openFilterTxt(QStringLiteral("ANSI art, UTF-8 (*.ans)")) == TxtAs::Art);
     CHECK(openFilterTxt(QStringLiteral("All files (*)")) == TxtAs::Sniff);
@@ -164,7 +164,7 @@ TEST_CASE("File > Open's IRC text filter opens a .txt under the IRC target", "[i
             return;
         picked = true;
         offered = d->nameFilters();
-        d->selectNameFilter(QStringLiteral("IRC text (*.txt)"));
+        d->selectNameFilter(QStringLiteral("IRC text (*.txt *.irc)"));
         auto* name = d->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
         REQUIRE(name);
         name->setText(path);
@@ -174,7 +174,7 @@ TEST_CASE("File > Open's IRC text filter opens a .txt under the IRC target", "[i
     act(w, "open")->trigger();
     timer.stop();
     REQUIRE(picked);
-    CHECK(offered.contains(QStringLiteral("IRC text (*.txt)")));
+    CHECK(offered.contains(QStringLiteral("IRC text (*.txt *.irc)")));
     checkMixed(w, path, bytes);
     CHECK(recentFiles() == QStringList{QDir::cleanPath(QFileInfo(path).absoluteFilePath())});
 }
