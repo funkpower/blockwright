@@ -2,6 +2,7 @@
 
 #include "canvas_view.h"
 #include "document.h"
+#include "reference_scale.h"
 
 #include "blockwright/layer.h"
 
@@ -222,6 +223,7 @@ QSpinBox* spin(const char* name, int min, int max, const QString& tip) {
 } // namespace
 
 TransformOptions::TransformOptions(CanvasView* view, QWidget* parent) : QWidget(parent), view_(view) {
+    // the fields read on-screen pixels; sync() sets the X and Width ranges from the letter spacing
     x_ = spin("transformX", -kMax, kMax, tr("The reference picture's left edge, in canvas pixels"));
     y_ = spin("transformY", -kMax, kMax, tr("The reference picture's top edge, in canvas pixels"));
     width_ = spin("transformWidth", 1, kMax, tr("The width the reference picture is drawn across, in canvas pixels"));
@@ -259,8 +261,21 @@ TransformOptions::TransformOptions(CanvasView* view, QWidget* parent) : QWidget(
     form->addRow(tr("Scale"), scale_);
 
     const auto place = [this] {
-        if (const Layer* l = placeable(); l && !syncing_)
-            apply(x_->value(), y_->value(), l->props.reference->width, l->props.reference->height);
+        const Layer* l = placeable();
+        if (!l || syncing_)
+            return;
+        // A field left alone keeps its stored value: only an edited one goes back through the conversion.
+        const ReferenceImage& r = *l->props.reference;
+        const QRect was = shownRect(r);
+        const QRect to = referenceStoredRect(QRect(x_->value(), y_->value(), was.width(), was.height()), cellWidth());
+        int x = r.x;
+        if (x_->value() != was.x()) {
+            x = std::clamp(to.x(), -kMax, kMax);
+            // some shown columns (9k+4 at 9 px) are not reachable: a step still moves the place a pixel
+            if (x == r.x)
+                x = std::clamp(r.x + (x_->value() > was.x() ? 1 : -1), -kMax, kMax);
+        }
+        apply(x, y_->value() == was.y() ? r.y : to.y(), r.width, r.height);
     };
     connect(x_, &QSpinBox::valueChanged, this, place);
     connect(y_, &QSpinBox::valueChanged, this, place);
@@ -279,7 +294,17 @@ TransformOptions::TransformOptions(CanvasView* view, QWidget* parent) : QWidget(
     connect(doc, &Document::layersChanged, this, changed);
     connect(doc, &Document::activeLayerChanged, this, changed);
     connect(doc, &Document::reset, this, changed);
+    // letter spacing changes what the fields show
+    connect(doc, &Document::formatChanged, this, [this] { sync(); });
     sync();
+}
+
+int TransformOptions::cellWidth() const {
+    return view_->renderer()->cellSize().width();
+}
+
+QRect TransformOptions::shownRect(const ReferenceImage& r) const {
+    return referenceShownRect(QRect(r.x, r.y, r.width, r.height), cellWidth());
 }
 
 const Layer* TransformOptions::placeable() const {
@@ -343,10 +368,15 @@ void TransformOptions::sync() {
         return;
     }
     const ReferenceImage& r = *l->props.reference;
-    x_->setValue(r.x);
-    y_->setValue(r.y);
-    width_->setValue(r.width);
-    height_->setValue(r.height);
+    const QRect shown = shownRect(r);
+    // the stored limit as shown at this letter spacing
+    const int shownMax = referenceShownRect(QRect(kMax, 0, 1, 1), cellWidth()).x();
+    x_->setRange(-shownMax, shownMax);
+    width_->setRange(1, referenceShownRect(QRect(0, 0, kMax, 1), cellWidth()).width());
+    x_->setValue(shown.x());
+    y_->setValue(shown.y());
+    width_->setValue(shown.width());
+    height_->setValue(shown.height());
     const QSize own = natural(*l);
     scale_->setEnabled(!own.isEmpty());
     if (own.isEmpty())
@@ -437,6 +467,17 @@ void TransformOptions::applyWidth(int width) {
         return;
     const ReferenceImage& r = *l->props.reference;
     const bool keep = keep_->isChecked();
+    // the typed width is on screen: back to the stored one, as a drag's resize goes
+    const QRect was = shownRect(r);
+    if (width != was.width()) {
+        const int shownWidth = width;
+        width = std::clamp(
+            referenceStoredRect(QRect(was.x(), was.y(), shownWidth, was.height()), cellWidth()).width(), 1, kMax);
+        // an unreachable shown edge: a step still resizes by a pixel
+        if (width == r.width)
+            width = std::clamp(r.width + (shownWidth > was.width() ? 1 : -1), 1, kMax);
+    } else
+        width = r.width;
     const QSize size = keep ? kept(width, keptAspect(*l)) : QSize(width, r.height);
     const QScopedValueRollback keeping(keeping_, keep);
     apply(r.x, r.y, size.width(), size.height());

@@ -7,6 +7,7 @@
 // step, "Move Layer" or "Resize Layer". On any other layer, or a hidden or
 // locked one, the fields are off and a line says why.
 
+#include <QRect>
 #include <QSize>
 #include <QWidget>
 
@@ -23,6 +24,7 @@ namespace bw {
 
 class CanvasView;
 struct Layer;
+struct ReferenceImage;
 
 class TransformOptions : public QWidget {
     Q_OBJECT
@@ -51,7 +53,11 @@ private:
     double keptAspect(const Layer& layer);
     void sync();
     // Sets the active reference layer's place and size, one undo step.
+    // The place and size apply takes are stored (8 px base); the fields show
+    // referenceShownRect of them.
     void apply(int x, int y, int width, int height);
+    int cellWidth() const;
+    QRect shownRect(const ReferenceImage& r) const;
     void applyWidth(int width);
     void applyHeight(int height);
     void applyScale(double percent);

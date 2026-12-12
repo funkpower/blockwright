@@ -1087,3 +1087,135 @@ TEST_CASE("A reference layer stays over the same cells when letter spacing goes 
     REQUIRE(d->setLetterSpacing(8));
     CHECK(v->referenceFrame() == QRect(32, 16, 160, 80));
 }
+
+TEST_CASE("Tool Options shows and takes a reference layer's on-screen place at 9 px letter spacing", "[reference]") {
+    MainWindow w;
+    Document* d = w.document();
+    CanvasView* v = w.canvasView();
+    auto* options = w.findChild<ToolOptions*>();
+    REQUIRE(options);
+    TransformOptions* t = options->transformOptions();
+    REQUIRE(t);
+    w.tools()->setActive(QStringLiteral("move"));
+    const LayerId id = addPicture(d);  // stored 8, 8, 80 x 40 at the 8 px base
+    REQUIRE(d->setLetterSpacing(9));
+    // the fields agree with the frame the view draws (zoom 2): 9, 8, 90 x 40
+    CHECK(v->referenceFrame() == QRect(18, 16, 180, 80));
+    CHECK(t->xBox()->value() == 9);
+    CHECK(t->yBox()->value() == 8);
+    CHECK(t->widthBox()->value() == 90);
+    CHECK(t->heightBox()->value() == 40);
+
+    // a move typed in on-screen pixels: one cell right is 8 stored pixels
+    const int steps = d->undoStack()->count();
+    t->xBox()->setValue(18);
+    CHECK(place(d, id) == QRect(16, 8, 80, 40));
+    CHECK(d->undoStack()->count() == steps + 1);
+    CHECK(t->xBox()->value() == 18);  // shown -> stored -> shown is stable
+    CHECK(v->referenceFrame() == QRect(36, 16, 180, 80));
+
+    // a width typed in on-screen pixels, the aspect kept
+    t->widthBox()->setValue(180);
+    CHECK(place(d, id) == QRect(16, 8, 160, 80));
+    CHECK(t->widthBox()->value() == 180);
+    CHECK(t->heightBox()->value() == 80);
+    CHECK(t->xBox()->value() == 18);
+
+    d->undoStack()->undo();
+    CHECK(place(d, id) == QRect(16, 8, 80, 40));
+    CHECK(t->widthBox()->value() == 90);
+
+    // back to 8 px the fields read the stored place
+    REQUIRE(d->setLetterSpacing(8));
+    CHECK(t->xBox()->value() == 16);
+    CHECK(t->widthBox()->value() == 80);
+}
+
+TEST_CASE("R737 the X field's down arrow gets past a shown value at 9 px", "[reference][r737]") {
+    MainWindow w;
+    Document* d = w.document();
+    auto* options = w.findChild<ToolOptions*>();
+    TransformOptions* t = options->transformOptions();
+    w.tools()->setActive(QStringLiteral("move"));
+    const LayerId id = addPicture(d);  // stored 8, 8, 80 x 40
+    REQUIRE(d->setLetterSpacing(9));
+    t->xBox()->setValue(14);           // stored 12 (13.5 rounds to 14)
+    REQUIRE(place(d, id).x() == 12);
+    REQUIRE(t->xBox()->value() == 14);
+    t->xBox()->stepBy(-1);
+    CHECK(t->xBox()->value() < 14);
+    CHECK(place(d, id).x() < 12);
+}
+
+TEST_CASE("R737 the Width field's down arrow gets past a shown value at 9 px", "[reference][r737]") {
+    MainWindow w;
+    Document* d = w.document();
+    auto* options = w.findChild<ToolOptions*>();
+    TransformOptions* t = options->transformOptions();
+    w.tools()->setActive(QStringLiteral("move"));
+    const LayerId id = addPicture(d);
+    t->keepAspectBox()->setChecked(false);
+    REQUIRE(d->setLetterSpacing(9));
+    REQUIRE(t->widthBox()->value() == 90);
+    for (int i = 0; i < 5; ++i)
+        t->widthBox()->stepBy(-1);
+    CHECK(t->widthBox()->value() < 86);
+    CHECK(place(d, id).width() < 76);
+}
+
+TEST_CASE("R737 the X field's up arrow gets past a negative shown value at 9 px", "[reference][r737]") {
+    MainWindow w;
+    Document* d = w.document();
+    auto* options = w.findChild<ToolOptions*>();
+    TransformOptions* t = options->transformOptions();
+    w.tools()->setActive(QStringLiteral("move"));
+    const LayerId id = addPicture(d);
+    REQUIRE(d->setLetterSpacing(9));
+    t->xBox()->setValue(-14);
+    const int stored = place(d, id).x();
+    const int shown = t->xBox()->value();
+    t->xBox()->stepBy(1);
+    CHECK(t->xBox()->value() > shown);
+    CHECK(place(d, id).x() > stored);
+}
+
+TEST_CASE("R737 X and Width stay within the place limit", "[reference][r737]") {
+    for (const int spacing : {8, 9}) {
+        MainWindow w;
+        Document* d = w.document();
+        auto* options = w.findChild<ToolOptions*>();
+        TransformOptions* t = options->transformOptions();
+        w.tools()->setActive(QStringLiteral("move"));
+        const LayerId id = addPicture(d);
+        t->keepAspectBox()->setChecked(false);
+        if (spacing == 9)
+            REQUIRE(d->setLetterSpacing(9));
+        t->xBox()->setValue(t->xBox()->maximum());
+        t->widthBox()->setValue(t->widthBox()->maximum());
+        INFO("spacing " << spacing << " place " << place(d, id).x() << " " << place(d, id).width());
+        CHECK(place(d, id).x() <= ReferenceImage::kMaxPlace);
+        CHECK(place(d, id).width() <= ReferenceImage::kMaxPlace);
+        QTemporaryDir dir;
+        QString error;
+        const bool saved = d->saveProject(dir.filePath(QStringLiteral("big.bwp")), FileForm::ProjectZip, &error);
+        CHECK(error.toStdString() == "");
+        CHECK(saved);
+    }
+}
+
+TEST_CASE("a format switch keeps the aspect Keep aspect holds", "[reference]") {
+    MainWindow w;
+    Document* d = w.document();
+    TransformOptions* t = w.findChild<ToolOptions*>()->transformOptions();
+    w.tools()->setActive(QStringLiteral("move"));
+    const LayerId id = addPicture(d);
+    t->keepAspectBox()->setChecked(false);
+    t->widthBox()->setValue(100);
+    t->heightBox()->setValue(30);
+    t->keepAspectBox()->setChecked(true);
+    t->widthBox()->setValue(101);  // kept aspect 100:30 from here
+    REQUIRE(place(d, id) == QRect(8, 8, 101, 30));
+    REQUIRE(d->setIce(!d->ansi().ice));
+    t->widthBox()->setValue(102);
+    CHECK(place(d, id) == QRect(8, 8, 102, 31));
+}
