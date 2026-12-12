@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <QAction>
+#include <QColor>
 #include <QImage>
 #include <QTemporaryDir>
 
@@ -67,4 +68,55 @@ TEST_CASE("exportPngImage reports a write failure and leaves no file") {
     QString error;
     CHECK_FALSE(w.exportPngImage(dir.filePath(QStringLiteral("no/such/dir/x.png")), &error));
     CHECK_FALSE(error.isEmpty());
+}
+
+TEST_CASE("exportPngImage draws cells as the canvas shows them with iCE colours off") {
+    QTemporaryDir dir;
+    MainWindow w;
+    AnsiDocument d;
+    d.canvas = Canvas(2, 1);
+    d.ice = true;
+    d.canvas.at(0, 0).bg = Color::indexed(12);
+    d.canvas.at(1, 0).bg = Color::fromRgb(Rgb{250, 10, 10});
+    w.document()->replace(d, QString());
+    auto* ice = w.findChild<QAction*>(QStringLiteral("iceColours"));
+    REQUIRE(ice);
+    if (ice->isChecked())
+        ice->trigger();
+    REQUIRE_FALSE(w.document()->ansi().ice);
+    Canvas shown = w.document()->ansi().canvas;
+    for (int x = 0; x < 2; ++x)
+        shown.at(x, 0) = iceCell(shown.at(x, 0), false);
+    const QImage want = renderCanvas(shown, glyphWidth(w.document()->ansi()));
+    const QString path = dir.filePath(QStringLiteral("x.png"));
+    QString error;
+    REQUIRE(w.exportPngImage(path, &error));
+    QImage got;
+    REQUIRE(got.load(path));
+    CHECK(QColor(got.pixel(0, 0)).name().toStdString() == "#aa0000");
+    CHECK(QColor(got.pixel(0, 0)).name().toStdString() == QColor(want.pixel(0, 0)).name().toStdString());
+    CHECK(QColor(got.pixel(9, 0)).name().toStdString() == QColor(want.pixel(9, 0)).name().toStdString());
+    CHECK(got.convertToFormat(QImage::Format_RGB32) == want.convertToFormat(QImage::Format_RGB32));
+}
+
+TEST_CASE("exportPngImage keeps a 24-bit background under the Micron target, as the canvas does") {
+    QTemporaryDir dir;
+    MainWindow w;
+    AnsiDocument d;
+    d.canvas = Canvas(2, 1);
+    d.canvas.at(0, 0).bg = Color::fromRgb(Rgb{250, 10, 10});
+    d.canvas.at(1, 0).bg = Color::indexed(12);
+    w.document()->replace(d, QString());
+    REQUIRE(w.document()->setTarget(Target::Micron));
+    const QString path = dir.filePath(QStringLiteral("m.png"));
+    QString error;
+    REQUIRE(w.exportPngImage(path, &error));
+    QImage got;
+    REQUIRE(got.load(path));
+    CHECK(QColor(got.pixel(0, 0)).name().toStdString() == "#fa0a0a");
+    // the indexed cell still goes through iCE as the canvas shows it
+    Canvas shown = w.document()->ansi().canvas;
+    shown.at(1, 0) = iceCell(shown.at(1, 0), w.document()->ansi().ice);
+    const QImage want = renderCanvas(shown, glyphWidth(w.document()->ansi()));
+    CHECK(QColor(got.pixel(9, 0)).name().toStdString() == QColor(want.pixel(9, 0)).name().toStdString());
 }

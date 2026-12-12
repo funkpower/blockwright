@@ -148,9 +148,19 @@ bool MainWindow::exportPngImage(const QString& path, QString* error) {
     }
     // what blockwright-cli render draws: the visible composite in the
     // document's palette, font and letter spacing, at 1x
+    // each cell as the canvas shows it: through iceCell, an RGB background
+    // kept where the renderer keeps it (Micron)
     QImage img;
     try {
-        img = renderDocument(doc_.ansi());
+        AnsiDocument shown = doc_.ansi();
+        const bool ice = renderer_.iceColours(), keepRgb = renderer_.rgbBackgroundsKept();
+        for (int y = 0; y < shown.canvas.height(); ++y)
+            for (int x = 0; x < shown.canvas.width(); ++x) {
+                Cell& c = shown.canvas.at(x, y);
+                if (!(keepRgb && !c.bg.isIndexed()))
+                    c = iceCell(c, ice);
+            }
+        img = renderDocument(shown);
     } catch (const std::length_error&) {
         *error = tr("the image would be too large");
         return false;
