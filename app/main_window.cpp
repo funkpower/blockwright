@@ -56,12 +56,20 @@ QString ansiFilter() { return QObject::tr("ANSI art (*.ans)"); }
 QString utf8AnsiFilter() { return QObject::tr("ANSI art, UTF-8 (*.ans)"); }
 QString cp437OpenFilter() { return QObject::tr("ANSI art, CP437 (*.ans)"); }
 QString utf8OpenFilter() { return utf8AnsiFilter(); }
-QString ircOpenFilter() { return QObject::tr("IRC text (*.txt)"); }
+QString ircOpenFilter() { return QObject::tr("IRC text (*.txt *.irc)"); }
+
+// A .irc or .txt name is IRC text, which Save never writes (it writes ANSI)
+bool isIrcTextPath(const QString& path) { return irc::isIrcTextName(QFile::encodeName(path).toStdString()); }
+
+QString ircNameRefusal(const QString& path) {
+    return QObject::tr("Not saved: %1 is an IRC text name and Save writes ANSI. Use File > Export IRC Text, or "
+                       "save under another name.").arg(path);
+}
 
 } // namespace
 
 QStringList openNameFilters() {
-    return {QObject::tr("Blockwright projects and ANSI art (*.bwp *.ans *.xb *.bin *.mu *.txt)"),
+    return {QObject::tr("Blockwright projects and ANSI art (*.bwp *.ans *.xb *.bin *.mu *.txt *.irc)"),
             QObject::tr("Blockwright projects (*.bwp)"),
             ansiFilter(),
             cp437OpenFilter(),
@@ -1081,6 +1089,12 @@ bool MainWindow::openFile(const QString& path, QString* error, std::optional<Tex
             ircSource_ = path;
             updateEncoding();
         }
+    } else if (irc::isDotIrcName(name)) {
+        // A .irc read as art (it holds an ANSI escape) is untitled too, so
+        // Save asks where and never writes ANSI over the .irc
+        doc_.replace(std::move(candidate), QString());
+        ircSource_ = path;
+        updateEncoding();
     } else {
         doc_.replace(std::move(candidate), path);
     }
@@ -1133,6 +1147,10 @@ void MainWindow::showStartScreen() {
 bool MainWindow::saveFile(const QString& path, QString* error, bool allowLossy,
                           std::optional<TextEncoding> encoding) {
     const FileForm form = path == doc_.path() ? doc_.form() : fileFormFor(path);
+    if (form == FileForm::Ansi && isIrcTextPath(path)) {
+        *error = ircNameRefusal(path);
+        return false;
+    }
     return writeFile(path, form, error, allowLossy, encoding);
 }
 
@@ -1223,6 +1241,10 @@ bool MainWindow::saveAsFile() {
 bool MainWindow::saveInteractive(const QString& path, FileForm form, std::optional<TextEncoding> encoding) {
     if (const QString why = view_->finishTool(); !why.isEmpty()) {
         statusBar()->showMessage(tr("Not saved: the floating selection can't land: %1").arg(why), 5000);
+        return false;
+    }
+    if (form == FileForm::Ansi && isIrcTextPath(path)) {
+        bw::warning(this, tr("Save"), ircNameRefusal(path));
         return false;
     }
     if (restoredOriginalChanged(path))

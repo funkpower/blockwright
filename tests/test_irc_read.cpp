@@ -478,12 +478,26 @@ TEST_CASE("marks past a cluster's cap and a full pool are counted", "[irc][read]
     CHECK(refused.canvas.at(0, 0).ch == Glyph(U'a'));
 }
 
-TEST_CASE("only a .txt name is IRC text to the app", "[irc][read]") {
+TEST_CASE("only a .txt or .irc name is IRC text to the app", "[irc][read]") {
     CHECK(irc::isIrcTextName("piece.txt"));
     CHECK(irc::isIrcTextName("dir/PIECE.TXT"));
+    CHECK(irc::isIrcTextName("piece.irc"));
+    CHECK(irc::isIrcTextName("dir/PIECE.Irc"));
+    CHECK_FALSE(irc::isIrcTextName("piece.irc.ans"));
+    CHECK_FALSE(irc::isIrcTextName("irc"));
     CHECK_FALSE(irc::isIrcTextName("piece.ans"));
     CHECK_FALSE(irc::isIrcTextName("txt"));
     CHECK_FALSE(irc::isIrcTextName("piece.txt.ans"));
+}
+
+TEST_CASE("blank IRC text is newlines, CRs and a BOM", "[irc][read]") {
+    CHECK(irc::isBlankIrcText(""));
+    CHECK(irc::isBlankIrcText("\n"));
+    CHECK(irc::isBlankIrcText("\r\n\r\n"));
+    CHECK(irc::isBlankIrcText("\xEF\xBB\xBF"));
+    CHECK(irc::isBlankIrcText("\xEF\xBB\xBF\r\n"));
+    CHECK_FALSE(irc::isBlankIrcText(" "));
+    CHECK_FALSE(irc::isBlankIrcText("a\n"));
 }
 
 TEST_CASE("the half-block search stops at the document's budget", "[irc][read]") {
