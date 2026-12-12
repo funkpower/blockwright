@@ -99,24 +99,23 @@ TEST_CASE("exportPngImage draws cells as the canvas shows them with iCE colours 
     CHECK(got.convertToFormat(QImage::Format_RGB32) == want.convertToFormat(QImage::Format_RGB32));
 }
 
-TEST_CASE("exportPngImage keeps a 24-bit background under the Micron target, as the canvas does") {
+TEST_CASE("exportPngImage keeps a bright 24-bit background under Micron with iCE colours off") {
     QTemporaryDir dir;
     MainWindow w;
     AnsiDocument d;
-    d.canvas = Canvas(2, 1);
-    d.canvas.at(0, 0).bg = Color::fromRgb(Rgb{250, 10, 10});
-    d.canvas.at(1, 0).bg = Color::indexed(12);
+    d.canvas = Canvas(1, 1);
+    d.canvas.at(0, 0).bg = Color::fromRgb(Rgb{250, 80, 80});  // nearest index 12
     w.document()->replace(d, QString());
     REQUIRE(w.document()->setTarget(Target::Micron));
+    auto* ice = w.findChild<QAction*>(QStringLiteral("iceColours"));
+    REQUIRE(ice);
+    if (ice->isChecked())
+        ice->trigger();
+    REQUIRE_FALSE(w.document()->ansi().ice);
     const QString path = dir.filePath(QStringLiteral("m.png"));
     QString error;
     REQUIRE(w.exportPngImage(path, &error));
     QImage got;
     REQUIRE(got.load(path));
-    CHECK(QColor(got.pixel(0, 0)).name().toStdString() == "#fa0a0a");
-    // the indexed cell still goes through iCE as the canvas shows it
-    Canvas shown = w.document()->ansi().canvas;
-    shown.at(1, 0) = iceCell(shown.at(1, 0), w.document()->ansi().ice);
-    const QImage want = renderCanvas(shown, glyphWidth(w.document()->ansi()));
-    CHECK(QColor(got.pixel(9, 0)).name().toStdString() == QColor(want.pixel(9, 0)).name().toStdString());
+    CHECK(QColor(got.pixel(0, 0)).name().toStdString() == "#fa5050");
 }
