@@ -176,7 +176,9 @@ LayersDock::LayersDock(Document* doc, QWidget* parent)
     tree_->setAcceptDrops(true);
     tree_->setDragDropMode(QAbstractItemView::InternalMove);
     tree_->setDropIndicatorShown(true);
-    tree_->setItemDelegateForColumn(ModeColumn, new NoEditor(tree_));
+    // Only the name is edited in place; every other cell is a check box, a label or opens its own dialog.
+    for (int column : {int(LockColumn), int(AlphaLockColumn), int(ModeColumn), int(KindColumn)})
+        tree_->setItemDelegateForColumn(column, new NoEditor(tree_));
     tree_->setItemDelegateForColumn(StyleColumn, new NoEditor(tree_));
     tree_->setRootIsDecorated(false);
     tree_->setUniformRowHeights(true);
@@ -325,6 +327,8 @@ void LayersDock::fill(QTreeWidgetItem* item, const Layer& layer) {
     item->setText(NameColumn, QString::fromStdString(p.name));
     item->setCheckState(NameColumn, checkState(p.visible));
     item->setCheckState(LockColumn, checkState(p.locked));
+    item->setText(LockColumn, QString());
+    item->setText(AlphaLockColumn, QString());
     item->setCheckState(AlphaLockColumn, checkState(p.alphaLocked));
     item->setText(ModeColumn, p.kind == LayerKind::Pixels ? QString() : modeCell(p.mode));
     item->setData(ModeColumn, Qt::AccessibleTextRole,

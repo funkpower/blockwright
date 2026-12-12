@@ -2179,3 +2179,48 @@ TEST_CASE("the Layers dock's Mode and lock cells have spoken names", "[layers][d
     REQUIRE(alpha);
     CHECK(alpha->text(QAccessible::Name) == QStringLiteral("Alpha lock"));
 }
+
+TEST_CASE("F2 on the lock, alpha lock and kind columns opens no text editor", "[layers]") {
+    MainWindow w;
+    w.show();
+    LayersDock* d = w.layersWidget();
+    QTreeWidget* t = d->tree();
+    QTreeWidgetItem* row = t->topLevelItem(0);
+    REQUIRE(row);
+    for (int col : {int(LayersDock::LockColumn), int(LayersDock::AlphaLockColumn), int(LayersDock::KindColumn)}) {
+        t->setCurrentItem(row, col);
+        t->setFocus();
+        QKeyEvent f2(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
+        QApplication::sendEvent(t, &f2);
+        QLineEdit* ed = nullptr;
+        for (QLineEdit* e : t->viewport()->findChildren<QLineEdit*>())
+            if (e->isVisible())
+                ed = e;
+        INFO("column " << col);
+        CHECK(ed == nullptr);
+        if (ed) {
+            ed->setText(QStringLiteral("x"));
+            QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(ed, &ret);
+            QApplication::processEvents();
+            CHECK(t->topLevelItem(0)->text(col) == QString());
+        }
+    }
+}
+
+TEST_CASE("Editing a row's name still opens an editor", "[layers]") {
+    MainWindow w;
+    w.show();
+    QTreeWidget* t = w.layersWidget()->tree();
+    QTreeWidgetItem* row = t->topLevelItem(0);
+    REQUIRE(row);
+    t->setCurrentItem(row, LayersDock::NameColumn);
+    t->setFocus();
+    QKeyEvent f2(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
+    QApplication::sendEvent(t, &f2);
+    QLineEdit* ed = nullptr;
+    for (QLineEdit* e : t->viewport()->findChildren<QLineEdit*>())
+        if (e->isVisible())
+            ed = e;
+    CHECK(ed != nullptr);
+}
