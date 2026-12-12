@@ -531,30 +531,38 @@ void CanvasView::setZoom(int zoom, std::optional<QPoint> anchor) {
 
 // Ctrl+wheel zooms around the pointer, a step for each notch (120 units of
 // angle delta; a trackpad's small deltas add up to one). A plain wheel is
-// left to the scroll area.
+// left to the scroll area. The scroll area's viewport feeds the same path
+// for a pointer in the margin around a small canvas (MainWindow).
 void CanvasView::wheelEvent(QWheelEvent* e) {
+    auto* area = qobject_cast<QAbstractScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr);
+    const QPoint at = e->position().toPoint();
+    zoomWheel(e, area ? std::optional<QPoint>(mapTo(area->viewport(), at)) : std::nullopt);
+}
+
+void CanvasView::zoomWheel(QWheelEvent* e, std::optional<QPoint> anchor) {
     if (!(e->modifiers() & Qt::ControlModifier)) {
         e->ignore();
         return;
     }
+    // Ctrl with no vertical delta (a sideways swipe) is swallowed, so the
+    // scroll area doesn't take it for a page step.
+    e->accept();
     int delta = e->angleDelta().y();
     if (delta == 0)
         delta = e->pixelDelta().y() * 3;  // no angle: 40 pixels is a notch
-    if (delta == 0) {
-        e->ignore();
+    if (delta == 0)
         return;
-    }
-    e->accept();
-    if ((delta > 0) != (wheelAccum_ > 0))
+    // A leftover of a gesture that stopped short of a notch is forgotten
+    // after a pause, so a later wheel doesn't finish it.
+    if (!wheelClock_.isValid() || wheelClock_.restart() > kWheelPauseMs || (delta > 0) != (wheelAccum_ > 0))
         wheelAccum_ = 0;
+    wheelClock_.start();
     wheelAccum_ += delta;
     const int steps = wheelAccum_ / 120;  // truncates toward zero
     wheelAccum_ -= steps * 120;
     if (steps == 0)
         return;
-    auto* area = qobject_cast<QAbstractScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr);
-    const QPoint at = e->position().toPoint();
-    setZoom(zoom_ + steps, area ? std::optional<QPoint>(mapTo(area->viewport(), at)) : std::nullopt);
+    setZoom(zoom_ + steps, anchor);
 }
 
 void CanvasView::setCellCursor(Cursor c) {

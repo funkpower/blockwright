@@ -74,7 +74,13 @@ GeneratorForm::GeneratorForm(Document* doc, QWidget* parent)
     message_->hide();
     run_->setObjectName(QStringLiteral("runGenerator"));
     run_->setToolTip(tr("Run the generator again with these parameters"));
-    connect(run_, &QPushButton::clicked, this, [this] { doc_->requestGeneratorRun(id_); });
+    connect(run_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!doc_->requestGeneratorRun(id_, &error) && !error.isEmpty()) {
+            message_->setText(error);
+            message_->show();
+        }
+    });
     auto* title = new QLabel(tr("<b>Generator</b>"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 4, 0, 0);
@@ -126,8 +132,14 @@ void GeneratorForm::sync() {
         rebuild(spec_ ? *spec_ : generator::Spec{});
         message_->setText(error);
         message_->setVisible(!spec_);
-        run_->setEnabled(bool(spec_));
     }
+    // A lock keeps the layer as it is: no field edits it, and Run is off. The
+    // refusal's message goes when the layer is unlocked.
+    if (!l->props.locked && spec_ && !message_->isHidden() &&
+        message_->text() == tr("The layer is locked"))
+        message_->hide();
+    fields_->setEnabled(!l->props.locked);
+    run_->setEnabled(bool(spec_) && !l->props.locked);
     showValues();
     show();
 }

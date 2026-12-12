@@ -490,6 +490,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     scroll_ = scroll;
     scroll_->setWidget(view_);
     scroll_->setAlignment(Qt::AlignCenter);
+    scroll_->viewport()->installEventFilter(this);
     scroll_->setBackgroundRole(QPalette::Dark);
     setCentralWidget(scroll_);
     ircMeter_ = new IrcMeter(&doc_, view_, scroll);

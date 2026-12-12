@@ -24,6 +24,7 @@ add_library(blockwright_core STATIC
   src/brushes/texture.cpp
   src/brushes/spray.cpp
   src/canvas.cpp
+  src/clip_text.cpp
   src/cp437.cpp
   src/edit.cpp
   src/face.cpp

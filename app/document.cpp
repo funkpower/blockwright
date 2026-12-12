@@ -1608,6 +1608,11 @@ bool Document::setGeneratorParam(LayerId id, const std::string& name, const gene
     const std::optional<generator::Spec> spec = generatorSpec(id, error);
     if (!spec)
         return false;
+    if (const Layer* locked = stack_.find(id); locked && locked->props.locked) {
+        if (error)
+            *error = tr("The layer is locked");
+        return false;
+    }
     const std::optional<std::string> before = keptFile(paramsPath(id));
     std::string after;
     try {
@@ -1627,10 +1632,15 @@ bool Document::setGeneratorParam(LayerId id, const std::string& name, const gene
     return true;
 }
 
-bool Document::requestGeneratorRun(LayerId id) {
+bool Document::requestGeneratorRun(LayerId id, QString* error) {
     const Layer* l = stack_.find(id);
     if (!l || l->props.kind != LayerKind::Generator)
         return false;
+    if (l->props.locked) {
+        if (error)
+            *error = tr("The layer is locked");
+        return false;
+    }
     runAsked_[id] = undoMoves_;
     emit generatorRunWanted(id, 0);
     return true;
@@ -1643,6 +1653,9 @@ bool Document::applyGeneratorRun(std::uint64_t serial, LayerId id, const std::op
         keptFile(specPath(id)) != spec)
         return false;
     if (serial == 0) {
+        // A Run asked for before a lock lands nothing on the locked layer.
+        if (l->props.locked)
+            return false;
         // An edit undone since the Run was asked for (a parameter step put
         // back to the params the run read, or any other) stays to be
         // redone: the result, which would push over it, is dropped.

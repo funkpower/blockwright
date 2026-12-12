@@ -29,6 +29,7 @@
 #include "blockwright/ramp.h"
 #include "blockwright/selection.h"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QWidget>
 #include <QtGlobal>
@@ -55,6 +56,10 @@ public:
     // area's viewport) the canvas point under it stays under it, and the cursor
     // is left where it falls (the Ctrl+wheel zoom).
     void setZoom(int zoom, std::optional<QPoint> anchor = std::nullopt);
+    // A wheel event with the pointer at `anchor` in the scroll area's
+    // viewport: Ctrl+wheel zooms around it and is accepted, anything else is
+    // ignored. Ctrl+wheel works over the whole viewport, margin included.
+    void zoomWheel(QWheelEvent* e, std::optional<QPoint> anchor);
     // Whether a middle drag is panning the view in its scroll area (mousePressEvent).
     bool panning() const { return pan_.has_value(); }
 
@@ -368,6 +373,8 @@ private:
     CanvasRenderer* renderer_;
     int zoom_ = kMinZoom;
     int wheelAccum_ = 0;  // wheel delta not yet worth a zoom step
+    QElapsedTimer wheelClock_;  // since the last Ctrl+wheel event
+    static constexpr int kWheelPauseMs = 500;
     Cursor cursor_;
     bool cursorShown_ = true;
     Pen pen_;

@@ -333,6 +333,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     if ((e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) &&
         docks().contains(qobject_cast<QDockWidget*>(watched)))
         queueDefaultDockSizes();
+    // Ctrl+wheel zooms over the whole canvas area, the margin around a small
+    // canvas too (Qt sends a wheel there to the viewport, and a scroll bar
+    // takes Ctrl+wheel for a page step).
+    if (e->type() == QEvent::Wheel && scroll_ && watched == scroll_->viewport()) {
+        auto* we = static_cast<QWheelEvent*>(e);
+        if (we->modifiers() & Qt::ControlModifier) {
+            view_->zoomWheel(we, we->position().toPoint());
+            return true;
+        }
+    }
     return QMainWindow::eventFilter(watched, e);
 }
 

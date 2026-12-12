@@ -440,7 +440,7 @@ void MainWindow::createEditingActions(QMenu* file, QMenu* edit, QMenu* view) {
         const bool any = selectTool_->floating() || !view_->selection().empty();
         for (QAction* a : needSelection)
             a->setEnabled(any);
-        paste->setEnabled(!selectTool_->clipboard().empty());
+        paste->setEnabled(selectTool_->canPaste());
         if (cropAction_)
             cropAction_->setEnabled(any);
     };

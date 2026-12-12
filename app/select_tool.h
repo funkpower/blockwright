@@ -21,14 +21,19 @@
 // stamp of it is refused with the reason in the status bar, and the float
 // stays where it is until it is turned or dropped (PLAN §12).
 //
-// The clipboard is the tool's own: cells with their colours, which the
-// system clipboard has no format for.
+// The clipboard is the tool's own: cells with their colours. Copy and Cut
+// also put the cells on the system clipboard as text: the glyphs as plain
+// text, IRC text (clip::kIrcMime) and a UTF-8 .ans (clip::kAnsiMime), with a
+// mark naming the copy (clip::kCopyMime). Paste floats the tool's own cells while the system
+// clipboard still holds that copy, or holds no text; any other text it reads
+// into cells (clip::readText) and floats those (PLAN §4, System clipboard).
 
 #include "tool.h"
 
 #include "blockwright/selection.h"
 #include "blockwright/stamp_slice.h"
 
+#include <QByteArray>
 #include <QMetaObject>
 
 #include <array>
@@ -55,6 +60,9 @@ public:
     QPoint floatingPos() const { return floatPos_; }
 
     const CellBlock& clipboard() const { return clipboard_; }
+    // Whether Paste has something to float: the tool's own cells, or text on
+    // the system clipboard.
+    bool canPaste() const { return !clipboard_.empty() || systemText_; }
     // The Selection > Paste Mode setting.
     PasteMode pasteMode() const { return mode_; }
     // The mode the floating selection stamps in: its own (floatBlock), or
@@ -70,7 +78,8 @@ public:
     // cells change nothing (Cut copies nothing) and the status bar says why.
     void copy();
     void cut();
-    // Floats the clipboard at the cell cursor.
+    // Floats the clipboard at the cell cursor: the system clipboard's text
+    // as cells, unless it holds this tool's last copy or no text.
     void paste();
     // Floats `block` with its top-left at `cell`, as paste floats the
     // clipboard (a Library stamp). Stamps a floating selection first. With
@@ -193,6 +202,14 @@ private:
     bool lifted_ = false;
     Selection liftedFrom_;
     CellBlock clipboard_;
+    // Puts `block` on the system clipboard as text, marked with a new
+    // copyMark_.
+    void toSystemClipboard(const CellBlock& block);
+    // The system clipboard's text as cells (empty for a blank text), or
+    // nothing when it holds this tool's last copy (copyMark_) or no text.
+    std::optional<CellBlock> fromSystemClipboard(std::vector<std::string>* cuts = nullptr) const;
+    QByteArray copyMark_;      // the mark of this tool's last copy
+    bool systemText_ = false;  // the system clipboard holds text
     PasteMode mode_ = PasteMode::Normal;
     std::optional<PasteMode> floatMode_;  // this float's own mode
     std::optional<Resizable> resizable_;  // this float's own slice

@@ -2176,3 +2176,97 @@ TEST_CASE("R709 a run landing that pushes the history over its budget leaves a d
     CHECK(d.isModified());
     CHECK_FALSE(s->isClean());
 }
+
+TEST_CASE("a locked generator layer refuses a parameter edit and Run, and its form is disabled while it is locked") {
+    BarsWindow o;
+    Document& d = *o.w.document();
+    GeneratorForm* form = o.w.layersWidget()->generatorForm();
+    Truster trust(QMessageBox::Yes);
+    auto lock = [&](bool on) {
+        auto p = d.layers().find(o.id)->props;
+        p.locked = on;
+        REQUIRE(d.setLayerProperties(o.id, p, QStringLiteral("Lock")));
+    };
+    lock(true);
+    const Canvas before = d.layers().find(o.id)->cells;
+    const int steps = d.undoStack()->count();
+    CHECK_FALSE(countSpin(form)->isEnabled());
+    CHECK_FALSE(form->runButton()->isEnabled());
+
+    QString error;
+    CHECK_FALSE(d.setGeneratorParam(o.id, "count", generator::ParamValue(6.0), &error));
+    CHECK(error == QStringLiteral("The layer is locked"));
+    error.clear();
+    CHECK_FALSE(d.requestGeneratorRun(o.id, &error));
+    CHECK(error == QStringLiteral("The layer is locked"));
+    countSpin(form)->setValue(6);
+    form->runButton()->click();
+    QApplication::processEvents();
+    CHECK(d.undoStack()->count() == steps);
+    CHECK(o.w.generatorRunner()->started() == 0);
+    CHECK(d.layers().find(o.id)->cells == before);
+
+    lock(false);
+    CHECK(countSpin(form)->isEnabled());
+    CHECK(form->runButton()->isEnabled());
+    countSpin(form)->setValue(6);
+    waitFor([&] { return o.w.generatorRunner()->started() >= 1 && idle(o.w); });
+    CHECK(d.layers().find(o.id)->cells != before);
+}
+
+TEST_CASE("a hidden generator layer still takes a parameter edit") {
+    BarsWindow o;
+    Document& d = *o.w.document();
+    GeneratorForm* form = o.w.layersWidget()->generatorForm();
+    Truster trust(QMessageBox::Yes);
+    auto p = d.layers().find(o.id)->props;
+    p.visible = false;
+    REQUIRE(d.setLayerProperties(o.id, p, QStringLiteral("Hide")));
+    CHECK(countSpin(form)->isEnabled());
+    CHECK(form->runButton()->isEnabled());
+    const int steps = d.undoStack()->count();
+    countSpin(form)->setValue(6);
+    CHECK(d.undoStack()->count() == steps + 1);
+}
+
+TEST_CASE("a Run in flight when its layer is locked lands nothing on the locked layer") {
+    BarsWindow o(1);
+    Document& d = *o.w.document();
+    GeneratorForm* form = o.w.layersWidget()->generatorForm();
+    GeneratorRunner* runner = o.w.generatorRunner();
+    {
+        Truster decline(QMessageBox::No);
+        countSpin(form)->setValue(4); // params 4; cells still ###
+    }
+    Truster accept(QMessageBox::Yes);
+    form->runButton()->click();
+    REQUIRE(waitFor([&] { return runner->started() == 1; }));
+    auto p = d.layers().find(o.id)->props;
+    p.locked = true;
+    REQUIRE(d.setLayerProperties(o.id, p, QStringLiteral("Lock")));
+    REQUIRE(waitFor([&] { return idle(o.w); }));
+    CHECK(d.undoStack()->undoText() == QStringLiteral("Lock"));
+    CHECK(row(d, o.id) == "###");
+}
+
+TEST_CASE("the form drops \"The layer is locked\" once the layer is unlocked") {
+    BarsWindow o;
+    Document& d = *o.w.document();
+    GeneratorForm* form = o.w.layersWidget()->generatorForm();
+    auto* msg = form->findChild<QLabel*>(QStringLiteral("generatorMessage"));
+    REQUIRE(msg);
+    auto lock = [&](bool on) {
+        auto p = d.layers().find(o.id)->props;
+        p.locked = on;
+        REQUIRE(d.setLayerProperties(o.id, p, QStringLiteral("Lock")));
+    };
+    auto* glyph = qobject_cast<QLineEdit*>(form->field("glyph"));
+    REQUIRE(glyph);
+    lock(true);
+    glyph->setText(QStringLiteral("@"));
+    emit glyph->editingFinished();
+    CHECK(msg->isVisibleTo(form));
+    CHECK(msg->text() == QStringLiteral("The layer is locked"));
+    lock(false);
+    CHECK_FALSE(msg->isVisibleTo(form));
+}
