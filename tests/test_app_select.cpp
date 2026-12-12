@@ -1224,3 +1224,68 @@ TEST_CASE("a reference row wider than a conversion keeps its level") {
         }
     }
 }
+
+TEST_CASE("a quarter turn past the canvas edge keeps the cells (#744)") {
+    MainWindow w;
+    UndoStack* undo = w.document()->undoStack();
+    const int cw = w.document()->canvas().width(), ch = w.document()->canvas().height();
+    REQUIRE(ch < cw);
+
+    SECTION("a strip on the bottom rows turned there and back") {
+        write(w, 0, ch - 2, QStringLiteral("abcdef"));
+        write(w, 0, ch - 1, QStringLiteral("ghijkl"));
+        const int typed = undo->count();
+        act(w, "selectTool")->trigger();
+        w.selectTool()->select({0, ch - 2, 6, 2});
+        act(w, "rotateClockwise")->trigger();
+        act(w, "rotateCounterClockwise")->trigger();
+        act(w, "deselect")->trigger();
+        CHECK(row(w, 0, ch - 2, 6) == QStringLiteral("abcdef"));
+        CHECK(row(w, 0, ch - 1, 6) == QStringLiteral("ghijkl"));
+        CHECK(undo->count() == typed);  // landed unchanged: nothing to undo
+    }
+
+    SECTION("one turn past the edge lands as one undo step") {
+        write(w, 0, ch - 2, QStringLiteral("abcdef"));
+        write(w, 0, ch - 1, QStringLiteral("ghijkl"));
+        const int typed = undo->count();
+        act(w, "selectTool")->trigger();
+        w.selectTool()->select({0, ch - 2, 6, 2});
+        act(w, "rotateClockwise")->trigger();
+        CHECK(undo->count() == typed);  // floating: no edit yet
+        act(w, "deselect")->trigger();
+        CHECK(undo->count() == typed + 1);
+        undo->undo();
+        CHECK(row(w, 0, ch - 2, 6) == QStringLiteral("abcdef"));
+        CHECK(row(w, 0, ch - 1, 6) == QStringLiteral("ghijkl"));
+        CHECK(undo->index() == typed);
+    }
+
+    SECTION("a locked layer refuses the turn") {
+        write(w, 0, ch - 2, QStringLiteral("abcdef"));
+        w.document()->setLayerLocked(w.document()->activeLayer(), true);
+        act(w, "selectTool")->trigger();
+        w.selectTool()->select({0, ch - 2, 6, 2});
+        act(w, "rotateClockwise")->trigger();
+        CHECK(row(w, 0, ch - 2, 6) == QStringLiteral("abcdef"));
+        CHECK(w.selectTool()->selection().bounds() == CellRect{0, ch - 2, 6, 2});
+    }
+
+    SECTION("Select All and four turns") {
+        write(w, 0, 0, QStringLiteral("L"));
+        write(w, cw - 1, ch - 1, QStringLiteral("R"));
+        write(w, cw - 1, 0, QStringLiteral("T"));
+        write(w, ch + 3, 2, QStringLiteral("M"));
+        const int typed = undo->count();
+        act(w, "selectTool")->trigger();
+        w.selectTool()->selectAll();
+        for (int i = 0; i < 4; ++i)
+            act(w, "rotateClockwise")->trigger();
+        act(w, "deselect")->trigger();
+        CHECK(row(w, 0, 0, 1) == QStringLiteral("L"));
+        CHECK(row(w, cw - 1, ch - 1, 1) == QStringLiteral("R"));
+        CHECK(row(w, cw - 1, 0, 1) == QStringLiteral("T"));
+        CHECK(row(w, ch + 3, 2, 1) == QStringLiteral("M"));
+        CHECK(undo->count() == typed);  // landed unchanged: nothing to undo
+    }
+}

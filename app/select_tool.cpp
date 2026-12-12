@@ -403,6 +403,17 @@ void SelectTool::transform(Transform t) {
         }
         setFloatPos(floatPos_);
     } else if (!selection().empty() && view()->takesEdit()) {
+        // A quarter turn that would leave cells past the canvas edge lifts the
+        // selection into a float first, which keeps them (a turn back brings
+        // them home) and lands as one edit, as a float does.
+        if (rotation) {
+            const CellRect b = selection().clipped(canvas()).bounds();
+            if (b.x + b.height > canvas().width() || b.y + b.width > canvas().height()) {
+                lift();
+                transform(t);
+                return;
+            }
+        }
         const SelectionEdit r = transformSelection(canvas(), selection(), t, view()->document()->blankCell());
         if (view()->applyEdit(r.edit))
             setSelection(r.selection);
