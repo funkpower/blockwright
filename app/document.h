@@ -518,15 +518,17 @@ public:
     // command's serial. Undo and redo put back the params and the cells
     // the step had before and after, and run nothing. False, and `error`,
     // and nothing pushed, for a layer that isn't a generator, a spec or
-    // params.json that can't be read, a parameter it doesn't declare or a
-    // value it can't take; false when it changes nothing.
+    // params.json that can't be read, a parameter it doesn't declare, a
+    // value it can't take or a locked layer ("The layer is locked"); false
+    // when it changes nothing. A hidden layer takes the edit.
     bool setGeneratorParam(LayerId id, const std::string& name, const generator::ParamValue& value,
                            QString* error = nullptr);
     // Asks for a run of generator layer `id` with its params as they are:
     // emits generatorRunWanted(id, 0). False for a layer that isn't a
-    // generator. Where the undo stack stands now is kept: the run's result
+    // generator, and for a locked one (`error` says so, nothing is emitted).
+    // Where the undo stack stands now is kept: the run's result
     // is dropped if an edit was undone after this (applyGeneratorRun).
-    bool requestGeneratorRun(LayerId id);
+    bool requestGeneratorRun(LayerId id, QString* error = nullptr);
     // A run's cells landing for generator layer `id`: `serial` from
     // generatorRunWanted, and the params.json and generator.json the run
     // read (nothing for none). Taken only while the layer still has those
@@ -539,7 +541,9 @@ public:
     // `cells` other than the layer's are one undo command, "Run Generator",
     // unless the stack has moved since the run was asked for and has
     // something to redo: an edit undone while the run went, which pushing
-    // would discard, overtakes it.
+    // would discard, overtakes it. A serial 0 result for a locked layer is
+    // dropped (a Run in flight when the lock came): a parameter step's run
+    // (serial != 0) still lands, as it finishes an edit made before the lock.
     // False when the result is out of date and was dropped.
     bool applyGeneratorRun(std::uint64_t serial, LayerId id, const std::optional<std::string>& params,
                            const std::optional<std::string>& spec, Canvas cells);

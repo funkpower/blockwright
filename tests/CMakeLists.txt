@@ -121,6 +121,7 @@ add_executable(blockwright-tests
   test_xbin.cpp
   test_palette_swap.cpp
   test_width.cpp
+  test_clip_text.cpp
   test_selection.cpp
   test_symmetry_stroke.cpp
   test_big_text.cpp
@@ -696,6 +697,7 @@ add_executable(blockwright-app-tests
   test_app_library_styles.cpp
   test_app_style_apply.cpp
   test_app_lint.cpp
+  test_app_clipboard.cpp
   test_app_select.cpp
   test_app_edit_refusal.cpp
   test_app_reference_layers.cpp

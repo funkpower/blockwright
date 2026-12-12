@@ -24,6 +24,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QFile>
 #include <QDir>
 #include <QDockWidget>
@@ -1822,6 +1824,10 @@ public:
             std::exit(1);
         }
         bw::ShownPalette::instance().set(bw::kPalette);
+        // the system clipboard is shared by every case: a Copy must not leave
+        // Paste enabled for the next one
+        if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance()))
+            app->clipboard()->clear();
     }
 };
 CATCH_REGISTER_LISTENER(FreshSettings)
