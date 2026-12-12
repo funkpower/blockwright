@@ -673,6 +673,7 @@ add_executable(blockwright-app-tests
   test_app.cpp
   test_app_brush.cpp
   test_app_layers.cpp
+  test_app_layer_ops.cpp
   test_app_canvas_size.cpp
   test_app_undo_budget.cpp
   test_app_new_scene.cpp

@@ -223,7 +223,11 @@ fill, shade and bevel). Layer > Bake Layer turns a live text layer, with or
 without a style, a generator layer (its last output), or a Cells or Pixels
 layer with a style, into a cells layer of what it shows; a Cells or Pixels
 layer with no style can't be baked, and reference layers can't be baked at
-all. The project format
+all. Layer > Duplicate Layer copies the active layer, of any kind, just above
+it. Layer > Merge Down merges the active layer into a cells layer under it,
+baking a text or generator layer on the way, so that the one layer shows
+what the two did; it is off when either layer is hidden or locked, or the
+kinds or modes can't make one layer. The project format
 also keeps a layer's blend mode (normal, chars-only or colours-only); the app
 composites it but has no control to set it.
 

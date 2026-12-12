@@ -49,6 +49,7 @@ add_library(blockwright_core STATIC
   src/irc_read.cpp
   src/irc_view.cpp
   src/layer.cpp
+  src/merge.cpp
   src/library.cpp
   src/links.cpp
   src/lint.cpp

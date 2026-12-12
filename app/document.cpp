@@ -3,6 +3,7 @@
 
 #include "blockwright/halfblock.h"
 #include "blockwright/irc_read.h"
+#include "blockwright/merge.h"
 #include "blockwright/micron.h"
 #include "blockwright/regular_file.h"
 #include "blockwright/render.h"
@@ -256,6 +257,33 @@ private:
     Document* doc_;
     LayerPropsEdit edit_;
     std::optional<GeneratorStep> generator_;
+};
+
+// Layer > Merge Down: the upper layer deleted and the lower one given the
+// merged properties and cells, one step. Redo deletes first, so the lower
+// layer is active when its cells change; undo puts its cells back, then the
+// upper layer, active again as it was.
+class MergeDownCommand : public UndoStep {
+public:
+    MergeDownCommand(Document* doc, LayerId upper, LayerId lower, LayerPropsEdit edit, const QString& text)
+        : UndoStep(text), remove_(LayerStackCommand::remove(doc, upper, lower, text)),
+          lower_(doc, std::move(edit), text) {}
+
+    void redo() override {
+        remove_->redo();
+        lower_.redo();
+    }
+    void undo() override {
+        lower_.undo();
+        remove_->undo();
+    }
+    // Whether the step merges this layer, or merges into it.
+    bool merges(LayerId id) const { return remove_->layerId() == id || lower_.layerId() == id; }
+    std::int64_t bytes() const override { return remove_->bytes() + lower_.bytes(); }
+
+private:
+    std::unique_ptr<LayerStackCommand> remove_;
+    LayerPropsCommand lower_;
 };
 
 // A step that does nothing and leaves the stack when undone: pushed where
@@ -1485,6 +1513,136 @@ bool Document::bakeLayer(LayerId id) {
     return true;
 }
 
+std::string Document::copyLayerName(const std::string& name) const {
+    const QString base = QString::fromStdString(name);
+    const auto taken = [this](const std::string& n) {
+        return std::any_of(stack_.layers().begin(), stack_.layers().end(),
+                           [&](const Layer& l) { return l.props.name == n; });
+    };
+    std::string copy = tr("%1 copy").arg(base).toStdString();
+    for (int n = 2; taken(copy); ++n)
+        copy = tr("%1 copy %2").arg(base, QString::number(n)).toStdString();
+    return copy;
+}
+
+bool Document::canDuplicate(LayerId id) const {
+    const Layer* l = stack_.find(id);
+    if (!l || stack_.size() >= project::kMaxLayers)
+        return false;
+    std::size_t cells = 0;
+    for (const Layer& each : stack_.layers())
+        cells += std::size_t(each.width()) * std::size_t(each.height());
+    if (cells + std::size_t(l->width()) * std::size_t(l->height()) > project::kMaxTotalCells)
+        return false;
+    if (l->props.kind != LayerKind::Generator)
+        return true;
+    // the copy's files go under the id it will have, which no kept file uses
+    const LayerId next = stack_.nextId();
+    if (next == 0)
+        return false;
+    const std::string dir = generator::directory(next);
+    const auto held = extras_.files.lower_bound(dir);
+    return held == extras_.files.end() || !held->first.starts_with(dir);
+}
+
+LayerId Document::duplicateLayer(LayerId id) {
+    if (!canDuplicate(id))
+        return 0;
+    emit commandAboutToPush();
+    // ending an edit can drop an empty layer: look again
+    if (!canDuplicate(id))
+        return 0;
+    const std::size_t at = *stack_.indexOf(id);
+    Layer copy = stack_[at];
+    copy.props.id = 0;
+    copy.props.name = copyLayerName(copy.props.name);
+    std::map<std::string, std::string> files;
+    if (copy.props.kind == LayerKind::Generator) {
+        copy.props.id = stack_.nextId();
+        const std::string from = generator::directory(id), to = generator::directory(copy.props.id);
+        for (auto f = extras_.files.lower_bound(from); f != extras_.files.end() && f->first.starts_with(from); ++f)
+            files[to + f->first.substr(from.size())] = f->second;
+    }
+    emit layersAboutToChange();
+    auto* c = LayerStackCommand::add(this, std::move(copy), at + 1, tr("Duplicate Layer"));
+    c->keepFiles(std::move(files));
+    undo_.push(c);
+    return c->layerId();
+}
+
+std::optional<QString> Document::mergeDownProblem(LayerId id, bool cells) const {
+    return checkMergeDown(id, cells, nullptr);
+}
+
+std::optional<QString> Document::checkMergeDown(LayerId id, bool cells, Layer* out) const {
+    const std::optional<std::size_t> at = stack_.indexOf(id);
+    if (!at)
+        return tr("No layer to merge");
+    if (*at == 0)
+        return tr("Nothing to merge into: the layer is at the bottom");
+    const Layer& upper = stack_[*at];
+    const Layer& lower = stack_[*at - 1];
+    const std::optional<MergeProblem> p = mergeProblem(lower, upper, cells, doc_.ice);
+    if (!p && cells) {
+        // the project must still hold every layer's cells
+        std::size_t total = 0;
+        for (const Layer& l : stack_.layers())
+            if (l.props.id != upper.props.id && l.props.id != lower.props.id)
+                total += std::size_t(l.width()) * std::size_t(l.height());
+        const CellRect both = mergedBounds(lower, upper, doc_.ice);
+        if (total + std::size_t(both.width) * std::size_t(both.height) > project::kMaxTotalCells)
+            return tr("The merged layer would make the project too large");
+        // what the rules above can't see from the two layers alone: text
+        // cells pixels above can't cover, a wide pair coloured by both
+        Layer merged = mergeLayers(lower, upper, doc_.ice);
+        if (!mergeKeepsPicture(stack_, *at, merged, compositeOptions()))
+            return tr("The result would look different");
+        if (out)
+            *out = std::move(merged);
+    }
+    if (!p)
+        return std::nullopt;
+    switch (*p) {
+    case MergeProblem::Hidden: return tr("Can't merge a hidden layer, or into one");
+    case MergeProblem::Locked: return tr("Can't merge a locked layer, or into one");
+    case MergeProblem::LowerKind:
+        return tr("Can only merge into a cells layer without a style: bake the layer below first");
+    case MergeProblem::UpperKind: return tr("A reference layer has no cells to merge");
+    case MergeProblem::Mode: return tr("The layer below is chars-only or colours-only and this layer's mode isn't");
+    case MergeProblem::Uncovered:
+        return tr("The layer has cells over transparent cells of the layer below, where its mode or pixels "
+                  "show the layers under both");
+    case MergeProblem::TooLarge: return tr("The merged layer would be too large");
+    }
+    return std::nullopt;
+}
+
+bool Document::mergeDown(LayerId id, QString* why) {
+    if (const auto problem = mergeDownProblem(id)) {
+        if (why)
+            *why = *problem;
+        return false;
+    }
+    emit commandAboutToPush();
+    // ending an edit can drop an empty layer: look again
+    Layer merged;
+    if (const auto problem = checkMergeDown(id, true, &merged)) {
+        if (why)
+            *why = *problem;
+        return false;
+    }
+    const std::size_t at = *stack_.indexOf(id);
+    const Layer& upper = stack_[at];
+    const Layer& lower = stack_[at - 1];
+    LayerPropsEdit edit = propsEdit(lower, merged.props, 0, doc_.ice);
+    edit.cellsBefore = lower.cells;
+    edit.cellsAfter = std::move(merged.cells);
+    const LayerId upperId = upper.props.id, lowerId = lower.props.id;
+    emit layersAboutToChange();
+    undo_.push(new MergeDownCommand(this, upperId, lowerId, std::move(edit), tr("Merge Down")));
+    return true;
+}
+
 bool Document::removeLayer(LayerId id) {
     if (!stack_.indexOf(id) || stack_.size() < 2)
         return false;
@@ -1676,6 +1834,9 @@ bool Document::applyGeneratorRun(std::uint64_t serial, LayerId id, const std::op
     // change under it either (PLAN §5, Canvas Size).
     for (int i = undo_.count() - 1; i >= 0; --i) {
         if (dynamic_cast<const CanvasSizeCommand*>(undo_.command(i)))
+            return false;
+        // a Merge Down holds the layer's cells as they were merged
+        if (const auto* m = dynamic_cast<const MergeDownCommand*>(undo_.command(i)); m && m->merges(id))
             return false;
         const auto* c = dynamic_cast<const LayerPropsCommand*>(undo_.command(i));
         if (!c || !c->generator() || c->layerId() != id)
