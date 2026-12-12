@@ -762,6 +762,12 @@ private:
     void placeLayer(LayerId id, std::size_t index);
     // Applies the edit (`revert`: undoes it, bw::applyEdit) to its layer.
     void putProperties(const LayerPropsEdit& edit, bool revert);
+    // Merge Down's step: `upper` (its id) taken out of the stack into
+    // `upper` and the lower layer given `lower`'s after, or (`revert`) the
+    // lower layer given `lower`'s before and `upper` put back at `index`.
+    // One recomposite of both layers' cells, one layersChanged and one
+    // cellsChanged where the composite changed, then `active` made active.
+    void putMergeDown(Layer& upper, std::size_t index, const LayerPropsEdit& lower, LayerId active, bool revert);
     // Gives generator layer `id` the params.json `params` (nothing: none)
     // and the cells `cells`.
     void putGenerator(LayerId id, const std::optional<std::string>& params, const Canvas& cells);

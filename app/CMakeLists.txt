@@ -73,6 +73,7 @@ add_library(blockwright_app STATIC
   shown_palette.h
   palette_widget.h
   plural.h
+  region.h
   preferences.cpp
   preferences.h
   recent_files.cpp

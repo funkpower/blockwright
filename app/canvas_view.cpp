@@ -4,6 +4,7 @@
 #include "device_grid.h"
 #include "document.h"
 #include "reference_scale.h"
+#include "region.h"
 #include "settings.h"
 #include "tool.h"
 
@@ -48,19 +49,15 @@ namespace {
 
 // `cells` (cell coordinates) as a widget region at `zoom`.
 QRegion toPixels(const QRegion& cells, QSize cell, int zoom) {
-    QRegion out;
-    for (const QRect& r : cells)
-        out |= QRect(r.x() * cell.width() * zoom, r.y() * cell.height() * zoom, r.width() * cell.width() * zoom,
+    return mapRects(cells, [&](const QRect& r) {
+        return QRect(r.x() * cell.width() * zoom, r.y() * cell.height() * zoom, r.width() * cell.width() * zoom,
                      r.height() * cell.height() * zoom);
-    return out;
+    });
 }
 
 // A view region as the widget pixels that cover it.
 QRegion toWidget(const DeviceGrid& grid, const QRegion& view) {
-    QRegion out;
-    for (const QRect& r : view)
-        out |= grid.toWidget(r);
-    return out;
+    return mapRects(view, [&](const QRect& r) { return grid.toWidget(r); });
 }
 
 // Makes `p` draw in view pixels and returns the view rect a widget rect

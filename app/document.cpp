@@ -1,5 +1,6 @@
 #include "document.h"
 #include "font_scanner.h"
+#include "region.h"
 
 #include "blockwright/halfblock.h"
 #include "blockwright/irc_read.h"
@@ -260,30 +261,30 @@ private:
 };
 
 // Layer > Merge Down: the upper layer deleted and the lower one given the
-// merged properties and cells, one step. Redo deletes first, so the lower
-// layer is active when its cells change; undo puts its cells back, then the
-// upper layer, active again as it was.
+// merged properties and cells, one step and one change of the composite
+// (Document::putMergeDown). Redo leaves the lower layer active; undo puts
+// back the layer that was active before.
 class MergeDownCommand : public UndoStep {
 public:
-    MergeDownCommand(Document* doc, LayerId upper, LayerId lower, LayerPropsEdit edit, const QString& text)
-        : UndoStep(text), remove_(LayerStackCommand::remove(doc, upper, lower, text)),
-          lower_(doc, std::move(edit), text) {}
+    MergeDownCommand(Document* doc, LayerId upper, LayerPropsEdit lower, const QString& text)
+        : UndoStep(text), doc_(doc), lower_(std::move(lower)), index_(*doc->layers().indexOf(upper)),
+          activeBefore_(doc->activeLayer()) {
+        upper_.props.id = upper;
+    }
 
-    void redo() override {
-        remove_->redo();
-        lower_.redo();
-    }
-    void undo() override {
-        lower_.undo();
-        remove_->undo();
-    }
+    void redo() override { doc_->putMergeDown(upper_, index_, lower_, lower_.id, false); }
+    void undo() override { doc_->putMergeDown(upper_, index_, lower_, activeBefore_, true); }
     // Whether the step merges this layer, or merges into it.
-    bool merges(LayerId id) const { return remove_->layerId() == id || lower_.layerId() == id; }
-    std::int64_t bytes() const override { return remove_->bytes() + lower_.bytes(); }
+    bool merges(LayerId id) const { return upper_.props.id == id || lower_.id == id; }
+    std::int64_t bytes() const override { return layerBytes(upper_) + propsEditBytes(lower_); }
 
 private:
-    std::unique_ptr<LayerStackCommand> remove_;
-    LayerPropsCommand lower_;
+    Document* doc_;
+    // The upper layer once taken out (redo), its id otherwise.
+    Layer upper_;
+    LayerPropsEdit lower_;
+    std::size_t index_;
+    LayerId activeBefore_;
 };
 
 // A step that does nothing and leaves the stack when undone: pushed where
@@ -1181,8 +1182,7 @@ bool Document::saveProject(const QString& path, FileForm form, QString* error) {
 }
 
 QRegion Document::changedCells(const CellEdit& edit) {
-    // One rect per run of cells along a row, unioned pairwise: adding cells
-    // to one region one at a time is quadratic in a big fill.
+    // one rect per run of cells along a row
     std::vector<QPoint> cells;
     cells.reserve(edit.changes.size());
     for (const CellChange& c : edit.changes)
@@ -1191,23 +1191,15 @@ QRegion Document::changedCells(const CellEdit& edit) {
     std::sort(cells.begin(), cells.end(), [](const QPoint& a, const QPoint& b) {
         return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
     });
-    std::vector<QRegion> rows;
+    std::vector<QRect> runs;
     for (size_t i = 0; i < cells.size();) {
-        QRegion row;
-        const int y = cells[i].y();
-        while (i < cells.size() && cells[i].y() == y) {
-            const int x0 = cells[i].x();
-            int x1 = x0;
-            for (++i; i < cells.size() && cells[i].y() == y && cells[i].x() <= x1 + 1; ++i)
-                x1 = cells[i].x();
-            row |= QRect(x0, y, x1 - x0 + 1, 1);
-        }
-        rows.push_back(row);
+        const int y = cells[i].y(), x0 = cells[i].x();
+        int x1 = x0;
+        for (++i; i < cells.size() && cells[i].y() == y && cells[i].x() <= x1 + 1; ++i)
+            x1 = cells[i].x();
+        runs.emplace_back(x0, y, x1 - x0 + 1, 1);
     }
-    for (size_t step = 1; step < rows.size(); step *= 2)
-        for (size_t i = 0; i + step < rows.size(); i += 2 * step)
-            rows[i] |= rows[i + step];
-    return rows.empty() ? QRegion() : rows.front();
+    return uniteRects(runs);
 }
 
 bool Document::edit(const CellEdit& edit, Cursor before, Cursor after) {
@@ -1611,28 +1603,28 @@ std::optional<QString> Document::checkMergeDown(LayerId id, bool cells, Layer* o
 }
 
 bool Document::mergeDown(LayerId id, QString* why) {
-    if (const auto problem = mergeDownProblem(id)) {
-        if (why)
-            *why = *problem;
-        return false;
-    }
-    emit commandAboutToPush();
-    // ending an edit can drop an empty layer: look again
+    // The merged layer and the picture check, once: again only when ending
+    // an edit changed the stack (it can drop an empty layer).
     Layer merged;
-    if (const auto problem = checkMergeDown(id, true, &merged)) {
-        if (why)
+    const auto refused = [&] {
+        const std::optional<QString> problem = checkMergeDown(id, true, &merged);
+        if (problem && why)
             *why = *problem;
+        return problem.has_value();
+    };
+    if (refused())
         return false;
-    }
+    const std::uint64_t moves = undoMoves_;
+    emit commandAboutToPush();
+    if (undoMoves_ != moves && refused())
+        return false;
     const std::size_t at = *stack_.indexOf(id);
-    const Layer& upper = stack_[at];
     const Layer& lower = stack_[at - 1];
     LayerPropsEdit edit = propsEdit(lower, merged.props, 0, doc_.ice);
     edit.cellsBefore = lower.cells;
     edit.cellsAfter = std::move(merged.cells);
-    const LayerId upperId = upper.props.id, lowerId = lower.props.id;
     emit layersAboutToChange();
-    undo_.push(new MergeDownCommand(this, upperId, lowerId, std::move(edit), tr("Merge Down")));
+    undo_.push(new MergeDownCommand(this, id, std::move(edit), tr("Merge Down")));
     return true;
 }
 
@@ -2068,6 +2060,37 @@ void Document::placeLayer(LayerId id, std::size_t index) {
         const QScopedValueRollback<bool> kept(cellsKept_, true);
         emit cellsChanged(cells);
     }
+}
+
+void Document::putMergeDown(Layer& upper, std::size_t index, const LayerPropsEdit& lower, LayerId active,
+                            bool revert) {
+    const LayerId upperId = upper.props.id;
+    if (!revert)
+        upper = *stack_.remove(upperId);
+    Layer* low = stack_.find(lower.id);
+    if (!low)
+        return;
+    const CellRect canvas = stack_.canvasRect();
+    const CellRect before = unite(low->bounds(), upper.bounds(), canvas);
+    applyEdit(*low, lower, revert, fontSources());
+    const CellRect area = unite(before, low->bounds(), canvas);
+    if (revert) {
+        stack_.add(std::move(upper), index);
+        upper = Layer();
+        upper.props.id = upperId;
+    }
+    // the two layers' cells as one change: no composite in between
+    const QRegion cells = recomposite(area);
+    const bool replaced = active_ == lower.id || active_ == upperId;
+    if (active_ == lower.id)
+        refreshLayerCanvas();
+    emit layersChanged();
+    if (!cells.isEmpty()) {
+        const QScopedValueRollback<bool> kept(cellsKept_, !replaced);
+        emit cellsChanged(cells);
+    } else if (active_ == lower.id && active == active_)
+        emit activeCellsReplaced();
+    makeActive(active);
 }
 
 void Document::scanFontsFolder(const QString& folder) {
