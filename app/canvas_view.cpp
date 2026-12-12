@@ -27,6 +27,7 @@
 #include <QPainter>
 #include <QPointingDevice>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QScopedValueRollback>
 #include "undo_stack.h"
@@ -480,8 +481,37 @@ void CanvasView::setZoom(int zoom) {
     zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
     if (zoom == zoom_)
         return;
+    // The cell under the view's centre stays there, and a cell cursor that was
+    // in view stays in view (#723): the scroll offsets are pixels of the old size.
+    auto* area = qobject_cast<QAbstractScrollArea*>(parentWidget() ? parentWidget()->parentWidget() : nullptr);
+    QPointF centre;
+    bool cursorWasShown = false;
+    if (area) {
+        const QRect port = area->viewport()->rect();
+        const QPoint c = mapFrom(area->viewport(), port.center());
+        centre = QPointF(double(c.x()) / width(), double(c.y()) / height());
+        const QRect r = cellRect(cursor_);
+        cursorWasShown = port.contains(QRect(mapTo(area->viewport(), r.topLeft()), r.size()));
+    }
     zoom_ = zoom;
     updateSize();
+    if (area) {
+        const QRect port = area->viewport()->rect();
+        // the widget's position inside the viewport is -scroll, so setting the
+        // bars to (centre in new pixels - half the viewport) puts it in the middle
+        const int cx = int(centre.x() * width()) - port.width() / 2;
+        const int cy = int(centre.y() * height()) - port.height() / 2;
+        area->horizontalScrollBar()->setValue(cx);  // QScrollBar clamps to its range
+        area->verticalScrollBar()->setValue(cy);
+        if (cursorWasShown) {
+            const QRect r = cellRect(cursor_);
+            const QPoint p = mapTo(area->viewport(), r.topLeft());
+            if (!port.contains(QRect(p, r.size()))) {
+                if (auto* sa = qobject_cast<QScrollArea*>(area))
+                    sa->ensureVisible(r.center().x(), r.center().y(), r.width() / 2 + 1, r.height() / 2 + 1);
+            }
+        }
+    }
     update();
     emit zoomChanged(zoom_);
 }

@@ -1130,3 +1130,39 @@ TEST_CASE("a steps file's trim step gives what the menu gives (#610)", "[trim][r
     REQUIRE_FALSE(twice.notes.empty());
     CHECK(twice.notes.back().find("changes nothing: no edge is blank") != std::string::npos);
 }
+
+TEST_CASE("Zoom In and Zoom Out keep the cell cursor in the viewport (#723)") {
+    MainWindow w;
+    w.resize(900, 700);
+    w.show();
+    QString error;
+    REQUIRE(w.newCanvas(QSize(160, 100), false, &error));
+    CanvasView* view = w.canvasView();
+    QScrollArea* scroll = w.canvasScroll();
+    QApplication::processEvents();
+    const auto cursorShown = [&] {
+        const QRect r = view->cellRect(view->cellCursor());
+        const QRect onScreen(view->mapTo(scroll->viewport(), r.topLeft()), r.size());
+        return scroll->viewport()->rect().contains(onScreen);
+    };
+    action(w, "zoomReset")->trigger();
+    view->setZoom(2);
+    view->setCellCursor(Cursor{150, 90});
+    const QRect r = view->cellRect(view->cellCursor());
+    scroll->ensureVisible(r.center().x(), r.center().y(), r.width(), r.height());
+    QApplication::processEvents();
+    REQUIRE(cursorShown());
+
+    for (int z = 3; z <= 5; ++z) {
+        action(w, "zoomIn")->trigger();
+        QApplication::processEvents();
+        REQUIRE(view->zoom() == z);
+        CHECK(cursorShown());
+    }
+    for (int z = 4; z >= 1; --z) {
+        action(w, "zoomOut")->trigger();
+        QApplication::processEvents();
+        REQUIRE(view->zoom() == z);
+        CHECK(cursorShown());
+    }
+}
