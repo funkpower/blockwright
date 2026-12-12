@@ -1110,7 +1110,16 @@ int shade(const std::string& in, const std::string& out, ShadeOptions o, const s
         doc = load(in);
     }
     if (mask) {
-        const bw::AnsiDocument m = load(*mask);
+        // --from applies to the input art; the mask keeps its own format detection
+        const bool wasIrc = std::exchange(gFromIrc, false);
+        bw::AnsiDocument m;
+        try {
+            m = load(*mask);
+        } catch (...) {
+            gFromIrc = wasIrc;
+            throw;
+        }
+        gFromIrc = wasIrc;
         const bw::Canvas& mc = m.canvas;
         const bw::Canvas& c = doc.canvas;
         if (mc.width() != c.width() || mc.height() != c.height())

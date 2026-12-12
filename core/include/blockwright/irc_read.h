@@ -69,7 +69,8 @@ std::vector<std::string> readNotes(const ReadLoss& loss);
 // CP437 those code bytes are ☻ ♥ ♦ ☼ ◄ ▬ ↔ ▲ ▼, and DOS text using them
 // almost always has a byte past 0x7F that isn't UTF-8 too). The app opens
 // a .txt that does with readIrcText and any other as an .ans (PLAN §8,
-// Reading IRC text).
+// Reading IRC text). Bytes from the first EOF (0x1A) on, a SAUCE record,
+// are not looked at.
 bool looksLikeIrcText(std::string_view bytes);
 
 // Whether `path` names IRC text: it ends in .txt, in any case. The app opens

@@ -1805,6 +1805,25 @@ absent "info of a plain .txt prints no IRC note" 0 'looks like IRC text' -- "$cl
 printf '\002\00316,17AB\r\n' >"$tmp/i733-name.ans"
 absent "a mIRC file not named .txt prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-name.ans"
 absent "--from irc prints no IRC note" 0 'looks like IRC text' -- "$cli" info --from irc "$tmp/i733.txt"
+# a SAUCE record's binary fields (here FileSize 0F 03, TInfo2 1D) are not mIRC codes
+{
+  i=0
+  while [ $i -lt 29 ]; do printf 'line %02d of an ascii piece\r\n' $i; i=$((i+1)); done
+  printf '\032SAUCE00%-35s%-20s%-20s20261211\017\003\000\000\001\000\120\000\035\000\000\000\000\000' T A G
+  printf '%022d' 0 | tr 0 '\000'
+} >"$tmp/i733-sauce.txt"
+absent "a SAUCE'd ASCII .txt prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-sauce.txt"
+# CP437 art using the glyphs 0x02 0x03 0x0F (☻♥☼) and blocks, no escapes
+printf '\002\003\017 \333\333\262 hi\r\n' >"$tmp/i733-glyph.txt"
+absent "a CP437 .txt with 0x02/0x03/0x0F glyphs prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-glyph.txt"
+# --from irc applies to the input art, not to --mask
+printf '\00304,04ABCD\r\n\00304,04ABCD\r\n' >"$tmp/i733-base.txt"
+{
+  printf '\033[0;37;44m\333\333\033[0m  \r\n\033[0;37;44m\333\333\033[0m  \r\n\032SAUCE00%-35s%-20s%-20s20261211' T A G
+  printf '\064\000\000\000\001\001\004\000\002\000\000\000\000\000\000\000'
+  printf '%022d' 0 | tr 0 '\000'
+} >"$tmp/i733-mask.ans"
+expect "shade --from irc reads the mask by its own format" 0 '' -- "$cli" shade --from irc --ramp fire --mask "$tmp/i733-mask.ans" "$tmp/i733-base.txt" "$tmp/i733-shade.ans"
 expect "the option-owner message says 'an info option'" 2 '--scale is a render or replay option, not an info option' -- "$cli" info --scale 2 "$tmp/i733.txt"
 expect "the option-owner message says 'an export option'" 2 'not an export option' -- "$cli" export --irc --scale 2 "$tmp/i733.txt" "$tmp/q.txt"
 expect "the option-owner message says 'a lint option'" 2 'not a lint option' -- "$cli" lint --scale 2 "$tmp/i733.txt"

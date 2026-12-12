@@ -648,6 +648,9 @@ TEST_CASE("IRC text is a .txt with a mIRC code and no ANSI escape", "[irc][read]
     // an escape wins over a code: an .ans that happens to hold ^C
     CHECK_FALSE(irc::looksLikeIrcText("\x03" "4\x1b[0m"));
     CHECK_FALSE(irc::looksLikeIrcText(""));
+    // a SAUCE record's binary fields are not mIRC codes
+    CHECK_FALSE(irc::looksLikeIrcText(std::string("ascii\r\n\x1a" "SAUCE00\x0f\x03\x1d", 17)));
+    CHECK(irc::looksLikeIrcText(std::string("\x03" "4hi\r\n\x1a" "SAUCE00", 14)));
     // UTF-8 only: CP437's ♥ is ^C and its █ isn't UTF-8
     CHECK_FALSE(irc::looksLikeIrcText("\x03\xdb\xdb\x03 love\r\n"));
     CHECK_FALSE(irc::looksLikeIrcText("\x1e\x1f up and down \xc0\xaf"));

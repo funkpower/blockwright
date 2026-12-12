@@ -464,6 +464,9 @@ std::vector<std::string> readNotes(const ReadLoss& loss) {
 }
 
 bool looksLikeIrcText(std::string_view bytes) {
+    // Everything from the first EOF (0x1A) on is a SAUCE record, binary whatever
+    // the art is; it is no evidence either way
+    bytes = bytes.substr(0, bytes.find('\x1a'));
     if (!std::any_of(bytes.begin(), bytes.end(), ircCode) || bytes.find("\x1b[") != std::string_view::npos)
         return false;
     // UTF-8, as IRC text is: a CP437 .txt whose ♥ or ▲ is a code byte has
