@@ -122,18 +122,77 @@ TEST_CASE("halfBlockCell writes pixels the canonical way", "[draw][halfblock]") 
 }
 
 TEST_CASE("setHalfBlock sets one half and keeps the other", "[draw][halfblock]") {
-    CHECK(setHalfBlock(Cell{}, false, Red) == cell(kUpperHalf, Red, Black));
-    CHECK(setHalfBlock(Cell{}, true, Red) == cell(kUpperHalf, Black, Red));
-    CHECK(setHalfBlock(cell(kUpperHalf, Red, Black), true, Red) == cell(U' ', Grey, Red));
-    CHECK(setHalfBlock(cell(kUpperHalf, Red, Blue), false, Black) == cell(kUpperHalf, Black, Blue));
-    CHECK(setHalfBlock(cell(kUpperHalf, Red, Blue), false, Blue) == cell(U' ', Grey, Blue));
-    CHECK(setHalfBlock(Cell{}, true, Yellow) == cell(kLowerHalf, Yellow, Black));
+    CHECK(setHalfBlock(Cell{}, false, Color::indexed(Red)) == cell(kUpperHalf, Red, Black));
+    CHECK(setHalfBlock(Cell{}, true, Color::indexed(Red)) == cell(kUpperHalf, Black, Red));
+    CHECK(setHalfBlock(cell(kUpperHalf, Red, Black), true, Color::indexed(Red)) == cell(U' ', Grey, Red));
+    CHECK(setHalfBlock(cell(kUpperHalf, Red, Blue), false, Color::indexed(Black)) == cell(kUpperHalf, Black, Blue));
+    CHECK(setHalfBlock(cell(kUpperHalf, Red, Blue), false, Color::indexed(Blue)) == cell(U' ', Grey, Blue));
+    CHECK(setHalfBlock(Cell{}, true, Color::indexed(Yellow)) == cell(kLowerHalf, Yellow, Black));
     // a colour already there leaves the cell exactly as written
     const Cell odd = cell(kUpperHalf, Blue, Blue);
-    CHECK(setHalfBlock(odd, false, Blue) == odd);
+    CHECK(setHalfBlock(odd, false, Color::indexed(Blue)) == odd);
     // text or a shade becomes pixels, the other half its background
-    CHECK(setHalfBlock(cell(U'A', White, Green), false, Red) == cell(kUpperHalf, Red, Green));
-    CHECK(setHalfBlock(cell(kShadeLight, White, Green), true, Green) == cell(U' ', Grey, Green));
+    CHECK(setHalfBlock(cell(U'A', White, Green), false, Color::indexed(Red)) == cell(kUpperHalf, Red, Green));
+    CHECK(setHalfBlock(cell(kShadeLight, White, Green), true, Color::indexed(Green)) == cell(U' ', Grey, Green));
+}
+
+TEST_CASE("the half-block calls keep an RGB colour as it is (#745)", "[draw][halfblock]") {
+    const Color dark = Color::fromRgb(Rgb{0x11, 0x22, 0x33});  // nearest: a dark colour
+    const Color bright = Color::fromRgb(Rgb{0xff, 0xd3, 0x9c});  // mIRC 77, nearest: a bright colour
+    REQUIRE_FALSE(brightColour(dark));
+    REQUIRE(brightColour(bright));
+    const auto rgbCell = [](char32_t ch, Color fg, Color bg) {
+        Cell c;
+        c.ch = ch;
+        c.fg = fg;
+        c.bg = bg;
+        return c;
+    };
+    // one half: a dark colour goes in the background, a bright one in the
+    // foreground, as a palette colour does
+    CHECK(setHalfBlock(Cell{}, false, dark) == rgbCell(kUpperHalf, dark, Color::indexed(Black)));
+    CHECK(setHalfBlock(Cell{}, true, bright) == rgbCell(kLowerHalf, bright, Color::indexed(Black)));
+    CHECK(setHalfBlocks(Cell{}, dark) == rgbCell(U' ', Color::indexed(Grey), dark));
+    CHECK(setHalfBlocks(Cell{}, bright) == rgbCell(kFullBlock, bright, Color::indexed(Black)));
+    // the other half keeps its RGB colour when one half is painted
+    const Cell both = setHalfBlock(setHalfBlock(Cell{}, false, bright), true, dark);
+    CHECK(halfColours(both) == HalfColours{bright, dark});
+    CHECK(halfColours(setHalfBlock(both, false, Color::indexed(Red))) == HalfColours{Color::indexed(Red), dark});
+    // text over an RGB background keeps it in the other half
+    CHECK(halfColours(setHalfBlock(rgbCell(U'A', Color::indexed(White), dark), false, bright)) ==
+          HalfColours{bright, dark});
+    // halfBlocks still reads the palette colours nearest
+    CHECK(halfBlocks(both) == HalfPair{bright.paletteIndex(), dark.paletteIndex()});
+    // with iCE off two different bright colours still can't share a cell:
+    // the one painted shows its dark counterpart
+    const Cell lit = setHalfBlocks(Cell{}, Color::indexed(White), false);
+    CHECK(halfColours(setHalfBlock(lit, true, bright, false), false) ==
+          HalfColours{Color::indexed(White), darkColour(bright)});
+
+    // the painter, the stroke and fill paint the colour as it is
+    Canvas c(6, 2);
+    plotPixels(c, {{1, 0}, {1, 1}}, bright).apply(c);
+    CHECK(halfColours(c.at(1, 0)) == HalfColours{bright, bright});
+    HalfBlockStroke s(c, dark);
+    s.addPoint(0, 2);
+    s.addPoint(3, 2);
+    s.edit().apply(c);
+    CHECK(halfColours(c.at(2, 1)) == HalfColours{dark, Color::indexed(Black)});
+    // the eyedropper takes an RGB half as it is
+    CHECK(pickColour(c, 1, 0, false) == bright);
+    CHECK(pickColour(c, 2, 2, false) == dark);
+    // fill floods the pixels of exactly that colour: an RGB colour is not
+    // the palette colour nearest it, so the black pixels around the dark
+    // RGB stroke are a region of their own
+    fillPixels(c, 5, 0, bright).apply(c);
+    CHECK(halfColours(c.at(5, 0)) == HalfColours{bright, bright});
+    CHECK(halfColours(c.at(5, 1)) == HalfColours{bright, bright});
+    CHECK(halfColours(c.at(2, 1)) == HalfColours{dark, bright});
+    const Color other = Color::fromRgb(Rgb{0x10, 0x20, 0x30});
+    fillPixels(c, 2, 2, other).apply(c);
+    for (int x = 0; x < 4; ++x)
+        CHECK(halfColours(c.at(x, 1))->top == other);
+    CHECK(halfColours(c.at(4, 1))->top == bright);
 }
 
 TEST_CASE("pickColour picks the half under the pointer, or a cell's colours", "[draw][halfblock]") {
@@ -153,7 +212,7 @@ TEST_CASE("pickColour picks the half under the pointer, or a cell's colours", "[
 
 TEST_CASE("plotPixels: two pixels of one cell make one change", "[draw][halfblock]") {
     Canvas c(4, 2);
-    const CellEdit e = plotPixels(c, {{1, 2}, {1, 3}, {9, 0}, {0, -1}}, LightRed);
+    const CellEdit e = plotPixels(c, {{1, 2}, {1, 3}, {9, 0}, {0, -1}}, Color::indexed(LightRed));
     REQUIRE(e.changes.size() == 1);
     CHECK(e.changes[0].x == 1);
     CHECK(e.changes[0].y == 1);
@@ -167,7 +226,7 @@ TEST_CASE("plotPixels respects the selection and the transparent lock", "[draw][
     StrokeOptions o;
     o.selection = selectionMask(Selection(CellRect{0, 0, 3, 1}), 4, 2);
     o.lockTransparent = true;
-    const CellEdit e = plotPixels(c, {{0, 0}, {2, 0}, {3, 0}, {0, 2}}, Red, o);
+    const CellEdit e = plotPixels(c, {{0, 0}, {2, 0}, {3, 0}, {0, 2}}, Color::indexed(Red), o);
     REQUIRE(e.changes.size() == 1);
     CHECK(e.changes[0].x == 0);
     CHECK(e.changes[0].y == 0);
@@ -175,7 +234,7 @@ TEST_CASE("plotPixels respects the selection and the transparent lock", "[draw][
 
 TEST_CASE("HalfBlockStroke joins points with a 4-connected line, one edit", "[draw][halfblock]") {
     Canvas c(8, 4);
-    HalfBlockStroke s(c, White, {});
+    HalfBlockStroke s(c, Color::indexed(White), {});
     s.addPoint(0, 0);
     s.addPoint(3, 3);
     // a fresh segment isn't joined
@@ -193,7 +252,7 @@ TEST_CASE("HalfBlockStroke joins points with a 4-connected line, one edit", "[dr
     want.insert({7, 7});
     CHECK(lit == want);
     // a drag from far off the canvas plots only the part on it
-    HalfBlockStroke far(c, White, {});
+    HalfBlockStroke far(c, Color::indexed(White), {});
     far.addPoint(-1000000, 2);
     far.addPoint(INT_MAX, 2);
     CHECK(far.edit().changes.size() == 8);
@@ -218,14 +277,14 @@ TEST_CASE("fillPixels floods same-coloured pixels, bounded by text and the selec
     CHECK(floodPixels(c, 3, 6).empty());
     CHECK(floodPixels(c, -1, 0).empty());
 
-    const CellEdit e = fillPixels(c, 0, 0, Blue);
+    const CellEdit e = fillPixels(c, 0, 0, Color::indexed(Blue));
     Canvas after = c;
     e.apply(after);
     CHECK(after.at(0, 0) == cell(U' ', Grey, Blue));
     CHECK(after.at(2, 1) == cell(kUpperHalf, Blue, Red));
     CHECK(after.at(0, 2) == Cell{});
     // filling with the same colour changes nothing
-    CHECK(fillPixels(c, 0, 0, Black).empty());
+    CHECK(fillPixels(c, 0, 0, Color::indexed(Black)).empty());
 
     // the selection bounds the flood
     StrokeOptions o;
@@ -422,16 +481,16 @@ TEST_CASE("half-block pixels read the colours a cell shows under the iCE setting
     CHECK(floodPixels(c, 0, 0, off).size() == 4);
     CHECK(floodPixels(c, 0, 0).size() == 2);
     // setHalfBlock: the other half keeps the colour it showed
-    CHECK(halfBlocks(setHalfBlock(brightBg, false, Red, false), false) == HalfPair{Red, Brown});
+    CHECK(halfBlocks(setHalfBlock(brightBg, false, Color::indexed(Red), false), false) == HalfPair{Red, Brown});
 }
 
 TEST_CASE("iCE off: the bright colour goes in the foreground, so the untouched half keeps its colour",
           "[draw][halfblock][ice]") {
     // R4's case: yellow on the top of a solid white cell
     const Cell white = cell(kFullBlock, White, Black);
-    const Cell on = setHalfBlock(white, false, Yellow, true);
+    const Cell on = setHalfBlock(white, false, Color::indexed(Yellow), true);
     CHECK(halfBlocks(on, true) == HalfPair{Yellow, White});
-    const Cell off = setHalfBlock(white, false, Yellow, false);
+    const Cell off = setHalfBlock(white, false, Color::indexed(Yellow), false);
     // white stays white below; yellow can only show as brown beside it
     CHECK(halfBlocks(off, false) == HalfPair{Brown, White});
     CHECK(off.bg.paletteIndex() < 8);
@@ -439,7 +498,7 @@ TEST_CASE("iCE off: the bright colour goes in the foreground, so the untouched h
     // one bright colour and a dark one: the bright one is the foreground
     for (const bool bottom : {false, true}) {
         for (const std::uint8_t dark : {Black, Red, Blue}) {
-            const Cell c = setHalfBlock(cell(U' ', Grey, dark), bottom, LightCyan, false);
+            const Cell c = setHalfBlock(cell(U' ', Grey, dark), bottom, Color::indexed(LightCyan), false);
             INFO("bottom " << bottom << " dark " << int(dark));
             CHECK(c.fg == Color::indexed(LightCyan));
             CHECK(c.bg == Color::indexed(dark));
@@ -447,16 +506,16 @@ TEST_CASE("iCE off: the bright colour goes in the foreground, so the untouched h
         }
     }
     // a dark colour on a bright one keeps the bright one too
-    CHECK(halfBlocks(setHalfBlock(white, true, Blue, false), false) == HalfPair{White, Blue});
+    CHECK(halfBlocks(setHalfBlock(white, true, Color::indexed(Blue), false), false) == HalfPair{White, Blue});
     // two different brights can't show: halfBlockCell keeps the top
     CHECK(halfBlocks(halfBlockCell(HalfPair{Yellow, White}, false), false) == HalfPair{Yellow, Grey});
     // both halves painted come out in the colour whatever was there
-    CHECK(setHalfBlocks(white, Yellow, false) == cell(kFullBlock, Yellow, Black));
+    CHECK(setHalfBlocks(white, Color::indexed(Yellow), false) == cell(kFullBlock, Yellow, Black));
     Canvas k(1, 1);
     k.at(0, 0) = white;
     StrokeOptions iceOff;
     iceOff.ice = false;
-    const CellEdit both = plotPixels(k, {{0, 0}, {0, 1}}, Yellow, iceOff);
+    const CellEdit both = plotPixels(k, {{0, 0}, {0, 1}}, Color::indexed(Yellow), iceOff);
     REQUIRE(both.changes.size() == 1);
     CHECK(both.changes[0].after == cell(kFullBlock, Yellow, Black));
 }
@@ -464,17 +523,17 @@ TEST_CASE("iCE off: the bright colour goes in the foreground, so the untouched h
 TEST_CASE("half-block writes keep the attributes the colours don't use", "[draw][halfblock][ice]") {
     // iCE off: blink is the cell's own and stays
     const Cell blink = blinking(cell(kUpperHalf, Red, Blue));
-    const Cell off = setHalfBlock(blink, true, Green, false);
+    const Cell off = setHalfBlock(blink, true, Color::indexed(Green), false);
     CHECK(off.attrs == attr::Blink);
     CHECK(halfBlocks(off, false) == HalfPair{Red, Green});
-    CHECK(setHalfBlocks(blink, Green, false).attrs == attr::Blink);
+    CHECK(setHalfBlocks(blink, Color::indexed(Green), false).attrs == attr::Blink);
     // iCE on: blink is the bright background, which the write replaces
-    const Cell on = setHalfBlock(blink, true, Green, true);
+    const Cell on = setHalfBlock(blink, true, Color::indexed(Green), true);
     CHECK(halfBlocks(blink, true) == HalfPair{Red, LightBlue});
     CHECK(halfBlocks(on, true) == HalfPair{Red, Green});
     CHECK(on.attrs == 0);
     // a bright background stored with iCE off shows as blink: it keeps it
-    CHECK(setHalfBlock(cell(U' ', Grey, LightRed), false, Yellow, false).attrs == attr::Blink);
+    CHECK(setHalfBlock(cell(U' ', Grey, LightRed), false, Color::indexed(Yellow), false).attrs == attr::Blink);
 }
 
 TEST_CASE("painting a transparent cell makes it opaque", "[draw][halfblock]") {
@@ -482,40 +541,40 @@ TEST_CASE("painting a transparent cell makes it opaque", "[draw][halfblock]") {
     clear.transparent = true;
     // even when the colour painted is the one it shows already
     for (const bool ice : {true, false}) {
-        CHECK_FALSE(setHalfBlock(clear, false, Black, ice).transparent);
-        CHECK_FALSE(setHalfBlock(clear, true, Red, ice).transparent);
-        CHECK_FALSE(setHalfBlocks(clear, Black, ice).transparent);
+        CHECK_FALSE(setHalfBlock(clear, false, Color::indexed(Black), ice).transparent);
+        CHECK_FALSE(setHalfBlock(clear, true, Color::indexed(Red), ice).transparent);
+        CHECK_FALSE(setHalfBlocks(clear, Color::indexed(Black), ice).transparent);
     }
     Canvas c(1, 1);
     c.at(0, 0) = clear;
-    const CellEdit e = plotPixels(c, {{0, 0}}, Black);
+    const CellEdit e = plotPixels(c, {{0, 0}}, Color::indexed(Black));
     REQUIRE(e.changes.size() == 1);
     CHECK(e.changes[0].after == Cell{});
     // the transparent lock still leaves it alone
     StrokeOptions lock;
     lock.lockTransparent = true;
-    CHECK(plotPixels(c, {{0, 0}}, Black, lock).changes.empty());
+    CHECK(plotPixels(c, {{0, 0}}, Color::indexed(Black), lock).changes.empty());
 }
 
 TEST_CASE("mirrored pixels land in the mirror cell's own half", "[draw][halfblock][mirror]") {
     // R1: the mirror cell keeps its other half
     Canvas c(10, 2);
     c.at(8, 0) = cell(kLowerHalf, Red, Black);  // bottom red, top black
-    const CellEdit e = plotPixels(c, {{1, 0}}, Yellow, {}, true);
+    const CellEdit e = plotPixels(c, {{1, 0}}, Color::indexed(Yellow), {}, true);
     Canvas after = c;
     e.apply(after);
     CHECK(halfBlocks(after.at(1, 0)) == HalfPair{Yellow, Black});
     CHECK(halfBlocks(after.at(8, 0)) == HalfPair{Yellow, Red});
     // the middle of an odd width is its own mirror
     Canvas odd(5, 1);
-    const CellEdit mid = plotPixels(odd, {{2, 1}}, Green, {}, true);
+    const CellEdit mid = plotPixels(odd, {{2, 1}}, Color::indexed(Green), {}, true);
     REQUIRE(mid.changes.size() == 1);
     CHECK(halfBlocks(mid.changes[0].after) == HalfPair{Black, Green});
     // a fill's mirror is the region's mirror image, not a second flood
     Canvas f(6, 1);
     f.at(0, 0) = cell(kUpperHalf, White, Black);
     f.at(1, 0) = cell(kUpperHalf, White, Black);
-    const CellEdit fill = fillPixels(f, 0, 0, Blue, {}, true);
+    const CellEdit fill = fillPixels(f, 0, 0, Color::indexed(Blue), {}, true);
     Canvas filled = f;
     fill.apply(filled);
     for (const int x : {0, 1, 4, 5})
@@ -529,7 +588,7 @@ TEST_CASE("mirrored pixels stay inside the selection", "[draw][halfblock][mirror
     Canvas c(10, 1);
     StrokeOptions o;
     o.selection = selectionMask(Selection(CellRect{0, 0, 5, 1}), 10, 1);
-    const CellEdit e = plotPixels(c, {{1, 0}, {2, 1}}, Yellow, o, true);
+    const CellEdit e = plotPixels(c, {{1, 0}, {2, 1}}, Color::indexed(Yellow), o, true);
     for (const CellChange& ch : e.changes)
         CHECK(ch.x < 5);
     CHECK(e.changes.size() == 2);
@@ -547,7 +606,7 @@ TEST_CASE("PixelPainter keeps only a window around the cells it plots", "[draw][
     for (const bool mirror : {false, true}) {
         INFO(mirror);
         for (const auto& to : {std::pair{3, 3}, std::pair{4, 3}, std::pair{3, 3}, std::pair{6, 7}}) {
-            PixelPainter p(c, Yellow, o, mirror);
+            PixelPainter p(c, Color::indexed(Yellow), o, mirror);
             for (const auto& [x, py] : rectShape(2, 2, to.first, to.second, true, 400, 4000))
                 p.plot(x, py);
             const CellEdit e = p.edit();
@@ -561,9 +620,9 @@ TEST_CASE("PixelPainter keeps only a window around the cells it plots", "[draw][
         }
     }
     // nothing plotted, nothing kept; the whole canvas, the canvas exactly
-    const PixelPainter none(c, Yellow, o);
+    const PixelPainter none(c, Color::indexed(Yellow), o);
     CHECK(none.storedCells() == 0);
-    PixelPainter all(c, Yellow, o);
+    PixelPainter all(c, Color::indexed(Yellow), o);
     for (const auto& [x, py] : rectShape(0, 0, 399, 3999, true, 400, 4000))
         all.plot(x, py);
     CHECK(all.storedCells() == 400u * 2000u);
@@ -575,7 +634,7 @@ TEST_CASE("PixelPainter's window stays within twice the plotted span in any orde
     // past twice the span when cells land on alternate sides.
     const Canvas c(400, 2000);
     SECTION("a diagonal plotted out of order: 6x6 cells") {
-        PixelPainter p(c, Yellow);
+        PixelPainter p(c, Color::indexed(Yellow));
         for (const auto& [x, py] : {std::pair{100, 200}, {99, 198}, {98, 196}, {101, 202}, {96, 192}})
             p.plot(x, py);
         CHECK(p.storedWidth() <= 2 * 6);
@@ -583,7 +642,7 @@ TEST_CASE("PixelPainter's window stays within twice the plotted span in any orde
         CHECK(p.edit().changes.size() == 5);
     }
     SECTION("one row, alternating sides: 34 cells") {
-        PixelPainter p(c, Yellow);
+        PixelPainter p(c, Color::indexed(Yellow));
         for (const int x : {100, 101, 99, 102, 97, 106, 89, 122})
             p.plot(x, 0);
         CHECK(p.storedWidth() <= 2 * 34);
@@ -601,12 +660,12 @@ TEST_CASE("Painters share the selection mask rather than copy it", "[draw][halfb
     REQUIRE(o.selection);
     const StrokeOptions copy = o;
     CHECK(copy.selection.get() == o.selection.get());
-    const PixelPainter p(c, Yellow, o);
+    const PixelPainter p(c, Color::indexed(Yellow), o);
     CHECK(p.selection() == o.selection.get());
-    const PixelPainter moved(c, Yellow, StrokeOptions(o));
+    const PixelPainter moved(c, Color::indexed(Yellow), StrokeOptions(o));
     CHECK(moved.selection() == o.selection.get());
     // and the shared mask still clips
-    CHECK(plotPixels(c, {{5, 5}, {15, 30}}, Yellow, o).changes.size() == 1);
+    CHECK(plotPixels(c, {{5, 5}, {15, 30}}, Color::indexed(Yellow), o).changes.size() == 1);
 }
 
 TEST_CASE("PixelPainter gives the same edit whatever order it plots in", "[draw][halfblock]") {
@@ -619,9 +678,9 @@ TEST_CASE("PixelPainter gives the same edit whatever order it plots in", "[draw]
         Pixels px = ellipseShape(3, 2, 17, 21, false, 30, 24);
         const Pixels line = lineShape(0, 23, 13, 0, 30, 24);
         px.insert(px.end(), line.begin(), line.end());
-        const CellEdit forward = plotPixels(c, px, Yellow, {}, mirror);
+        const CellEdit forward = plotPixels(c, px, Color::indexed(Yellow), {}, mirror);
         std::reverse(px.begin(), px.end());
-        const CellEdit backward = plotPixels(c, px, Yellow, {}, mirror);
+        const CellEdit backward = plotPixels(c, px, Color::indexed(Yellow), {}, mirror);
         REQUIRE(forward.changes.size() == backward.changes.size());
         for (size_t i = 0; i < forward.changes.size(); ++i) {
             CHECK(forward.changes[i].x == backward.changes[i].x);
@@ -629,7 +688,7 @@ TEST_CASE("PixelPainter gives the same edit whatever order it plots in", "[draw]
             CHECK(forward.changes[i].after == backward.changes[i].after);
         }
         // and cellAt agrees with the edit
-        PixelPainter p(c, Yellow, {}, mirror);
+        PixelPainter p(c, Color::indexed(Yellow), {}, mirror);
         for (const auto& [x, py] : px)
             p.plot(x, py);
         for (const CellChange& ch : forward.changes)
@@ -650,11 +709,11 @@ TEST_CASE("the selection clips a pixel edit and its mirror each on its own", "[d
         return xs;
     };
     // plotPixels, as the half-block brush, line, rectangle and ellipse plot
-    CHECK(cells(plotPixels(c, {{1, 0}}, Yellow, o, true)) == std::set<int>{8});
-    CHECK(cells(plotPixels(c, {{8, 0}}, Yellow, o, true)) == std::set<int>{8});
-    CHECK(plotPixels(c, {{1, 0}}, Yellow, o, false).changes.empty());
+    CHECK(cells(plotPixels(c, {{1, 0}}, Color::indexed(Yellow), o, true)) == std::set<int>{8});
+    CHECK(cells(plotPixels(c, {{8, 0}}, Color::indexed(Yellow), o, true)) == std::set<int>{8});
+    CHECK(plotPixels(c, {{1, 0}}, Color::indexed(Yellow), o, false).changes.empty());
     // the pencil
-    HalfBlockStroke s(c, Yellow, o, true);
+    HalfBlockStroke s(c, Color::indexed(Yellow), o, true);
     s.addPoint(0, 0);
     s.addPoint(2, 1);
     CHECK(cells(s.edit()) == std::set<int>{7, 8, 9});
@@ -666,6 +725,6 @@ TEST_CASE("the selection clips a pixel edit and its mirror each on its own", "[d
     t.at(5, 0) = cell(U'x', White, Black);
     StrokeOptions wide;
     wide.selection = selectionMask(Selection(CellRect{2, 0, 8, 1}), 10, 1);
-    CHECK(cells(fillPixels(t, 3, 0, Blue, wide, true)) == std::set<int>{2, 3, 4, 5, 6, 7});
-    CHECK(cells(fillPixels(c, 8, 0, Blue, o, true)) == std::set<int>{7, 8, 9});
+    CHECK(cells(fillPixels(t, 3, 0, Color::indexed(Blue), wide, true)) == std::set<int>{2, 3, 4, 5, 6, 7});
+    CHECK(cells(fillPixels(c, 8, 0, Color::indexed(Blue), o, true)) == std::set<int>{7, 8, 9});
 }

@@ -539,7 +539,7 @@ TEST_CASE("a layer's canvas is its cells in place, transparent round them", "[la
 TEST_CASE("painting a pixel layer sets one pixel and keeps the other clear", "[layers][pixels]") {
     Layer px = makeLayer(LayerKind::Pixels, 3, 2);
     const Canvas cv = layerCanvas(px, 3, 2);
-    const CellEdit e = plotPixels(cv, {{0, 0}, {1, 3}}, LightGreen, layerStrokeOptions(px));
+    const CellEdit e = plotPixels(cv, {{0, 0}, {1, 3}}, Color::indexed(LightGreen), layerStrokeOptions(px));
     const auto fit = fitLayerEdit(px, e);
     REQUIRE(fit);
     fit->apply(px.cells);
@@ -551,7 +551,7 @@ TEST_CASE("painting a pixel layer sets one pixel and keeps the other clear", "[l
     // under the alpha lock only the set pixels take paint
     px.props.alphaLocked = true;
     const Canvas locked = layerCanvas(px, 3, 2);
-    const CellEdit l = plotPixels(locked, {{0, 0}, {0, 1}, {2, 0}}, Red, layerStrokeOptions(px));
+    const CellEdit l = plotPixels(locked, {{0, 0}, {0, 1}, {2, 0}}, Color::indexed(Red), layerStrokeOptions(px));
     const auto lf = fitLayerEdit(px, l);
     REQUIRE(lf);
     lf->apply(px.cells);
@@ -676,7 +676,7 @@ TEST_CASE("a pasted half pixel is plotted as the half-block tools plot it, under
     const PastePixels off{false, false};
     const auto dark = pasteCell(top, yellow, PasteMode::Normal, off);
     REQUIRE(dark);
-    CHECK(*dark == setHalfBlock(yellow, false, LightRed, false));
+    CHECK(*dark == setHalfBlock(yellow, false, Color::indexed(LightRed), false));
     CHECK(dark->bg.paletteIndex() < 8);
     CHECK(halfBlocks(*dark, false) == HalfPair{Red, Yellow});
     // iCE on: both bright colours stay
@@ -701,7 +701,7 @@ TEST_CASE("a pasted half pixel is plotted as the half-block tools plot it, under
     const auto fit = fitLayerEdit(l, CellEdit{{{0, 0, Cell{}, top}}}, below, false);
     REQUIRE(fit);
     REQUIRE(fit->changes.size() == 1);
-    CHECK(fit->changes[0].after == setHalfBlock(yellow, false, LightRed, false));
+    CHECK(fit->changes[0].after == setHalfBlock(yellow, false, Color::indexed(LightRed), false));
     CHECK_FALSE(iceCell(fit->changes[0].after, false).attrs & attr::Blink);
 }
 

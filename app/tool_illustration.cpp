@@ -270,7 +270,7 @@ const std::vector<Script>& scripts() {
         s.push_back({QStringLiteral("fill"), [] { return new FillTool; },
                      [](Canvas& c) {
                          for (const auto& [x, py] : ellipseShape(1, 0, 14, 11, false, c.width(), 2 * c.height()))
-                             c.at(x, py / 2) = setHalfBlock(c.at(x, py / 2), py % 2, LightBlue);
+                             c.at(x, py / 2) = setHalfBlock(c.at(x, py / 2), py % 2, Color::indexed(LightBlue));
                      },
                      [](Document&, CanvasView& v) { setPen(v, Cyan); }, {{{{7, 6}}}}});
 

@@ -1352,7 +1352,7 @@ TEST_CASE("a shape dragged past the canvas edge keeps the radial images that lan
     Pixels above;
     for (int x = 20; x <= 60; ++x)
         above.push_back({x, -5});
-    const CellEdit want = plotPixels(blank, above, LightRed, o);
+    const CellEdit want = plotPixels(blank, above, Color::indexed(LightRed), o);
     REQUIRE_FALSE(want.empty());
     use(w, "line");
     Tool* t = w.tools()->active();

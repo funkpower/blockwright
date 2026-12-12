@@ -2291,7 +2291,7 @@ TEST_CASE("the outline closes a fringe's shape half at its ends", "[detail]") {
             StrokeOptions o;
             o.ice = ice;
             Canvas c(40, 20);
-            plotPixels(c, ellipseShape(box[0], box[1], box[2], box[3], true, 40, 40), White, o).apply(c);
+            plotPixels(c, ellipseShape(box[0], box[1], box[2], box[3], true, 40, 40), Color::indexed(White), o).apply(c);
             REQUIRE(exposed(c, ice) > 0);
             const Canvas out = applied(c, outlineAll(c, steel(), o));
             CHECK(exposed(out, ice) == 0);

@@ -94,8 +94,8 @@ protected:
     // The view's brush settings, as they were at the press or the last
     // settingsChanged.
     const BrushSettings& brushSettings() const { return brushSettings_; }
-    // The pen colour for a button, as a palette index.
-    std::uint8_t colourFor(Qt::MouseButton button) const;
+    // The pen colour for a button, as the pen holds it (RGB kept).
+    Color colourFor(Qt::MouseButton button) const;
     // True for a tool whose cells are shades (░▒▓), which a Pixels layer
     // can't hold (PLAN §3): on one it declines a press, and its status()
     // says why (pixelRefusal). A text layer is painted as a cells layer.
@@ -313,7 +313,7 @@ protected:
 private:
     std::optional<HalfBlockStroke> stroke_;
     std::vector<QPoint> points_;  // (x, half-block row)
-    std::uint8_t colour_ = 0;
+    Color colour_;
 };
 
 // Line, rectangle and ellipse in half-block pixels, from the press to the
@@ -339,7 +339,7 @@ private:
     Shape shape_;
     bool filled_ = false;
     QPoint from_, to_;  // (x, half-block row)
-    std::uint8_t colour_ = 0;
+    Color colour_;
 };
 
 // Fill: floods the 4-connected half-block pixels of the colour under the
@@ -364,7 +364,7 @@ protected:
 
 private:
     QPoint at_;  // (x, half-block row)
-    std::uint8_t colour_ = 0;
+    Color colour_;
     std::vector<std::pair<int, int>> pixels_;
 };
 

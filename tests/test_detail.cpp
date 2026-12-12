@@ -351,7 +351,7 @@ TEST_CASE("half-block pixels take every symmetry mode", "[symmetry][halfblock]")
         return s;
     };
     const auto draw = [&](const StrokeOptions& o) {
-        HalfBlockStroke s(c, White, o);
+        HalfBlockStroke s(c, Color::indexed(White), o);
         for (const auto& [x, py] : stroke)
             s.addPoint(x, py);
         return lit(s.edit());
@@ -376,15 +376,15 @@ TEST_CASE("half-block pixels take every symmetry mode", "[symmetry][halfblock]")
           }));
     CHECK(draw(with(SymmetryMode::Radial, 2)) == image([&](int x, int y) { return V{{9 - x, 9 - y}}; }));
     // the old mirror flag is mirror X
-    HalfBlockStroke old(c, White, {}, true);
+    HalfBlockStroke old(c, Color::indexed(White), {}, true);
     for (const auto& [x, py] : stroke)
         old.addPoint(x, py);
     CHECK(lit(old.edit()) == draw(with(SymmetryMode::MirrorX)));
     // shapes and fills plot through the painter and get the same images
-    CHECK(lit(plotPixels(c, {{6, 1}}, White, with(SymmetryMode::MirrorXY))) ==
+    CHECK(lit(plotPixels(c, {{6, 1}}, Color::indexed(White), with(SymmetryMode::MirrorXY))) ==
           std::set<Point>{{6, 1}, {3, 1}, {6, 8}, {3, 8}});
     // eight folds: each image of a long stroke is joined, not dotted
-    HalfBlockStroke ring(c, White, with(SymmetryMode::Radial, 8));
+    HalfBlockStroke ring(c, Color::indexed(White), with(SymmetryMode::Radial, 8));
     ring.addPoint(5, 1);
     ring.addPoint(8, 1);
     const auto all = lit(ring.edit());
@@ -401,9 +401,9 @@ TEST_CASE("a pixel off the canvas still has the images that land on it", "[symme
             s.insert({ch.x, ch.y});
         return s;
     };
-    CHECK(cellsOf(plotPixels(c, {{4, -1}}, White, with(SymmetryMode::Radial, 4))) == std::set<Point>{{8, 1}, {1, 1}});
+    CHECK(cellsOf(plotPixels(c, {{4, -1}}, Color::indexed(White), with(SymmetryMode::Radial, 4))) == std::set<Point>{{8, 1}, {1, 1}});
     // and a pixel's own image off the canvas is still not drawn
-    CHECK(cellsOf(plotPixels(c, {{4, -1}}, White)).empty());
+    CHECK(cellsOf(plotPixels(c, {{4, -1}}, Color::indexed(White))).empty());
 }
 
 TEST_CASE("a shape off the canvas is rasterised as far as its images reach", "[symmetry][halfblock]") {
@@ -414,10 +414,10 @@ TEST_CASE("a shape off the canvas is rasterised as far as its images reach", "[s
     Pixels whole;
     for (int x = 2; x <= 7; ++x)
         whole.push_back({x, -1});
-    const CellEdit want = plotPixels(c, whole, White, o);
+    const CellEdit want = plotPixels(c, whole, Color::indexed(White), o);
     REQUIRE_FALSE(want.empty());
     const PixelRect reach = symmetryReach(o.symmetry, 10, 3);
-    CHECK(plotPixels(c, lineShape(2, -1, 7, -1, reach), White, o).changes == want.changes);
+    CHECK(plotPixels(c, lineShape(2, -1, 7, -1, reach), Color::indexed(White), o).changes == want.changes);
     // clipped to the canvas, the shape had no pixels to turn
     CHECK(lineShape(2, -1, 7, -1, 10, 6).empty());
     // a rectangle and an ellipse dragged past the corner keep theirs too
@@ -427,11 +427,11 @@ TEST_CASE("a shape off the canvas is rasterised as far as its images reach", "[s
             for (int x = -6; x <= 4; ++x)
                 if (filled || x == -6 || x == 4 || py == -8 || py == 3)
                     rect.push_back({x, py});
-        CHECK(plotPixels(c, rectShape(-6, -8, 4, 3, filled, reach), White, o).changes ==
-              plotPixels(c, rect, White, o).changes);
+        CHECK(plotPixels(c, rectShape(-6, -8, 4, 3, filled, reach), Color::indexed(White), o).changes ==
+              plotPixels(c, rect, Color::indexed(White), o).changes);
         const PixelRect all{-100, -100, 100, 100};
-        CHECK(plotPixels(c, ellipseShape(-6, -8, 4, 3, filled, reach), White, o).changes ==
-              plotPixels(c, ellipseShape(-6, -8, 4, 3, filled, all), White, o).changes);
+        CHECK(plotPixels(c, ellipseShape(-6, -8, 4, 3, filled, reach), Color::indexed(White), o).changes ==
+              plotPixels(c, ellipseShape(-6, -8, 4, 3, filled, all), Color::indexed(White), o).changes);
     }
 }
 
@@ -477,7 +477,7 @@ TEST_CASE("line8 steps diagonally and clips", "[halfblock]") {
 TEST_CASE("the pencil joins 4-connected by default, 8-connected on request", "[halfblock]") {
     const Canvas c = blank(8, 4);
     const auto count = [&](Connectivity k) {
-        HalfBlockStroke s(c, White, {}, false, k);
+        HalfBlockStroke s(c, Color::indexed(White), {}, false, k);
         s.addPoint(0, 0);
         s.addPoint(5, 5);
         Canvas out = c;
@@ -492,10 +492,10 @@ TEST_CASE("the pencil joins 4-connected by default, 8-connected on request", "[h
     const auto four = count(Connectivity::Four), eight = count(Connectivity::Eight);
     CHECK(four.size() == 11);  // a staircase: every pixel touches the next by a side
     CHECK(eight == std::set<Point>{{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}, {5, 5}});
-    HalfBlockStroke dflt(c, White, {});
+    HalfBlockStroke dflt(c, Color::indexed(White), {});
     dflt.addPoint(0, 0);
     dflt.addPoint(5, 5);
-    HalfBlockStroke explicitFour(c, White, {}, false, Connectivity::Four);
+    HalfBlockStroke explicitFour(c, Color::indexed(White), {}, false, Connectivity::Four);
     explicitFour.addPoint(0, 0);
     explicitFour.addPoint(5, 5);
     CHECK(dflt.edit().changes.size() == explicitFour.edit().changes.size());
@@ -668,7 +668,7 @@ namespace {
 // lower or upper pixel.
 Canvas ellipse(int w, int h, int x0, int py0, int x1, int py1) {
     Canvas c(w, h);
-    plotPixels(c, ellipseShape(x0, py0, x1, py1, true, w, 2 * h), 7).apply(c);
+    plotPixels(c, ellipseShape(x0, py0, x1, py1, true, w, 2 * h), Color::indexed(7)).apply(c);
     return c;
 }
 
@@ -728,7 +728,7 @@ Compass mirrored(Compass from, bool acrossX) {
 // Pixels drawn in steel w on black.
 Canvas drawn(int w, int h, const Pixels& px) {
     Canvas c(w, h);
-    plotPixels(c, px, 7).apply(c);
+    plotPixels(c, px, Color::indexed(7)).apply(c);
     return c;
 }
 
@@ -1106,7 +1106,7 @@ namespace {
 // A steel w cell, both pixels drawn.
 Cell fullW() {
     Canvas t(1, 1);
-    plotPixels(t, {{0, 0}, {0, 1}}, 7).apply(t);
+    plotPixels(t, {{0, 0}, {0, 1}}, Color::indexed(7)).apply(t);
     return t.at(0, 0);
 }
 
@@ -2426,7 +2426,7 @@ Canvas rimShapes(std::mt19937& rng, int W, int H, bool mx = false, bool my = fal
             px.push_back({W - 1 - x, 2 * H - 1 - py});
     }
     Canvas c(W, H);
-    plotPixels(c, px, 7).apply(c);
+    plotPixels(c, px, Color::indexed(7)).apply(c);
     const int kind = pick(0, 2), top = steel().topRung();
     const int flat = pick(1, top - 1), from = pick(1, top / 2), every = pick(1, 3), way = pick(0, 3);
     std::vector<int> noise(size_t(W) * H), odd(size_t(W) * H);
@@ -2733,12 +2733,12 @@ TEST_CASE("the half-block pencil joins radial images in 64 bits", "[symmetry][ha
     Canvas c(10, 10);
     StrokeOptions o;
     o.symmetry = {SymmetryMode::Radial, 8, std::pair{0, 0}};
-    HalfBlockStroke s(c, White, o);
+    HalfBlockStroke s(c, Color::indexed(White), o);
     s.addPoint(-2147483647, -2147482647);
     s.addPoint(1073741823, 1073741116);
     CHECK(s.edit().empty());
     // the 8-connected pencil too
-    HalfBlockStroke e(c, White, o, false, Connectivity::Eight);
+    HalfBlockStroke e(c, Color::indexed(White), o, false, Connectivity::Eight);
     e.addPoint(-2147483647, -2147482647);
     e.addPoint(1073741823, 1073741116);
     CHECK(e.edit().empty());

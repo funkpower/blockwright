@@ -174,7 +174,7 @@ Canvas shapes(std::mt19937& rng, const Ramp& ramp, int W, int H, bool mx = false
     }
     const std::uint8_t ink = ramp.colours[size_t(pick(1, int(ramp.colours.size()) - 1))];
     Canvas c(W, H);
-    plotPixels(c, px, ink).apply(c);
+    plotPixels(c, px, Color::indexed(ink)).apply(c);
     const int kind = pick(0, 2), top = ramp.topRung();
     const int flat = pick(1, top), from = pick(1, std::max(1, top / 2)), every = pick(1, 3), way = pick(0, 3);
     std::vector<int> noise(size_t(W) * H), odd(size_t(W) * H);

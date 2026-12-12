@@ -899,7 +899,7 @@ TEST_CASE("shade under a pixel layer composites with no specks, drawn with the t
     // the band leaves the ▓ cells' fallback, black, where blue should show
     Canvas flat = shaded;
     for (int x = 0; x < 10; ++x)
-        flat.at(x, 0) = setHalfBlock(flat.at(x, 0), true, Yellow, ice);
+        flat.at(x, 0) = setHalfBlock(flat.at(x, 0), true, Color::indexed(Yellow), ice);
     CHECK(specks(shaded, flat) == 4);
 
     // a yellow line of pixels on a pixel layer above it, cutting the band's
@@ -1267,7 +1267,7 @@ TEST_CASE("with iCE off a pasted half pixel writes no bright background on a cel
     act(w, QStringLiteral("newCellsLayer"))->trigger();
     const LayerId cells = doc->activeLayer();
     // the half-block brush's rule: the bright red goes dark, the yellow stays
-    const Cell brushed = setHalfBlock(doc->canvas().at(2, 0), false, LightRed, false);
+    const Cell brushed = setHalfBlock(doc->canvas().at(2, 0), false, Color::indexed(LightRed), false);
     // (a) onto the clear cell above the yellow pixel: fitLayerEdit's half-pixel path
     v->setCellCursor({2, 0});
     w.selectTool()->paste();
@@ -1329,7 +1329,7 @@ TEST_CASE("a pasted half pixel keeps the background a blinking letter shows unde
     w.selectTool()->paste();
     w.selectTool()->stamp();
     // the half-block tools keep the background the letter shows
-    REQUIRE(halfBlocks(setHalfBlock(loaded, false, Red, true), true)->bottom == LightBlue);
+    REQUIRE(halfBlocks(setHalfBlock(loaded, false, Color::indexed(Red), true), true)->bottom == LightBlue);
     const auto h = halfBlocks(iceCell(doc->canvas().at(2, 0), true), true);
     REQUIRE(h);
     CHECK(h->top == Red);

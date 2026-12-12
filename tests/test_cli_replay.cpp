@@ -2747,6 +2747,30 @@ TEST_CASE("under IRC a left eyedropper pick takes the formatting of the cell it 
     CHECK(pensFor(R"({"name": "ground", "action": "eyedropper", "at": [1, 0]})").at("ground").attrs == 0);
 }
 
+TEST_CASE("the half-block steps paint a picked mIRC colour as it is, as the editor's tools do (#745)",
+          "[replay][halfblock][irc]") {
+    // an mIRC 77 block at (0, 0) under IRC: the eyedropper takes its RGB
+    project::Project p;
+    Canvas c(20, 10);
+    c.at(0, 0).ch = kFullBlock;
+    c.at(0, 0).fg = swatchColor(77);
+    p.layers = LayerStack::fromCanvas(c);
+    p.target = Target::Irc;
+    const std::string pick = R"({"name": "pick", "action": "eyedropper", "at": [0, 0]},)";
+    for (const std::string step :
+         {R"({"name": "s", "action": "halfBlock", "points": [[4, 12], [8, 12]]})",
+          R"({"name": "s", "action": "line", "from": [4, 12], "to": [8, 12]})",
+          R"({"name": "s", "action": "rectangle", "filled": true, "from": [4, 12], "to": [8, 13]})",
+          R"({"name": "s", "action": "ellipse", "filled": true, "from": [4, 12], "to": [8, 13]})",
+          R"({"name": "s", "action": "fill", "at": [8, 12]})"}) {
+        INFO(step);
+        const auto out = bwcli::replay::run(
+            steps::parse(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [)" + pick + step + "]}"), p);
+        const Canvas& cv = out.captures.back().project.layers[0].cells;
+        CHECK(halfColours(cv.at(6, 6))->top == swatchColor(77));
+    }
+}
+
 TEST_CASE("the Sample merged steps file writes the bytes saved for it (#419)", "[replay][sample-merged]") {
     const steps::Script s = steps::parse(bwcli::readFile((kReplay / "sample-merged.json").string()));
     const bwcli::replay::Outcome out = bwcli::replay::run(s, bwcli::replay::start(s, kReplay, kSamples));

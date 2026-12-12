@@ -18,12 +18,12 @@ namespace {
 int cellRow(int py) { return py >> 1; }
 bool bottomHalf(int py) { return (py & 1) != 0; }
 
-std::uint8_t halfOf(HalfPair p, bool bottom) { return bottom ? p.bottom : p.top; }
+Color halfOf(HalfColours p, bool bottom) { return bottom ? p.bottom : p.top; }
 
 // The cell written for `pair` over `from`: the attributes the colours don't
 // use are kept (iceCell drops Blink where it is the bright background), and
 // the cell is opaque, since it was painted.
-Cell written(const Cell& from, HalfPair pair, bool ice) {
+Cell written(const Cell& from, HalfColours pair, bool ice) {
     Cell c = halfBlockCell(pair, ice);
     c.attrs = iceCell(from, ice).attrs;
     return c;
@@ -31,67 +31,80 @@ Cell written(const Cell& from, HalfPair pair, bool ice) {
 
 } // namespace
 
-std::optional<HalfPair> halfBlocks(const Cell& cell, bool ice) {
+bool brightColour(Color c) { return c.paletteIndex() >= 8; }
+
+Color darkColour(Color c) { return Color::indexed(c.paletteIndex() & 7); }
+
+std::optional<HalfColours> halfColours(const Cell& cell, bool ice) {
     const Cell shown = iceCell(cell, ice);
-    const std::uint8_t fg = shown.fg.paletteIndex(), bg = shown.bg.paletteIndex();
+    const Color fg = shown.fg, bg = shown.bg;
     switch (shown.ch.codePointOr(kNoCodePoint)) {
     case U' ':
     case U'\0':
-    case U'\u00a0': return HalfPair{bg, bg};
-    case kFullBlock: return HalfPair{fg, fg};
-    case kUpperHalf: return HalfPair{fg, bg};
-    case kLowerHalf: return HalfPair{bg, fg};
+    case U'\u00a0': return HalfColours{bg, bg};
+    case kFullBlock: return HalfColours{fg, fg};
+    case kUpperHalf: return HalfColours{fg, bg};
+    case kLowerHalf: return HalfColours{bg, fg};
     default: return std::nullopt;
     }
 }
 
-Cell halfBlockCell(HalfPair p, bool ice) {
+std::optional<HalfPair> halfBlocks(const Cell& cell, bool ice) {
+    const auto c = halfColours(cell, ice);
+    if (!c)
+        return std::nullopt;
+    return HalfPair{c->top.paletteIndex(), c->bottom.paletteIndex()};
+}
+
+Cell halfBlockCell(HalfColours p, bool ice) {
     // iCE off can't show two bright colours in one cell: the bottom goes dark
-    if (!ice && p.top >= 8 && p.bottom >= 8 && p.top != p.bottom)
-        p.bottom &= 7;
+    if (!ice && brightColour(p.top) && brightColour(p.bottom) && p.top != p.bottom)
+        p.bottom = darkColour(p.bottom);
     Cell c;
     if (p.top == p.bottom) {
-        if (p.top < 8) {
-            c.bg = Color::indexed(p.top);
+        if (!brightColour(p.top)) {
+            c.bg = p.top;
         } else {
             c.ch = kFullBlock;
-            c.fg = Color::indexed(p.top);
+            c.fg = p.top;
         }
-    } else if (p.bottom < 8 || p.top >= 8) {
+    } else if (!brightColour(p.bottom) || brightColour(p.top)) {
         c.ch = kUpperHalf;
-        c.fg = Color::indexed(p.top);
-        c.bg = Color::indexed(p.bottom);
+        c.fg = p.top;
+        c.bg = p.bottom;
     } else {
         c.ch = kLowerHalf;
-        c.fg = Color::indexed(p.bottom);
-        c.bg = Color::indexed(p.top);
+        c.fg = p.bottom;
+        c.bg = p.top;
     }
     return c;
 }
 
-Cell setHalfBlock(const Cell& cell, bool bottom, std::uint8_t colour, bool ice) {
-    colour &= 15;
-    auto pair = halfBlocks(cell, ice);
+Cell halfBlockCell(HalfPair p, bool ice) {
+    return halfBlockCell(HalfColours{Color::indexed(p.top), Color::indexed(p.bottom)}, ice);
+}
+
+Cell setHalfBlock(const Cell& cell, bool bottom, Color colour, bool ice) {
+    auto pair = halfColours(cell, ice);
     if (pair && halfOf(*pair, bottom) == colour && !cell.transparent)
         return cell;
     if (!pair) {
-        const std::uint8_t bg = iceCell(cell, ice).bg.paletteIndex();
-        pair = HalfPair{bg, bg};
+        const Color bg = iceCell(cell, ice).bg;
+        pair = HalfColours{bg, bg};
     }
     // With iCE off the half not painted keeps the colour it shows: a second
     // bright colour can only be the dark background.
-    const std::uint8_t other = halfOf(*pair, !bottom);
-    if (!ice && colour >= 8 && other >= 8 && other != colour)
-        colour &= 7;
+    const Color other = halfOf(*pair, !bottom);
+    if (!ice && brightColour(colour) && brightColour(other) && other != colour)
+        colour = darkColour(colour);
     (bottom ? pair->bottom : pair->top) = colour;
     return written(cell, *pair, ice);
 }
 
-Cell setHalfBlocks(const Cell& cell, std::uint8_t colour, bool ice) {
-    colour &= 15;
-    if (halfBlocks(cell, ice) == HalfPair{colour, colour} && !cell.transparent)
+Cell setHalfBlocks(const Cell& cell, Color colour, bool ice) {
+    if (halfColours(cell, ice) == HalfColours{colour, colour} && !cell.transparent)
         return cell;
-    return written(cell, HalfPair{colour, colour}, ice);
+    return written(cell, HalfColours{colour, colour}, ice);
 }
 
 std::optional<Color> pickColour(const Canvas& canvas, int x, int py, bool background, bool ice) {
@@ -101,8 +114,8 @@ std::optional<Color> pickColour(const Canvas& canvas, int x, int py, bool backgr
     // a continuation shows its pair's colours, which are its lead's
     const bool cont = canvas.at(x, y).ch.isContinuation() && x > 0 && !canvas.at(x - 1, y).ch.isContinuation();
     const Cell& c = canvas.at(cont ? x - 1 : x, y);
-    if (const auto pair = halfBlocks(c, ice))
-        return Color::indexed(halfOf(*pair, bottomHalf(py)));
+    if (const auto pair = halfColours(c, ice))
+        return halfOf(*pair, bottomHalf(py));
     return background ? iceCell(c, ice).bg : c.fg;
 }
 
@@ -116,8 +129,8 @@ Symmetry symmetryOf(const StrokeOptions& options, bool mirror) {
 
 } // namespace
 
-PixelPainter::PixelPainter(const Canvas& canvas, std::uint8_t colour, StrokeOptions options, bool mirror)
-    : canvas_(canvas), colour_(colour & 15), options_(std::move(options)), symmetry_(symmetryOf(options_, mirror)) {}
+PixelPainter::PixelPainter(const Canvas& canvas, Color colour, StrokeOptions options, bool mirror)
+    : canvas_(canvas), colour_(colour), options_(std::move(options)), symmetry_(symmetryOf(options_, mirror)) {}
 
 bool PixelPainter::paintable(int x, int y) const {
     if (!canvas_.contains(x, y))
@@ -197,10 +210,11 @@ Cell PixelPainter::painted(int x, int y, std::uint8_t halves) const {
     const Cell& c = canvas_.at(x, y);
     if (options_.pixelLayer) {
         Cell out = c;
+        // a pixel layer holds palette colours
         if (halves & 1)
-            out = setLayerPixel(out, false, colour_);
+            out = setLayerPixel(out, false, colour_.paletteIndex());
         if (halves & 2)
-            out = setLayerPixel(out, true, colour_);
+            out = setLayerPixel(out, true, colour_.paletteIndex());
         return out;
     }
     if (halves == 3)
@@ -240,7 +254,7 @@ CellEdit PixelPainter::edit() const {
     return e;
 }
 
-CellEdit plotPixels(const Canvas& canvas, const std::vector<std::pair<int, int>>& pixels, std::uint8_t colour,
+CellEdit plotPixels(const Canvas& canvas, const std::vector<std::pair<int, int>>& pixels, Color colour,
                     const StrokeOptions& options, bool mirror) {
     PixelPainter p(canvas, colour, options, mirror);
     for (const auto& [x, py] : pixels)
@@ -288,7 +302,7 @@ std::vector<std::pair<int, int>> line8(long long x0, long long y0, long long x1,
     return out;
 }
 
-HalfBlockStroke::HalfBlockStroke(const Canvas& canvas, std::uint8_t colour, StrokeOptions options, bool mirror,
+HalfBlockStroke::HalfBlockStroke(const Canvas& canvas, Color colour, StrokeOptions options, bool mirror,
                                  Connectivity connectivity)
     : painter_(canvas, colour, options), symmetry_(symmetryOf(options, mirror)), connectivity_(connectivity) {}
 
@@ -322,22 +336,22 @@ void HalfBlockStroke::addImage(long long x, long long py, bool join,
 }
 
 std::vector<std::pair<int, int>> floodPixels(const Canvas& canvas, int x, int py, const StrokeOptions& options) {
-    const PixelPainter area(canvas, 0, options);
+    const PixelPainter area(canvas, Color{}, options);
     const int w = canvas.width(), h = 2 * canvas.height();
-    // the colour at a pixel, if it is a paintable pixel; on a pixel layer a
-    // transparent pixel is -1, a colour of its own
-    auto colourAt = [&](int px, int ppy) -> std::optional<int> {
+    // the colour at a pixel, if it is a paintable pixel: exactly, RGB kept;
+    // on a pixel layer a transparent pixel is no colour, a region of its own
+    auto colourAt = [&](int px, int ppy) -> std::optional<std::optional<Color>> {
         if (px < 0 || ppy < 0 || px >= w || ppy >= h || !area.pixelPaintable(px, ppy))
             return std::nullopt;
         if (options.pixelLayer) {
             const LayerPixels p = layerPixels(canvas.at(px, cellRow(ppy)));
             const auto& half = bottomHalf(ppy) ? p.bottom : p.top;
-            return half ? int(*half) : -1;
+            return half ? std::optional<Color>(Color::indexed(*half)) : std::optional<Color>();
         }
-        const auto pair = halfBlocks(canvas.at(px, cellRow(ppy)), options.ice);
+        const auto pair = halfColours(canvas.at(px, cellRow(ppy)), options.ice);
         if (!pair)
             return std::nullopt;
-        return halfOf(*pair, bottomHalf(ppy));
+        return std::optional<Color>(halfOf(*pair, bottomHalf(ppy)));
     };
     std::vector<std::pair<int, int>> out;
     const auto target = colourAt(x, py);
@@ -360,7 +374,7 @@ std::vector<std::pair<int, int>> floodPixels(const Canvas& canvas, int x, int py
     return out;
 }
 
-CellEdit fillPixels(const Canvas& canvas, int x, int py, std::uint8_t colour, const StrokeOptions& options,
+CellEdit fillPixels(const Canvas& canvas, int x, int py, Color colour, const StrokeOptions& options,
                     bool mirror) {
     return plotPixels(canvas, floodPixels(canvas, x, py, options), colour, options, mirror);
 }

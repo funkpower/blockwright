@@ -24,6 +24,13 @@
 // off, where it is the cell's own blink; with iCE on it is the bright
 // background and the written colours replace it), and a transparent cell
 // that is painted becomes opaque.
+//
+// The tools paint a Color, as a cell stores it: a palette colour or an RGB
+// one (an mIRC colour 16-98 under the IRC target, any 24-bit colour under
+// Micron), which lands in the cell as it is, never as the nearest of the 16.
+// An RGB colour is bright or dark by its nearest palette colour (brightColour):
+// that is what decides the glyph and, with iCE off, which colour can only be
+// shown dark (its palette colour's dark counterpart, darkColour).
 
 #include "blockwright/brush.h"
 #include "blockwright/canvas.h"
@@ -42,12 +49,29 @@ struct HalfPair {
     bool operator==(const HalfPair&) const = default;
 };
 
-// A pixel cell's two colours as they show with iCE colours `ice` (RGB
-// quantised to the palette); empty for a cell that doesn't hold pixels.
+// A pixel cell's two colours as they show, RGB kept.
+struct HalfColours {
+    Color top, bottom;
+    bool operator==(const HalfColours&) const = default;
+};
+
+// Whether a colour is bright: a palette colour 8-15, or an RGB colour whose
+// nearest palette colour is.
+bool brightColour(Color c);
+// The palette colour a bright colour shows as where only a dark one can
+// show (a background with iCE off): its palette colour's dark counterpart.
+Color darkColour(Color c);
+
+// A pixel cell's two colours as they show with iCE colours `ice`, RGB kept;
+// empty for a cell that doesn't hold pixels.
+std::optional<HalfColours> halfColours(const Cell& cell, bool ice = true);
+// halfColours quantised to the palette, for the readers that work in the 16
+// colours (lint, compositing, pixel layers).
 std::optional<HalfPair> halfBlocks(const Cell& cell, bool ice = true);
 // The cell that shows these two colours with iCE `ice`. With iCE off and
 // two different bright colours the top keeps its colour and the bottom
 // shows its dark counterpart; setHalfBlock picks which half that is.
+Cell halfBlockCell(HalfColours pair, bool ice = true);
 Cell halfBlockCell(HalfPair pair, bool ice = true);
 // The cell with one half set to `colour`, read and written by the colours
 // it shows with iCE `ice`. A pixel cell keeps its other half, and stays as
@@ -57,17 +81,17 @@ Cell halfBlockCell(HalfPair pair, bool ice = true);
 // cell with a different bright colour is written as its dark counterpart,
 // so the other half keeps the colour it shows. Attributes the colours don't
 // use are kept (see above).
-Cell setHalfBlock(const Cell& cell, bool bottom, std::uint8_t colour, bool ice = true);
+Cell setHalfBlock(const Cell& cell, bool bottom, Color colour, bool ice = true);
 // Both halves set to `colour`, the attributes kept as setHalfBlock keeps
 // them.
-Cell setHalfBlocks(const Cell& cell, std::uint8_t colour, bool ice = true);
+Cell setHalfBlocks(const Cell& cell, Color colour, bool ice = true);
 
 // The colour a viewer sees at pixel (x, py) with iCE `ice`: the half's
 // colour in a pixel cell; elsewhere the cell's foreground or, with
 // `background`, the background it shows (an eyedropper: the left button
 // picks the foreground, the right the background). Either half of a wide
-// pair (PLAN §16) gives the pair's colours, its lead's. Empty off the
-// canvas.
+// pair (PLAN §16) gives the pair's colours, its lead's. An RGB colour comes
+// back as it is. Empty off the canvas.
 std::optional<Color> pickColour(const Canvas& canvas, int x, int py, bool background, bool ice = true);
 
 // Plots pixels over a canvas and keeps the result as one CellEdit. Each
@@ -86,7 +110,9 @@ std::optional<Color> pickColour(const Canvas& canvas, int x, int py, bool backgr
 // setting.
 class PixelPainter {
 public:
-    PixelPainter(const Canvas& canvas, std::uint8_t colour, StrokeOptions options = {}, bool mirror = false);
+    // `colour` lands in the cells as it is; on a pixel layer, which holds
+    // palette colours, as its nearest palette colour.
+    PixelPainter(const Canvas& canvas, Color colour, StrokeOptions options = {}, bool mirror = false);
 
     const Canvas& canvas() const { return canvas_; }
     // Whether the cell may be painted: on the canvas, in the selection and
@@ -128,7 +154,7 @@ private:
     Cell painted(int x, int y, std::uint8_t halves) const;
 
     const Canvas& canvas_;
-    std::uint8_t colour_;
+    Color colour_;
     StrokeOptions options_;
     Symmetry symmetry_;
     // The halves plotted per cell (bit 0 top, bit 1 bottom), row-major over
@@ -141,7 +167,7 @@ private:
 };
 
 // Plots `pixels` (x, py) in `colour` as one edit, mirrored in mirror mode.
-CellEdit plotPixels(const Canvas& canvas, const std::vector<std::pair<int, int>>& pixels, std::uint8_t colour,
+CellEdit plotPixels(const Canvas& canvas, const std::vector<std::pair<int, int>>& pixels, Color colour,
                     const StrokeOptions& options = {}, bool mirror = false);
 
 // How the pencil joins one point to the next: Four steps only sideways or
@@ -167,7 +193,7 @@ std::vector<std::pair<int, int>> line8(long long x0, long long y0, long long x1,
 // stroke.
 class HalfBlockStroke {
 public:
-    HalfBlockStroke(const Canvas& canvas, std::uint8_t colour, StrokeOptions options = {}, bool mirror = false,
+    HalfBlockStroke(const Canvas& canvas, Color colour, StrokeOptions options = {}, bool mirror = false,
                     Connectivity connectivity = Connectivity::Four);
 
     // Plots (x, py), joined to the last point unless `join` is false. Only
@@ -187,7 +213,8 @@ private:
 };
 
 // Fill: the 4-connected pixels of the same colour as (x, py), as they show
-// with the options' iCE setting, through pixel cells only (text and shades
+// with the options' iCE setting (exactly the same: an RGB colour is not the
+// palette colour nearest it), through pixel cells only (text and shades
 // bound a region) and paintable pixels only (the selection bounds it too),
 // set to `colour`, as one edit. On a pixel layer (StrokeOptions::pixelLayer)
 // transparent pixels are a region of their own. Empty when (x, py) is off
@@ -195,7 +222,7 @@ private:
 // filled pixels are plotted mirrored too (the region's mirror image, not a
 // second fill).
 std::vector<std::pair<int, int>> floodPixels(const Canvas& canvas, int x, int py, const StrokeOptions& options = {});
-CellEdit fillPixels(const Canvas& canvas, int x, int py, std::uint8_t colour, const StrokeOptions& options = {},
+CellEdit fillPixels(const Canvas& canvas, int x, int py, Color colour, const StrokeOptions& options = {},
                     bool mirror = false);
 
 } // namespace bw
