@@ -40,7 +40,7 @@ expect "an unknown kind's --spec names the kinds" 1 "$kindsAre" -- "$cli" prefab
 expect "prefab without a kind" 2 'prefab takes a kind' -- "$cli" prefab
 expect "prefab with two kinds" 2 'prefab takes a kind' -- "$cli" prefab sky stars
 expect "--list takes nothing else" 2 'prefab --list takes nothing else' -- "$cli" prefab --list sky
-expect "--spec belongs to prefab" 2 'not a info option' -- "$cli" info --spec "$data/golden/tux.ans"
+expect "--spec belongs to prefab" 2 'not an info option' -- "$cli" info --spec "$data/golden/tux.ans"
 expect "a bad time is refused" 1 '"time" is "noon", not dawn, day, dusk or night' \
   -- sh -c 'printf %s "$1" | "$2" prefab sky' sh '{"canvas": {"width": 8, "height": 4}, "params": {"time": "noon"}}' "$cli"
 expect "a bad body is refused" 1 '"body" is "star", not sun or moon' \

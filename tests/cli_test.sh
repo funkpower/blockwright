@@ -16,6 +16,15 @@ expect() {
   if ! grep -Eq -- "$pat" <<<"$out"; then bad "$name: output doesn't match /$pat/: $out"; return; fi
   ok "$name"
 }
+# absent <name> <exit status> <pattern that must be absent> -- command...
+absent() {
+  local name=$1 want=$2 pat=$3; shift 4
+  local out st
+  out=$("$@" 2>&1); st=$?
+  if [[ $st -ne $want ]]; then bad "$name: exit $st, wanted $want: $out"; return; fi
+  if grep -Eq -- "$pat" <<<"$out"; then bad "$name: output matches /$pat/: $out"; return; fi
+  ok "$name"
+}
 
 # The separator a program puts between a directory it was given and a name it
 # adds: a Windows program writes \.
@@ -879,7 +888,8 @@ for cmd in info convert render export shade lint pack unpack snapshot replay; do
     read -ra o <<<"${owner[$opt]}"; a=${o[-1]}
     (( ${#o[@]} > 1 )) && a="$(IFS=,; echo "${o[*]:0:${#o[@]}-1}" | sed 's/,/, /g') or $a"
     [[ $a == export* ]] && a="an $a" || a="a $a"
-    expect "$cmd rejects $opt" 2 "^blockwright-cli: $opt is $a option, not a $cmd option$" -- \
+    n=a; [[ $cmd == [aeiou]* ]] && n=an
+    expect "$cmd rejects $opt" 2 "^blockwright-cli: $opt is $a option, not $n $cmd option$" -- \
       "$cli" "${argv[@]:0:1}" "$opt" ${value[$opt]:+"${value[$opt]}"} "${argv[@]:1}"
     if [[ -e $out ]]; then bad "$cmd with $opt wrote $out"; fi
   done
@@ -1777,8 +1787,55 @@ expect "render --from irc" 0 '^$' -- "$cli" render --from irc "$ircin/plain.txt"
 "$cli" render "$tmp/irc-plain.ans" "$tmp/irc-plain-ans.png"
 if cmp -s "$tmp/irc-plain.png" "$tmp/irc-plain-ans.png"; then ok "render --from irc renders the cells convert writes"; else bad "render --from irc differs from the converted .ans"; fi
 expect "--from takes only irc" 2 "--from takes irc, not 'ans'" -- "$cli" convert --from ans "$ircin/plain.txt" "$tmp/q.ans"
-expect "--from is refused by info" 2 '--from is a convert or render option, not a info option' -- "$cli" info --from irc "$ircin/plain.txt"
-expect "--from is refused by export" 2 '--from is a convert or render option, not a export option' -- "$cli" export --irc --from irc "$ircin/plain.txt" "$tmp/q.txt"
+# (#733) --from irc on every command that reads one input art file
+printf '\002\00316,17AB\002\00340,50CD\r\n' >"$tmp/i733.txt"
+expect "pack --from irc writes a project" 0 '^$' -- "$cli" pack --from irc "$tmp/i733.txt" "$tmp/i733.bwp"
+expect "a project packed --from irc has the IRC target" 0 'target: +irc' -- "$cli" info "$tmp/i733.bwp"
+expect "pack --from irc --target ansi keeps the asked target" 0 '^$' -- "$cli" pack --from irc --target ansi "$tmp/i733.txt" "$tmp/i733a.bwp"
+expect "--target ansi wins over the IRC default" 0 'target: +ansi' -- "$cli" info "$tmp/i733a.bwp"
+expect "unpack --from irc writes a project directory" 0 '^$' -- "$cli" unpack --from irc "$tmp/i733.txt" "$tmp/i733.d"
+"$cli" export --irc --budget 512 "$tmp/i733.bwp" "$tmp/i733.out.txt" >/dev/null 2>&1
+"$cli" export --irc --budget 512 "$tmp/i733.d" "$tmp/i733.out2.txt" >/dev/null 2>&1
+for f in i733.out.txt i733.out2.txt; do
+  if LC_ALL=C grep -q "$(printf '\00316,17')" "$tmp/$f" && LC_ALL=C grep -q "$(printf '\00340,50')" "$tmp/$f" &&
+    LC_ALL=C grep -q "$(printf '\002')" "$tmp/$f"; then
+    ok "IRC text packed with --from irc keeps colours 16 and 40 and bold ($f)"
+  else bad "the IRC export of the packed project lost a colour or bold ($f): $(od -c "$tmp/$f" 2>&1 | head -n 3)"; fi
+done
+expect "export --irc --from irc reads IRC text" 0 '1 line, longest' -- "$cli" export --irc --from irc --budget 512 "$tmp/i733.txt" "$tmp/i733.re.txt"
+expect "lint --from irc reads IRC text (exit 4: it has findings)" 4 'finding' -- "$cli" lint --from irc "$tmp/i733.txt"
+expect "info --from irc reads IRC text" 0 'size: +4x1' -- "$cli" info --from irc "$tmp/i733.txt"
+expect "--from irc still refuses a project for pack" 2 '--from irc reads IRC text, not a project' -- "$cli" pack --from irc "$tmp/tux.bwp" "$tmp/q.bwp"
+# without --from irc a .txt is read as CP437 art; one that looks like IRC text gets a note
+expect "info of a mIRC .txt notes --from irc" 0 'note: .*i733\.txt looks like IRC text; --from irc reads it as such' -- "$cli" info "$tmp/i733.txt"
+expect "info of a mIRC .txt still reads it as CP437" 0 'encoding: +CP437' -- "$cli" info "$tmp/i733.txt"
+printf 'plain text\r\nsecond line\r\n' >"$tmp/i733-plain.txt"
+absent "info of a plain .txt prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-plain.txt"
+printf '\002\00316,17AB\r\n' >"$tmp/i733-name.ans"
+absent "a mIRC file not named .txt prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-name.ans"
+absent "--from irc prints no IRC note" 0 'looks like IRC text' -- "$cli" info --from irc "$tmp/i733.txt"
+# a SAUCE record's binary fields (here FileSize 0F 03, TInfo2 1D) are not mIRC codes
+{
+  i=0
+  while [ $i -lt 29 ]; do printf 'line %02d of an ascii piece\r\n' $i; i=$((i+1)); done
+  printf '\032SAUCE00%-35s%-20s%-20s20261211\017\003\000\000\001\000\120\000\035\000\000\000\000\000' T A G
+  printf '%022d' 0 | tr 0 '\000'
+} >"$tmp/i733-sauce.txt"
+absent "a SAUCE'd ASCII .txt prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-sauce.txt"
+# CP437 art using the glyphs 0x02 0x03 0x0F (☻♥☼) and blocks, no escapes
+printf '\002\003\017 \333\333\262 hi\r\n' >"$tmp/i733-glyph.txt"
+absent "a CP437 .txt with 0x02/0x03/0x0F glyphs prints no IRC note" 0 'looks like IRC text' -- "$cli" info "$tmp/i733-glyph.txt"
+# --from irc applies to the input art, not to --mask
+printf '\00304,04ABCD\r\n\00304,04ABCD\r\n' >"$tmp/i733-base.txt"
+{
+  printf '\033[0;37;44m\333\333\033[0m  \r\n\033[0;37;44m\333\333\033[0m  \r\n\032SAUCE00%-35s%-20s%-20s20261211' T A G
+  printf '\064\000\000\000\001\001\004\000\002\000\000\000\000\000\000\000'
+  printf '%022d' 0 | tr 0 '\000'
+} >"$tmp/i733-mask.ans"
+expect "shade --from irc reads the mask by its own format" 0 '' -- "$cli" shade --from irc --ramp fire --mask "$tmp/i733-mask.ans" "$tmp/i733-base.txt" "$tmp/i733-shade.ans"
+expect "the option-owner message says 'an info option'" 2 '--scale is a render or replay option, not an info option' -- "$cli" info --scale 2 "$tmp/i733.txt"
+expect "the option-owner message says 'an export option'" 2 'not an export option' -- "$cli" export --irc --scale 2 "$tmp/i733.txt" "$tmp/q.txt"
+expect "the option-owner message says 'a lint option'" 2 'not a lint option' -- "$cli" lint --scale 2 "$tmp/i733.txt"
 expect "--help says --from irc" 0 'with --from irc, whatever its name' -- "$cli" --help
 expect "convert --from irc refuses a project input" 2 '--from irc reads IRC text, not a project: .*tux\.bwp' -- "$cli" convert --from irc "$tmp/tux.bwp" "$tmp/q.ans"
 expect "render --from irc refuses a project input" 2 '--from irc reads IRC text, not a project' -- "$cli" render --from irc "$tmp/tux.bwp" "$tmp/q.png"
