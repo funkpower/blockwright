@@ -126,8 +126,26 @@ struct Announcements {
     Announcements& operator=(const Announcements&) = delete;
 };
 
+// Counts the document's change signals while it lives.
+struct Changes {
+    int layers = 0, cells = 0, active = 0;
+    std::vector<QMetaObject::Connection> c;
+    explicit Changes(Document* doc) {
+        c.push_back(QObject::connect(doc, &Document::layersChanged, doc, [this] { ++layers; }));
+        c.push_back(QObject::connect(doc, &Document::cellsChanged, doc, [this] { ++cells; }));
+        c.push_back(QObject::connect(doc, &Document::activeLayerChanged, doc, [this] { ++active; }));
+    }
+    ~Changes() {
+        for (const auto& k : c)
+            QObject::disconnect(k);
+    }
+    Changes(const Changes&) = delete;
+    Changes& operator=(const Changes&) = delete;
+};
+
 // Merges the active layer, checking the composite stays and the step
-// undoes and redoes exactly; the merged layer.
+// undoes and redoes exactly, each as one change of the stack that redraws
+// nothing (#753); the merged layer.
 Layer mergeKeepsComposite(MainWindow& w) {
     Document* doc = w.document();
     UndoStack* undo = doc->undoStack();
@@ -139,9 +157,19 @@ Layer mergeKeepsComposite(MainWindow& w) {
     const LayerId lower = before[at - 1].props.id;
     const int steps = undo->count();
     Announcements said(doc);
+    // one layersChanged, no cells redrawn and the lower layer made active,
+    // with no state between the upper layer gone and the lower one merged
+    const auto once = [&](auto&& step) {
+        Changes changes(doc);
+        step();
+        CHECK(changes.layers == 1);
+        CHECK(changes.cells == 0);
+        CHECK(changes.active == 1);
+    };
 
     QString why;
-    const bool merged0 = doc->mergeDown(upper, &why);
+    bool merged0 = false;
+    once([&] { merged0 = doc->mergeDown(upper, &why); });
     INFO(why.toStdString());
     REQUIRE(merged0);
     CHECK(why.isEmpty());
@@ -158,14 +186,16 @@ Layer mergeKeepsComposite(MainWindow& w) {
     CHECK(merged.props.kind == LayerKind::Cells);
     CHECK(merged.props.name == before[at - 1].props.name);
 
-    undo->undo();
-    CHECK(layersOf(doc) == before);
-    CHECK(doc->activeLayer() == upper);
-    CHECK(doc->canvas() == shown);
-    undo->redo();
-    CHECK(layersOf(doc) == after);
-    CHECK(doc->activeLayer() == lower);
-    CHECK(doc->canvas() == shown);
+    for (int round = 0; round < 2; ++round) {
+        once([&] { undo->undo(); });
+        CHECK(layersOf(doc) == before);
+        CHECK(doc->activeLayer() == upper);
+        CHECK(doc->canvas() == shown);
+        once([&] { undo->redo(); });
+        CHECK(layersOf(doc) == after);
+        CHECK(doc->activeLayer() == lower);
+        CHECK(doc->canvas() == shown);
+    }
     return merged;
 }
 
@@ -669,4 +699,42 @@ TEST_CASE("Merge Down of a styled pixel layer over cells that show a text layer 
         }
     REQUIRE(covered > 0);
     mergeLooksDifferent(w);
+}
+
+
+TEST_CASE("Merge Down of a layer that isn't active keeps the active layer, one change each way", "[layers][merge]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const std::vector<LayerId> ids = load(w, {background(), letters("Low", 8, 4, 0, 0), letters("Top", 3, 2, 2, 1, true)});
+    REQUIRE(doc->setActiveLayer(ids[1]));
+    const std::vector<Layer> before = layersOf(doc);
+    const Canvas shown = doc->canvas();
+    UndoStack* undo = doc->undoStack();
+
+    // the active layer's cells change under the tool where the composite
+    // doesn't: activeCellsReplaced, once, and nothing else redrawn
+    int replaced = 0;
+    const auto conn = QObject::connect(doc, &Document::activeCellsReplaced, doc, [&] { ++replaced; });
+    const auto once = [&](auto&& step) {
+        Changes changes(doc);
+        replaced = 0;
+        step();
+        CHECK(changes.layers == 1);
+        CHECK(changes.cells == 0);
+        CHECK(changes.active == 0);
+        CHECK(replaced == 1);
+        CHECK(doc->activeLayer() == ids[1]);
+        CHECK(doc->layerCanvas() == layerCanvas(*doc->layers().find(ids[1]), 8, 4));
+        CHECK(doc->canvas() == shown);
+    };
+    once([&] { REQUIRE(doc->mergeDown(ids[2])); });
+    const std::vector<Layer> after = layersOf(doc);
+    CHECK(after.size() == 2);
+    for (int round = 0; round < 2; ++round) {
+        once([&] { undo->undo(); });
+        CHECK(layersOf(doc) == before);
+        once([&] { undo->redo(); });
+        CHECK(layersOf(doc) == after);
+    }
+    QObject::disconnect(conn);
 }
