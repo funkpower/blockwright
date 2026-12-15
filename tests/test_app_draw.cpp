@@ -691,7 +691,7 @@ TEST_CASE("line, rectangle and ellipse draw the core's shapes in half-block pixe
     // what the canvas should hold after drawing `px` on the blank canvas
     const auto expect = [&](const Pixels& px) {
         Canvas want = blank;
-        plotPixels(blank, px, LightRed).apply(want);
+        plotPixels(blank, px, Color::indexed(LightRed)).apply(want);
         return want;
     };
 

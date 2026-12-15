@@ -171,7 +171,7 @@ TEST_CASE("a pixel layer over a shade replaces only the half it covers, with no 
     CHECK(d.fg == Color::indexed(White));
     CHECK(d.bg == Color::indexed(Red));
     // the old way (plotting into the shade) leaves the background, a speck in a ▓ band
-    CHECK(halfBlocks(setHalfBlock(dark, false, Red)) == HalfPair{Red, Blue});
+    CHECK(halfBlocks(setHalfBlock(dark, false, Color::indexed(Red))) == HalfPair{Red, Blue});
     // both halves: the shade is gone
     Layer both = pixelLayer(1, 1);
     setPixel(both, 0, 0, Red);
@@ -336,7 +336,7 @@ TEST_CASE("pixel layers composite by the iCE setting", "[layers][composite][ice]
     // layer on top wins; plotting flat keeps the half already there)
     c = over(white, 1, LightRed, false);
     CHECK(halfBlocks(c, false) == HalfPair{Grey, LightRed});
-    CHECK(halfBlocks(setHalfBlock(white, true, LightRed, false), false) == HalfPair{White, Red});
+    CHECK(halfBlocks(setHalfBlock(white, true, Color::indexed(LightRed), false), false) == HalfPair{White, Red});
     // iCE off reads a bright background as its dark colour, blinking: the
     // blink stays with the half under, which is the foreground here
     const Cell brightBg = cell(kUpperHalf, White, Yellow);
@@ -398,7 +398,7 @@ TEST_CASE("a pixel half over a pixel cell keeps its colour and the half under", 
                                 const std::uint8_t wantAttrs = keepsBlink ? attr::Blink : 0;
                                 const bool fgUnder = got.ch == (py ? kUpperHalf : kLowerHalf);
                                 if (!clash && !blinkUnder) {
-                                    const Cell tool = setHalfBlock(below, py == 1, std::uint8_t(colour), ice);
+                                    const Cell tool = setHalfBlock(below, py == 1, Color::indexed(std::uint8_t(colour)), ice);
                                     CHECK(halfBlocks(tool, ice) == want);
                                     ++same;
                                 }
@@ -881,7 +881,7 @@ TEST_CASE("shade under a pixel layer composites with no specks", "[layers][compo
                             if (v && *v == colour)
                                 pts.emplace_back(x, 2 * y + half);
                         }
-                plotPixels(flat, pts, colour, so).apply(flat);
+                plotPixels(flat, pts, Color::indexed(colour), so).apply(flat);
             }
             const auto cut = cutCellSpecks(field, px, flat, ice);
             CHECK(!cut.empty());

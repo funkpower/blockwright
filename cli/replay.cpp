@@ -360,8 +360,8 @@ std::unique_ptr<Brush> brushFor(State& s, const Step& step) {
     return nullptr;
 }
 
-std::uint8_t colourFor(const State& s, const Step& step) {
-    return (step.button == Button::Right ? s.pen.bg : s.pen.fg).paletteIndex();
+Color colourFor(const State& s, const Step& step) {
+    return step.button == Button::Right ? s.pen.bg : s.pen.fg;
 }
 
 // What the canvas shows: every visible layer composited (Document::canvas),

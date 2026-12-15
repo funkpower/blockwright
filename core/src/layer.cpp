@@ -277,9 +277,9 @@ Cell halfPixelOver(const Cell& half, const Cell& under, bool pixelLayer, bool ic
     // as PixelPainter::painted plots a pixel
     const bool layerCell = pixelLayer || under.transparent;
     if (p.top)
-        out = layerCell ? setLayerPixel(out, false, p.top) : setHalfBlock(out, false, *p.top, ice);
+        out = layerCell ? setLayerPixel(out, false, p.top) : setHalfBlock(out, false, Color::indexed(*p.top), ice);
     if (p.bottom)
-        out = layerCell ? setLayerPixel(out, true, p.bottom) : setHalfBlock(out, true, *p.bottom, ice);
+        out = layerCell ? setLayerPixel(out, true, p.bottom) : setHalfBlock(out, true, Color::indexed(*p.bottom), ice);
     return out;
 }
 

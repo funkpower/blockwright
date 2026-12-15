@@ -281,7 +281,7 @@ TEST_CASE("a mirrored half-block drag paints the exact image of its pixels", "[s
         StrokeOptions o, plainO;
         o.symmetry = {m};
         const Canvas c(w, h);
-        HalfBlockStroke mirrored(c, 12, o, false, conn), plain(c, 12, plainO, false, conn);
+        HalfBlockStroke mirrored(c, Color::indexed(12), o, false, conn), plain(c, Color::indexed(12), plainO, false, conn);
         std::ostringstream what;
         what << w << "x" << h << " mode " << int(m) << (conn == Connectivity::Four ? " 4:" : " 8:");
         for (const auto& [p, join] : points) {

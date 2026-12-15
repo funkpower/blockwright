@@ -115,9 +115,9 @@ const CellEdit& DragTool::layerCells() const {
 
 const Canvas& DragTool::canvas() const { return view()->document()->layerCanvas(); }
 
-std::uint8_t DragTool::colourFor(Qt::MouseButton button) const {
+Color DragTool::colourFor(Qt::MouseButton button) const {
     const Pen& pen = view()->pen();
-    return (button == Qt::RightButton ? pen.bg : pen.fg).paletteIndex();
+    return button == Qt::RightButton ? pen.bg : pen.fg;
 }
 
 bool DragTool::refusesLayer(Qt::MouseButton button) const {
