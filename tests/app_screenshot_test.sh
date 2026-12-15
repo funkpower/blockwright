@@ -33,13 +33,13 @@ n=$(ls "$tmp/shots" | wc -l | tr -d ' ')
 if [ "$n" = 6 ]; then ok "six pictures, none for the step with no screenshot"; else bad "$n files: $(ls "$tmp/shots")"; fi
 
 # The window and the pixel crop at the window's size (the offscreen screen
-# has a device pixel ratio of 1); the cell crop six cells by three at zoom 2.
+# has a device pixel ratio of 1); the cell crop six cells by three at the default zoom, 1.
 size=$(png_size "$tmp/shots/02-stroke-after.png" 2>/dev/null)
 if [ "$size" = "1024 720" ]; then ok "the window is 1024 x 720"; else bad "the window is $size"; fi
 size=$(png_size "$tmp/shots/06-corner.png" 2>/dev/null)
 if [ "$size" = "120 40" ]; then ok "the pixel crop is 120 x 40"; else bad "the pixel crop is $size"; fi
 size=$(png_size "$tmp/shots/04-box.png" 2>/dev/null)
-if [ "$size" = "96 96" ]; then ok "the cell crop is 96 x 96"; else bad "the cell crop is $size"; fi
+if [ "$size" = "48 48" ]; then ok "the cell crop is 48 x 48"; else bad "the cell crop is $size"; fi
 
 # A dock the window doesn't have: exit 1, the step named, nothing written.
 cat >"$tmp/nope.json" <<'EOF'
@@ -165,7 +165,7 @@ if [ "$size" = "2048 1440" ]; then ok "the window at scale 2 is 2048 x 1440"; el
 size=$(png_size "$tmp/twice/06-corner.png" 2>/dev/null)
 if [ "$size" = "240 80" ]; then ok "the pixel crop at scale 2 is 240 x 80"; else bad "the pixel crop at scale 2 is $size"; fi
 size=$(png_size "$tmp/twice/04-box.png" 2>/dev/null)
-if [ "$size" = "192 192" ]; then ok "the cell crop at scale 2 is 192 x 192"; else bad "the cell crop at scale 2 is $size"; fi
+if [ "$size" = "96 96" ]; then ok "the cell crop at scale 2 is 96 x 96"; else bad "the cell crop at scale 2 is $size"; fi
 # the Layers dock wasn't asked for at 2: as at 1, byte for byte
 if cmp -s "$tmp/twice/03-ink.png" "$tmp/shots/03-ink.png"; then
   ok "a picture at scale 1 beside them is the one the tutorial takes"

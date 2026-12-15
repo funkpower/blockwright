@@ -37,9 +37,11 @@
 #include <QScopeGuard>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QThread>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTimer>
+#include <QWheelEvent>
 #include "undo_stack.h"
 
 #include <algorithm>
@@ -1168,6 +1170,147 @@ TEST_CASE("Zoom In and Zoom Out keep the cell cursor in the viewport (#723)") {
     }
 }
 
+namespace {
+// A wheel event at `at` (view pixels) with `angle` units of vertical wheel.
+QWheelEvent wheelAt(CanvasView* v, QPoint at, int angle, Qt::KeyboardModifiers mods, QPoint pixel = {}) {
+    const QPointF global = v->mapToGlobal(QPointF(at));
+    return QWheelEvent(QPointF(at), global, pixel, QPoint(0, angle), Qt::NoButton, mods, Qt::NoScrollPhase, false);
+}
+
+}  // namespace
+
+TEST_CASE("Zoom: Ctrl+wheel keeps the cell under the pointer under it, a plain wheel scrolls") {
+    MainWindow w;
+    w.resize(900, 700);
+    w.show();
+    QString error;
+    REQUIRE(w.newCanvas(QSize(160, 100), false, &error));
+    CanvasView* view = w.canvasView();
+    QScrollArea* scroll = w.canvasScroll();
+    view->setZoom(2);
+    QApplication::processEvents();
+    scroll->horizontalScrollBar()->setValue(300);
+    scroll->verticalScrollBar()->setValue(200);
+    QApplication::processEvents();
+    REQUIRE(scroll->horizontalScrollBar()->value() == 300);
+    const QPoint pointer(220, 130);  // in the viewport
+    const QPoint at = view->mapFrom(scroll->viewport(), pointer);
+    const QPoint cell = view->cellAt(at);
+
+    SECTION("zooming in and out") {
+        for (int z : {3, 4, 5, 4, 3, 2}) {
+            const int up = z > view->zoom() ? 120 : -120;
+            // the pointer stays on the same viewport point; it is mapped again from there
+            const QPoint now = view->mapFrom(scroll->viewport(), pointer);
+            QWheelEvent e = wheelAt(view, now, up, Qt::ControlModifier);
+            QApplication::sendEvent(view, &e);
+            QApplication::processEvents();
+            REQUIRE(view->zoom() == z);
+            const QRect r = view->cellRect(cell);
+            const QRect cellOnPort(view->mapTo(scroll->viewport(), r.topLeft()), r.size());
+            CHECK(cellOnPort.contains(pointer));
+        }
+    }
+    SECTION("a plain wheel does not zoom") {
+        QWheelEvent e = wheelAt(view, at, 120, Qt::NoModifier);
+        QApplication::sendEvent(view, &e);
+        QApplication::processEvents();
+        CHECK(view->zoom() == 2);
+        // the view leaves it to the scroll area, which scrolls up
+        CHECK_FALSE(e.isAccepted());
+        QWheelEvent onPort(QPointF(pointer), scroll->viewport()->mapToGlobal(QPointF(pointer)), QPoint(), QPoint(0, 120),
+                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(scroll->viewport(), &onPort);
+        CHECK(view->zoom() == 2);
+        CHECK(scroll->verticalScrollBar()->value() < 200);
+    }
+    SECTION("small deltas add up to one step per notch") {
+        for (int i = 0; i < 3; ++i) {
+            QWheelEvent e = wheelAt(view, at, 40, Qt::ControlModifier);
+            QApplication::sendEvent(view, &e);
+            CHECK(view->zoom() == (i < 2 ? 2 : 3));
+        }
+        // a notch the other way after a part of one goes back one step only
+        QWheelEvent half = wheelAt(view, view->mapFrom(scroll->viewport(), pointer), -60, Qt::ControlModifier);
+        QApplication::sendEvent(view, &half);
+        CHECK(view->zoom() == 3);
+        QWheelEvent rest = wheelAt(view, view->mapFrom(scroll->viewport(), pointer), -60, Qt::ControlModifier);
+        QApplication::sendEvent(view, &rest);
+        CHECK(view->zoom() == 2);
+    }
+    SECTION("pixel deltas alone also zoom") {
+        QWheelEvent e(QPointF(at), view->mapToGlobal(QPointF(at)), QPoint(0, 40), QPoint(0, 0), Qt::NoButton,
+                      Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(view, &e);
+        CHECK(view->zoom() == 3);
+    }
+}
+
+TEST_CASE("Zoom: the cursor-into-view rule does not apply to the wheel") {
+    MainWindow w;
+    w.resize(900, 700);
+    w.show();
+    QString error;
+    REQUIRE(w.newCanvas(QSize(160, 100), false, &error));
+    CanvasView* view = w.canvasView();
+    QScrollArea* scroll = w.canvasScroll();
+    view->setZoom(2);
+    view->setCellCursor(Cursor{20, 10});
+    QApplication::processEvents();
+    scroll->horizontalScrollBar()->setValue(0);
+    scroll->verticalScrollBar()->setValue(0);
+    const QRect r = view->cellRect(view->cellCursor());
+    REQUIRE(scroll->viewport()->rect().contains(QRect(view->mapTo(scroll->viewport(), r.topLeft()), r.size())));
+    // wheel-zoom far from the cursor, at the bottom right of the viewport
+    const QPoint pointer = scroll->viewport()->rect().bottomRight() - QPoint(5, 5);
+    for (int i = 0; i < 4; ++i) {
+        QWheelEvent e = wheelAt(view, view->mapFrom(scroll->viewport(), pointer), 120, Qt::ControlModifier);
+        QApplication::sendEvent(view, &e);
+    }
+    REQUIRE(view->zoom() == 6);
+    const QRect now = view->cellRect(view->cellCursor());
+    CHECK_FALSE(scroll->viewport()->rect().contains(QRect(view->mapTo(scroll->viewport(), now.topLeft()), now.size())));
+}
+
+TEST_CASE("Zoom: starts at 1 and the level is remembered") {
+    {
+        MainWindow w;
+        CHECK(w.canvasView()->zoom() == 1);
+        w.canvasView()->setZoom(5);
+    }
+    MainWindow again;
+    CHECK(again.canvasView()->zoom() == 5);
+    CHECK(again.canvasView()->size() == again.renderer().imageSize() * 5);
+}
+
+TEST_CASE("Zoom: Zoom In is off at 8 and Zoom Out at 1") {
+    {
+        MainWindow w;
+        CanvasView* v = w.canvasView();
+        CHECK(action(w, "zoomIn")->isEnabled());
+        CHECK_FALSE(action(w, "zoomOut")->isEnabled());  // 1 at start
+        v->setZoom(4);
+        CHECK(action(w, "zoomIn")->isEnabled());
+        CHECK(action(w, "zoomOut")->isEnabled());
+        v->setZoom(8);
+        CHECK_FALSE(action(w, "zoomIn")->isEnabled());
+        CHECK(action(w, "zoomOut")->isEnabled());
+        action(w, "zoomOut")->trigger();
+        CHECK(action(w, "zoomIn")->isEnabled());
+        action(w, "zoomReset")->trigger();
+        CHECK_FALSE(action(w, "zoomOut")->isEnabled());
+    }
+    // a remembered 8 shows the same at start-up
+    {
+        MainWindow w;
+        w.canvasView()->setZoom(8);
+    }
+    MainWindow w;
+    CHECK(w.canvasView()->zoom() == 8);
+    CHECK_FALSE(action(w, "zoomIn")->isEnabled());
+    CHECK(action(w, "zoomOut")->isEnabled());
+}
+
 TEST_CASE("undo and redo of Canvas Size keep the cursor at the nearest cell, not 0,0") {
     MainWindow w;
     Document* doc = w.document();
@@ -1331,4 +1474,84 @@ TEST_CASE("undo of a Canvas Size step keeps the cursor when the active layer is 
                          },
                          Cursor{39, 19});
     }
+}
+
+TEST_CASE("Zoom: Ctrl+wheel beside a canvas smaller than the viewport zooms too (review #743)") {
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QString error;
+    REQUIRE(w.newCanvas(QSize(40, 12), false, &error));
+    CanvasView* view = w.canvasView();
+    QScrollArea* scroll = w.canvasScroll();
+    view->setZoom(1);
+    QApplication::processEvents();
+    QWidget* port = scroll->viewport();
+    // the left margin beside the centred canvas, as Qt delivers it: to the
+    // widget under the pointer, which is the viewport, not the view
+    const QPoint pointer(5, port->height() / 2);
+    REQUIRE(view->width() < port->width() - 20);
+    REQUIRE(port->childAt(pointer) == nullptr);
+    QWheelEvent e(QPointF(pointer), port->mapToGlobal(QPointF(pointer)), QPoint(), QPoint(0, 120), Qt::NoButton,
+                  Qt::ControlModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(port, &e);
+    QApplication::processEvents();
+    CHECK(view->zoom() == 2);
+}
+
+TEST_CASE("Zoom: Ctrl+wheel beside a tall narrow canvas zooms, it doesn't page the view (review #743)") {
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QString error;
+    REQUIRE(w.newCanvas(QSize(40, 200), false, &error));
+    CanvasView* view = w.canvasView();
+    QScrollArea* scroll = w.canvasScroll();
+    view->setZoom(1);
+    QApplication::processEvents();
+    QWidget* port = scroll->viewport();
+    scroll->verticalScrollBar()->setValue(800);
+    const QPoint pointer(5, port->height() / 2);
+    REQUIRE(port->childAt(pointer) == nullptr);
+    QWheelEvent e(QPointF(pointer), port->mapToGlobal(QPointF(pointer)), QPoint(), QPoint(0, 120), Qt::NoButton,
+                  Qt::ControlModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(port, &e);
+    QApplication::processEvents();
+    CHECK(view->zoom() == 2);
+    INFO("vertical scroll after the Ctrl+wheel: " << scroll->verticalScrollBar()->value());
+    CHECK(scroll->verticalScrollBar()->value() >= 800);
+}
+
+TEST_CASE("Zoom: a sideways Ctrl+wheel over the margin is swallowed, and a stale partial notch is forgotten (review #743)") {
+    MainWindow w;
+    w.resize(1400, 900);
+    w.show();
+    QString error;
+    REQUIRE(w.newCanvas(QSize(40, 200), false, &error));
+    CanvasView* view = w.canvasView();
+    QScrollArea* scroll = w.canvasScroll();
+    view->setZoom(1);
+    QApplication::processEvents();
+    QWidget* port = scroll->viewport();
+    scroll->horizontalScrollBar()->setValue(0);
+    scroll->verticalScrollBar()->setValue(800);
+    const QPoint pointer(5, port->height() / 2);
+    auto wheel = [&](QPoint angle) {
+        QWheelEvent e(QPointF(pointer), port->mapToGlobal(QPointF(pointer)), QPoint(), angle, Qt::NoButton,
+                      Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(port, &e);
+        return e.isAccepted();
+    };
+    CHECK(wheel(QPoint(120, 0)));
+    CHECK(view->zoom() == 1);
+    CHECK(scroll->verticalScrollBar()->value() == 800);
+    // 100 units is no step; after a pause the next 100 doesn't add to it
+    CHECK(wheel(QPoint(0, 100)));
+    CHECK(view->zoom() == 1);
+    QThread::msleep(600);
+    CHECK(wheel(QPoint(0, 100)));
+    CHECK(view->zoom() == 1);
+    // but two in quick succession do
+    CHECK(wheel(QPoint(0, 100)));
+    CHECK(view->zoom() == 2);
 }
