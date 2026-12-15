@@ -901,3 +901,20 @@ TEST_CASE("reverse reads as a client shows it, whatever codes and marks lie betw
         }
     }
 }
+
+TEST_CASE("IRC text stops at the EOF marker: a SAUCE record is not a row", "[irc][read]") {
+    std::string sauce = "SAUCE00";
+    sauce += "Title \x03" "4x\x02y";
+    sauce.resize(128, ' ');
+    const std::string text = "\x03" "4red\x0f\r\n\x03" "9,2green\x0f\r\n\x1a" + sauce;
+    const AnsiDocument doc = irc::readIrcText(text);
+    REQUIRE(doc.canvas.height() == 2);
+    CHECK(doc.canvas.at(0, 0).ch == Glyph(U'r'));
+    CHECK(doc.canvas.at(0, 1).ch == Glyph(U'g'));
+    for (int y = 0; y < doc.canvas.height(); ++y)
+        for (int x = 0; x < doc.canvas.width(); ++x) {
+            const char32_t ch = doc.canvas.at(x, y).ch.codePointOr(0);
+            CHECK(ch != U'S');
+            CHECK(ch != U'\x1a');
+        }
+}

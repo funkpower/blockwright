@@ -332,6 +332,9 @@ AnsiDocument readIrcText(std::string_view text, const TextReadOptions& opts) {
 
     if (text.starts_with("\xEF\xBB\xBF"))
         text.remove_prefix(3);
+    // 0x1A is the EOF marker: a SAUCE record starts there, and is metadata.
+    if (const std::size_t eof = text.find('\x1a'); eof != std::string_view::npos)
+        text = text.substr(0, eof);
 
     std::vector<std::vector<Cell>> rows;
     DecodeOptions decode;
