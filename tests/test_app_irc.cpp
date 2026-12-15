@@ -1444,13 +1444,14 @@ TEST_CASE("File has the exports between SAUCE and Open Reference Image and no Pu
     const QList<QAction*> items = file->actions();
     const qsizetype irc = items.indexOf(act(w, "exportIrc"));
     REQUIRE(irc >= 2);
-    REQUIRE(irc + 6 == items.size());
+    REQUIRE(irc + 7 == items.size());
     CHECK(items.at(irc - 2) == act(w, "sauce"));
     CHECK(items.at(irc - 1)->isSeparator());
     CHECK(items.at(irc + 1) == act(w, "exportMicron"));
-    CHECK(items.at(irc + 2)->isSeparator());
-    CHECK(items.at(irc + 3) == act(w, "openReferenceImage"));
-    CHECK(items.at(irc + 4)->isSeparator());
+    CHECK(items.at(irc + 2) == act(w, "exportPng"));
+    CHECK(items.at(irc + 3)->isSeparator());
+    CHECK(items.at(irc + 4) == act(w, "openReferenceImage"));
+    CHECK(items.at(irc + 5)->isSeparator());
     CHECK(items.back() == act(w, "quit"));
 
     // Publish to Library and Send to WeeChat were removed (PLAN §9)
