@@ -199,8 +199,8 @@ bw::AnsiDocument load(const std::string& path) {
             throw Failure{path + ": " + e.what()};
         }
     }
-    // A .txt is never taken for IRC text without --from irc; one that looks
-    // like it gets a note, and is read as before.
+    // A .txt or .irc is never taken for IRC text without --from irc; one that
+    // looks like it gets a note, and is read as before.
     if (!gFromIrc && bw::irc::isIrcTextName(path) && bw::irc::looksLikeIrcText(data))
         std::cerr << "blockwright-cli: note: " << path << " looks like IRC text; --from irc reads it as such\n";
     bw::AnsiDocument doc;
