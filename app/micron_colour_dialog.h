@@ -11,6 +11,7 @@
 
 #include <array>
 
+class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
 class QSlider;
@@ -44,6 +45,7 @@ private:
     std::array<QSpinBox*, 3> spins_{};
     QLineEdit* code_ = nullptr;
     QLabel* swatch_ = nullptr;
+    QDialogButtonBox* buttons_ = nullptr;
     bool syncing_ = false;
 };
 
