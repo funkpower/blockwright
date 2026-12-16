@@ -117,6 +117,9 @@ public:
     // Delete: clears the selected cells, or drops a floating selection
     // (clearing the cells it was lifted from).
     void clear();
+    // Flips or turns the floating selection, or the selected cells as one
+    // edit. A turn of selected cells that would put some past the canvas edge
+    // is refused, with a status notice; a float may hang off the edge.
     void transform(Transform t);
     // Moves the floating selection, lifting the selected cells first.
     void moveBy(int dx, int dy);

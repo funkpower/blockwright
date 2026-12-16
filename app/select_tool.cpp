@@ -403,6 +403,13 @@ void SelectTool::transform(Transform t) {
         }
         setFloatPos(floatPos_);
     } else if (!selection().empty() && view()->takesEdit()) {
+        // The turned block keeps the top-left corner, and cells past the
+        // canvas edge would be lost: such a turn is refused (#744).
+        const CellRect from = selection().clipped(canvas()).bounds();
+        if (rotation && (from.x + from.height > canvas().width() || from.y + from.width > canvas().height())) {
+            view()->notify(tr("Nothing turned: the turned selection wouldn't fit on the canvas"));
+            return;
+        }
         const SelectionEdit r = transformSelection(canvas(), selection(), t, view()->document()->blankCell());
         if (view()->applyEdit(r.edit))
             setSelection(r.selection);

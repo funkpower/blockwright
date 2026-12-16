@@ -13,6 +13,7 @@
 #include "util.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QAction>
 #include <QApplication>
@@ -1223,4 +1224,266 @@ TEST_CASE("a reference row wider than a conversion keeps its level") {
             CHECK(got.blue() == level);
         }
     }
+}
+
+namespace {
+
+const QString kNoFit = QStringLiteral("Nothing turned: the turned selection wouldn't fit on the canvas");
+
+// Two rows of letters at (x, y), then the Select tool with them selected.
+void selectStrip(MainWindow& w, int x, int y) {
+    write(w, x, y, QStringLiteral("abcdef"));
+    write(w, x, y + 1, QStringLiteral("ghijkl"));
+    act(w, "selectTool")->trigger();
+    w.selectTool()->select({x, y, 6, 2});
+}
+
+void checkStrip(MainWindow& w, int x, int y) {
+    CHECK(row(w, x, y, 6) == QStringLiteral("abcdef"));
+    CHECK(row(w, x, y + 1, 6) == QStringLiteral("ghijkl"));
+}
+
+} // namespace
+
+TEST_CASE("a quarter turn that wouldn't fit on the canvas is refused (#744)") {
+    MainWindow w;
+    SelectTool* sel = w.selectTool();
+    UndoStack* undo = w.document()->undoStack();
+    const int cw = w.document()->canvas().width(), ch = w.document()->canvas().height();
+    const char* turn = GENERATE("rotateClockwise", "rotateCounterClockwise");
+    const bool right = GENERATE(false, true);  // past the right edge, else the bottom one
+    INFO(turn << (right ? " right" : " bottom"));
+    CellRect at{0, ch - 2, 6, 2};
+    if (right) {
+        at = {cw - 1, 0, 1, 6};
+        for (int y = 0; y < 6; ++y)
+            write(w, cw - 1, y, QString(QChar(u'a' + y)));
+        act(w, "selectTool")->trigger();
+        sel->select(at);
+    } else {
+        selectStrip(w, 0, ch - 2);
+    }
+    const Canvas before = w.document()->canvas();
+    const int index = undo->index(), count = undo->count();
+
+    act(w, turn)->trigger();
+    CHECK(w.statusBar()->currentMessage() == kNoFit);
+    CHECK(w.document()->canvas() == before);
+    CHECK(undo->index() == index);
+    CHECK(undo->count() == count);
+    CHECK_FALSE(sel->floating());
+    CHECK(sel->selection().bounds() == at);
+}
+
+TEST_CASE("a refused turn keeps the steps Redo can bring back") {
+    MainWindow w;
+    UndoStack* undo = w.document()->undoStack();
+    const int ch = w.document()->canvas().height();
+    write(w, 0, 0, QStringLiteral("z"));
+    undo->undo();
+    REQUIRE(undo->index() == 0);
+    act(w, "selectTool")->trigger();
+    w.selectTool()->select({0, ch - 2, 6, 2});
+    act(w, "rotateClockwise")->trigger();
+    CHECK(w.statusBar()->currentMessage() == kNoFit);
+    CHECK_FALSE(act(w, "undo")->isEnabled());  // nothing was done, so nothing to undo
+    REQUIRE(undo->canRedo());
+    undo->redo();
+    CHECK(row(w, 0, 0, 1) == QStringLiteral("z"));
+}
+
+TEST_CASE("a quarter turn that just reaches the canvas edge is one undo step each way") {
+    MainWindow w;
+    SelectTool* sel = w.selectTool();
+    UndoStack* undo = w.document()->undoStack();
+    const int ch = w.document()->canvas().height();
+    selectStrip(w, 0, ch - 6);
+    const int typed = undo->index();
+    act(w, "rotateClockwise")->trigger();
+    CHECK_FALSE(sel->floating());
+    CHECK(sel->selection().bounds() == CellRect{0, ch - 6, 2, 6});
+    CHECK(undo->index() == typed + 1);
+    CHECK(row(w, 0, ch - 6, 2) == QStringLiteral("ga"));
+    CHECK(row(w, 0, ch - 1, 2) == QStringLiteral("lf"));
+    act(w, "rotateCounterClockwise")->trigger();
+    CHECK(undo->index() == typed + 2);
+    checkStrip(w, 0, ch - 6);
+
+    act(w, "undo")->trigger();
+    CHECK(row(w, 0, ch - 1, 2) == QStringLiteral("lf"));
+    act(w, "undo")->trigger();
+    CHECK(undo->index() == typed);
+    checkStrip(w, 0, ch - 6);
+}
+
+TEST_CASE("turns at the canvas edge lose no cells (#744)") {
+    MainWindow w;
+    UndoStack* undo = w.document()->undoStack();
+    const int cw = w.document()->canvas().width(), ch = w.document()->canvas().height();
+    REQUIRE(ch < cw);
+
+    SECTION("a strip on the bottom rows turned there and back") {
+        selectStrip(w, 0, ch - 2);
+        const int typed = undo->count();
+        act(w, "rotateClockwise")->trigger();
+        act(w, "rotateCounterClockwise")->trigger();
+        act(w, "deselect")->trigger();
+        checkStrip(w, 0, ch - 2);
+        CHECK(undo->count() == typed);
+    }
+    SECTION("Select All and four turns") {
+        write(w, 0, 0, QStringLiteral("L"));
+        write(w, cw - 1, ch - 1, QStringLiteral("R"));
+        write(w, cw - 1, 0, QStringLiteral("T"));
+        write(w, ch + 3, 2, QStringLiteral("M"));
+        const Canvas before = w.document()->canvas();
+        const int typed = undo->count();
+        act(w, "selectTool")->trigger();
+        w.selectTool()->selectAll();
+        for (int i = 0; i < 4; ++i)
+            act(w, "rotateClockwise")->trigger();
+        act(w, "deselect")->trigger();
+        CHECK(w.document()->canvas() == before);
+        CHECK(undo->count() == typed);
+    }
+    SECTION("a locked layer is the reason given first") {
+        selectStrip(w, 0, ch - 2);
+        w.document()->setLayerLocked(w.document()->activeLayer(), true);
+        act(w, "rotateClockwise")->trigger();
+        CHECK(w.statusBar()->currentMessage().contains(QStringLiteral("locked")));
+        checkStrip(w, 0, ch - 2);
+        CHECK(w.selectTool()->selection().bounds() == CellRect{0, ch - 2, 6, 2});
+    }
+    SECTION("flips keep the block where it is") {
+        selectStrip(w, cw - 6, ch - 2);
+        act(w, "flipHorizontal")->trigger();
+        CHECK(row(w, cw - 6, ch - 2, 6) == QStringLiteral("fedcba"));
+        act(w, "flipVertical")->trigger();
+        CHECK(row(w, cw - 6, ch - 2, 6) == QStringLiteral("lkjihg"));
+        CHECK(w.selectTool()->selection().bounds() == CellRect{cw - 6, ch - 2, 6, 2});
+        act(w, "flipHorizontal")->trigger();
+        act(w, "flipVertical")->trigger();
+        checkStrip(w, cw - 6, ch - 2);
+    }
+    SECTION("a floating selection turns past the edge and back whole") {
+        selectStrip(w, 0, ch - 3);
+        const int typed = undo->count();
+        w.selectTool()->moveBy(0, 1);
+        REQUIRE(w.selectTool()->floating());
+        act(w, "rotateClockwise")->trigger();
+        CHECK(w.statusBar()->currentMessage() != kNoFit);
+        REQUIRE(w.selectTool()->floating());
+        CHECK(w.selectTool()->floatingBlock().width == 2);
+        CHECK(w.selectTool()->floatingBlock().height == 6);
+        CHECK(w.selectTool()->floatingBlock().at(0, 5).ch == U'l');  // off the canvas
+        act(w, "rotateCounterClockwise")->trigger();
+        act(w, "deselect")->trigger();
+        checkStrip(w, 0, ch - 2);
+        CHECK(undo->count() == typed + 1);
+    }
+}
+
+TEST_CASE("Ctrl+Z after a quarter turn undoes the turn, or the last edit if the turn was refused") {
+    MainWindow w;
+    UndoStack* undo = w.document()->undoStack();
+    const int ch = w.document()->canvas().height();
+    const bool fits = GENERATE(false, true);
+    // what comes between the turns and Ctrl+Z
+    const char* then = GENERATE("", "deselect", "keyboardTool");
+    const bool back = GENERATE(false, true);
+    INFO("fits " << fits << ", turned back " << back << ", then " << then);
+    const int y = fits ? 0 : ch - 2;
+    selectStrip(w, 0, y);
+    const int typed = undo->index();
+    act(w, "rotateClockwise")->trigger();
+    if (back)
+        act(w, "rotateCounterClockwise")->trigger();
+    const int turns = fits ? (back ? 2 : 1) : 0;
+    CHECK(undo->index() == typed + turns);
+    if (*then)
+        act(w, then)->trigger();
+    CHECK_FALSE(w.selectTool()->floating());
+    if (!fits)
+        checkStrip(w, 0, y);  // the refused turns changed nothing
+
+    act(w, "undo")->trigger();
+    CHECK(undo->index() == typed + turns - 1);
+    CHECK_FALSE(w.selectTool()->floating());
+    if (fits) {
+        if (back)
+            act(w, "undo")->trigger();
+        CHECK(undo->index() == typed);
+    } else {
+        CHECK(row(w, 0, y + 1, 6) == QStringLiteral("ghijk "));  // the typed l, the last edit
+        act(w, "redo")->trigger();
+    }
+    checkStrip(w, 0, y);
+}
+
+TEST_CASE("a turn writes every cell whatever the paste mode, or is refused") {
+    const bool pickedAfter = GENERATE(false, true);  // Under picked after the turn, else before it
+    for (const bool overflow : {false, true}) {
+        MainWindow w;
+        const int ch = w.document()->canvas().height();
+        const int y0 = overflow ? ch - 5 : 0;
+        write(w, 0, y0, QStringLiteral("abcdefghij"));
+        write(w, 0, y0 + 3, QStringLiteral("XXX"));
+        const Canvas before = w.document()->canvas();
+        act(w, "selectTool")->trigger();
+        if (!pickedAfter)
+            act(w, "pasteUnder")->trigger();
+        w.selectTool()->select({0, y0, 10, 3});
+        act(w, "rotateClockwise")->trigger();
+        if (pickedAfter)
+            act(w, "pasteUnder")->trigger();
+        act(w, "deselect")->trigger();
+        INFO("overflow " << overflow << ", picked after " << pickedAfter);
+        if (overflow)
+            CHECK(w.document()->canvas() == before);
+        else
+            CHECK(row(w, 2, y0 + 3, 1) == QStringLiteral("d"));
+        CHECK(w.selectTool()->pasteMode() == PasteMode::Under);
+    }
+}
+
+TEST_CASE("Ctrl+Z after turns and a layer switch leaves the new layer's cells alone") {
+    const bool fits = GENERATE(false, true);
+    const bool half = GENERATE(false, true);
+    INFO("fits " << fits << ", half " << half);
+    MainWindow w;
+    Document* doc = w.document();
+    UndoStack* undo = doc->undoStack();
+    const int y = fits ? 0 : doc->canvas().height() - 2;
+    const auto layerRow = [&](int at) {
+        QString s;
+        for (int x = 0; x < 6; ++x) {
+            const char32_t c = doc->layerCanvas().at(x, at).ch.codePoint().value();
+            s += QString::fromUcs4(&c, 1);
+        }
+        return s;
+    };
+    const LayerId a = doc->activeLayer();
+    const LayerId b = doc->addLayer(LayerKind::Cells);
+    REQUIRE(doc->setActiveLayer(b));
+    write(w, 0, y, QStringLiteral("ABCDEF"));
+    write(w, 0, y + 1, QStringLiteral("GHIJKL"));
+    REQUIRE(doc->setActiveLayer(a));
+    selectStrip(w, 0, y);
+    const int typed = undo->index();
+    act(w, "rotateClockwise")->trigger();
+    act(w, half ? "rotateClockwise" : "rotateCounterClockwise")->trigger();
+    const int turned = undo->index();
+    CHECK(turned == (fits ? typed + 2 : typed));
+    REQUIRE(doc->setActiveLayer(b));
+    act(w, "undo")->trigger();
+    CHECK(undo->index() == turned - 1);
+    CHECK_FALSE(w.selectTool()->floating());
+    act(w, "deselect")->trigger();
+    REQUIRE(doc->setActiveLayer(b));
+    CHECK(layerRow(y) == QStringLiteral("ABCDEF"));
+    CHECK(layerRow(y + 1) == QStringLiteral("GHIJKL"));
+    undo->setIndex(typed);
+    REQUIRE(doc->setActiveLayer(a));
+    CHECK(layerRow(y) == QStringLiteral("abcdef"));
+    CHECK(layerRow(y + 1) == QStringLiteral("ghijkl"));
 }
