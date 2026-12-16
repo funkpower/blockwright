@@ -5,6 +5,7 @@
 #include "canvas_view.h"
 #include "document.h"
 #include "main_window.h"
+#include "select_tool.h"
 #include "tool.h"
 #include "undo_stack.h"
 #include "util.h"
@@ -737,4 +738,96 @@ TEST_CASE("Merge Down of a layer that isn't active keeps the active layer, one c
         CHECK(layersOf(doc) == after);
     }
     QObject::disconnect(conn);
+}
+
+namespace {
+
+Layer solid(const std::string& name, int w, int h, int x, int y, char32_t ch) {
+    Layer l = makeLayer(LayerKind::Cells, w, h, name, x, y);
+    for (int cy = 0; cy < h; ++cy)
+        for (int cx = 0; cx < w; ++cx)
+            l.cells.at(cx, cy) = cell(ch, White, Blue);
+    return l;
+}
+
+// A one-cell 'F' floating at (6, 0) under the Select tool, the layer
+// `active` made active first.
+void floatF(MainWindow& w, LayerId active) {
+    act(w, "selectTool")->trigger();
+    REQUIRE(w.document()->setActiveLayer(active));
+    CellBlock b;
+    b.width = b.height = 1;
+    b.cells = {cell(U'F', White, Red)};
+    REQUIRE(w.selectTool()->floatBlock(b, {6, 0}));
+}
+
+std::string row0(const Canvas& c) {
+    std::string s;
+    for (int x = 0; x < 8; ++x)
+        s += c.at(x, 0).ch == U'F' ? 'F' : c.at(x, 0).ch == U'u' ? 'u' : c.at(x, 0).ch == U'l' ? 'l' : '.';
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("Merge Down with a float on the upper layer lands it first and merges it", "[layers][merge][float]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const std::vector<LayerId> ids =
+        load(w, {solid("bg", 8, 4, 0, 0, U'.'), solid("low", 8, 4, 0, 0, U'l'), solid("up", 3, 2, 5, 0, U'u')});
+    floatF(w, ids[2]);
+    UndoStack* undo = doc->undoStack();
+    const int steps = undo->count();
+    Changes changes(doc);
+    REQUIRE(doc->mergeDown(ids[2]));
+    CHECK(changes.layers == 1);
+    CHECK(undo->count() == steps + 2); // the landing, then Merge Down
+    CHECK(row0(doc->canvas()) == "llllluFu");
+    const Layer merged = *doc->layers().find(ids[1]);
+    CHECK(merged.cellAt(6, 0)->ch == U'F');
+    undo->undo();
+    CHECK(doc->layers().find(ids[2]));
+    CHECK(doc->layers().find(ids[2])->cellAt(6, 0)->ch == U'F');
+    CHECK(row0(doc->canvas()) == "llllluFu");
+    undo->undo();
+    CHECK(doc->layers().find(ids[2])->cellAt(6, 0)->ch == U'u');
+    CHECK(row0(doc->canvas()) == "llllluuu");
+}
+
+TEST_CASE("Merge Down with a float on the lower layer keeps it in the merged layer", "[layers][merge][float]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const std::vector<LayerId> ids =
+        load(w, {solid("bg", 8, 4, 0, 0, U'.'), solid("low", 8, 4, 0, 0, U'l'), solid("up", 3, 2, 5, 0, U'u')});
+    // the float lands on the layer below the one merged, over cells 'up' covers
+    floatF(w, ids[1]);
+    UndoStack* undo = doc->undoStack();
+    REQUIRE(doc->mergeDown(ids[2]));
+    // 'up' lies above the landed F, so it shows; the F is still in the merged layer's cells
+    CHECK(row0(doc->canvas()) == "llllluuu");
+    undo->undo();
+    CHECK(doc->layers().find(ids[1])->cellAt(6, 0)->ch == U'F');
+    CHECK(doc->layers().find(ids[2]));
+    undo->undo();
+    CHECK(doc->layers().find(ids[1])->cellAt(6, 0)->ch == U'l');
+}
+
+TEST_CASE("Duplicate Layer with a float copies the landed cells", "[layers][duplicate][float]") {
+    MainWindow w;
+    Document* doc = w.document();
+    const std::vector<LayerId> ids = load(w, {solid("bg", 8, 4, 0, 0, U'.'), solid("up", 3, 2, 5, 0, U'u')});
+    floatF(w, ids[1]);
+    UndoStack* undo = doc->undoStack();
+    const int steps = undo->count();
+    const LayerId copy = doc->duplicateLayer(ids[1]);
+    REQUIRE(copy != 0);
+    CHECK(undo->count() == steps + 2);
+    CHECK(doc->layers().find(ids[1])->cellAt(6, 0)->ch == U'F');
+    CHECK(doc->layers().find(copy)->cellAt(6, 0)->ch == U'F');
+    CHECK(row0(doc->canvas()) == ".....uFu");
+    undo->undo();
+    CHECK_FALSE(doc->layers().find(copy));
+    CHECK(doc->layers().find(ids[1])->cellAt(6, 0)->ch == U'F');
+    undo->undo();
+    CHECK(doc->layers().find(ids[1])->cellAt(6, 0)->ch == U'u');
 }

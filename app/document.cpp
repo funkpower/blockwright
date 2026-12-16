@@ -1533,9 +1533,12 @@ bool Document::canDuplicate(LayerId id) const {
 LayerId Document::duplicateLayer(LayerId id) {
     if (!canDuplicate(id))
         return 0;
+    const std::uint64_t moves = undoMoves_;
     emit commandAboutToPush();
+    // a floating selection lands on the layer before the copy is taken
+    emit layersAboutToChange();
     // ending an edit can drop an empty layer: look again
-    if (!canDuplicate(id))
+    if (undoMoves_ != moves && !canDuplicate(id))
         return 0;
     const std::size_t at = *stack_.indexOf(id);
     Layer copy = stack_[at];
@@ -1548,7 +1551,6 @@ LayerId Document::duplicateLayer(LayerId id) {
         for (auto f = extras_.files.lower_bound(from); f != extras_.files.end() && f->first.starts_with(from); ++f)
             files[to + f->first.substr(from.size())] = f->second;
     }
-    emit layersAboutToChange();
     auto* c = LayerStackCommand::add(this, std::move(copy), at + 1, tr("Duplicate Layer"));
     c->keepFiles(std::move(files));
     undo_.push(c);
@@ -1616,6 +1618,8 @@ bool Document::mergeDown(LayerId id, QString* why) {
         return false;
     const std::uint64_t moves = undoMoves_;
     emit commandAboutToPush();
+    // a floating selection lands on its layer here, as its own step
+    emit layersAboutToChange();
     if (undoMoves_ != moves && refused())
         return false;
     const std::size_t at = *stack_.indexOf(id);
@@ -1623,7 +1627,6 @@ bool Document::mergeDown(LayerId id, QString* why) {
     LayerPropsEdit edit = propsEdit(lower, merged.props, 0, doc_.ice);
     edit.cellsBefore = lower.cells;
     edit.cellsAfter = std::move(merged.cells);
-    emit layersAboutToChange();
     undo_.push(new MergeDownCommand(this, id, std::move(edit), tr("Merge Down")));
     return true;
 }
