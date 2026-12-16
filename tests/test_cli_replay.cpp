@@ -261,6 +261,16 @@ TEST_CASE("a copied selection pastes where the step says", "[replay]") {
     CHECK(c.at(0, 0).ch == U'a');
 }
 
+TEST_CASE("a quarter turn that fits the canvas still turns the selection (#760)", "[replay]") {
+    const auto out = blank(R"({"name": "say", "action": "keyboard", "at": [0, 0], "text": "ab"},
+                              {"name": "pick", "action": "select", "rect": [0, 0, 1, 0]},
+                              {"name": "turn", "action": "rotateClockwise"})");
+    const Canvas c = flat(out.captures.back().project);
+    CHECK(c.at(0, 0).ch == U'a');
+    CHECK(c.at(0, 1).ch == U'b');
+    CHECK(c.at(1, 0).ch != U'b');
+}
+
 TEST_CASE("layers are added, named, reordered, moved and changed as the steps say", "[replay]") {
     const auto out = blank(R"({"name": "add", "action": "newCellsLayer", "rename": "ink"},
                               {"name": "dots", "action": "newPixelLayer"},
@@ -1144,6 +1154,14 @@ TEST_CASE("a step that can't be applied stops the replay, named", "[replay]") {
          "step 1 (sel)", ""},
         {"a flip with nothing selected", R"({"name": "flip", "action": "flipHorizontal"})", "step 1 (flip)",
          "selection"},
+        {"a quarter turn that wouldn't fit on the canvas (#760)",
+         R"({"name": "sel", "action": "select", "rect": [0, 0, 14, 2]},
+            {"name": "turn", "action": "rotateClockwise"})",
+         "step 2 (turn)", "the turned selection wouldn't fit on the canvas"},
+        {"a quarter turn counterclockwise that wouldn't fit (#760)",
+         R"({"name": "sel", "action": "select", "rect": [0, 0, 14, 2]},
+            {"name": "turn", "action": "rotateCounterClockwise"})",
+         "step 2 (turn)", "the turned selection wouldn't fit on the canvas"},
         {"a paste with nothing copied", R"({"name": "drop", "action": "paste", "at": [0, 0]})", "step 1 (drop)", ""},
         {"a hidden layer",
          R"({"name": "hide", "action": "layerProperties", "visible": false},

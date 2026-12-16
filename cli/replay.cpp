@@ -463,6 +463,13 @@ void transform(State& s, const Step& step, Transform t, Outcome& out) {
     if ((t == Transform::RotateClockwise || t == Transform::RotateCounterClockwise) &&
         selectionHoldsPair(cv, s.selection))
         fail(step, "can't rotate a selection that holds a wide character");
+    // the turned block keeps the top-left corner, and cells past the canvas
+    // edge would be lost: refused as the Select tool refuses it (#744)
+    if (t == Transform::RotateClockwise || t == Transform::RotateCounterClockwise) {
+        const CellRect from = s.selection.clipped(cv).bounds();
+        if (from.x + from.height > cv.width() || from.y + from.width > cv.height())
+            fail(step, "nothing turned: the turned selection wouldn't fit on the canvas");
+    }
     const SelectionEdit r = transformSelection(cv, s.selection, t, blankCell(s));
     if (land(s, step, r.edit, false, out))
         s.selection = r.selection;
