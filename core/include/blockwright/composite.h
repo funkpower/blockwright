@@ -151,11 +151,13 @@ inline Canvas flatten(const LayerStack& stack, const CompositeOptions& options =
 }
 
 // The colours the halves of `below` show to a pixel layer laid over it,
-// with iCE `ice`: a pixel cell's halves (halfBlocks); for ░ its background
+// with iCE `ice`, RGB kept: a pixel cell's halves (halfColours); for ░ its background
 // and for ▓ its foreground in both halves (the colour the shade mostly
 // shows); for ▒, the darker of its two colours on top and the lighter below,
 // by the usual convention for a cut shade; for any other cell its
 // background in both.
+HalfColours halfColoursUnder(const Cell& below, bool ice = true);
+// halfColoursUnder quantised to the palette.
 HalfPair halvesUnder(const Cell& below, bool ice = true);
 
 } // namespace bw

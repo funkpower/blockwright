@@ -2789,6 +2789,35 @@ TEST_CASE("the half-block steps paint a picked mIRC colour as it is, as the edit
     }
 }
 
+TEST_CASE("on a pixel layer the half-block steps paint a picked mIRC colour as it is (#750)",
+          "[replay][halfblock][pixels][irc]") {
+    // an mIRC 77 top pixel at (0, 0) of the pixel layer "dots" under IRC:
+    // the eyedropper, on that layer alone, takes its RGB
+    project::Project p;
+    p.layers = LayerStack::fromCanvas(Canvas(20, 10));
+    Layer dots = makeLayer(LayerKind::Pixels, 20, 10, "dots");
+    dots.cells.at(0, 0).ch = kUpperHalf;
+    dots.cells.at(0, 0).fg = swatchColor(77);
+    p.layers.add(std::move(dots));
+    p.target = Target::Irc;
+    const std::string pick = R"({"name": "to-dots", "action": "setActiveLayer", "layer": "dots"},
+        {"name": "pick", "action": "eyedropper", "at": [0, 0]},)";
+    for (const std::string step :
+         {R"({"name": "s", "action": "halfBlock", "points": [[4, 12], [8, 12]]})",
+          R"({"name": "s", "action": "line", "from": [4, 12], "to": [8, 12]})",
+          R"({"name": "s", "action": "rectangle", "filled": true, "from": [4, 12], "to": [8, 13]})",
+          R"({"name": "s", "action": "ellipse", "filled": true, "from": [4, 12], "to": [8, 13]})",
+          R"({"name": "s", "action": "fill", "at": [8, 12]})"}) {
+        INFO(step);
+        const auto out = bwcli::replay::run(
+            steps::parse(R"({"version": 1, "start": {"blank": [20, 10]}, "steps": [)" + pick + step + "]}"), p);
+        REQUIRE(out.captures.back().project.layers.size() == 2);
+        const Cell& c = out.captures.back().project.layers[1].cells.at(6, 6);
+        CHECK(c.fg == swatchColor(77));
+        CHECK(c.ch.codePointOr(kNoCodePoint) == (c.transparent ? kUpperHalf : kFullBlock));
+    }
+}
+
 TEST_CASE("the Sample merged steps file writes the bytes saved for it (#419)", "[replay][sample-merged]") {
     const steps::Script s = steps::parse(bwcli::readFile((kReplay / "sample-merged.json").string()));
     const bwcli::replay::Outcome out = bwcli::replay::run(s, bwcli::replay::start(s, kReplay, kSamples));

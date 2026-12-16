@@ -29,8 +29,8 @@ public:
         if (!keepBg || !was)
             return c;
         if (stroke.options().pixelLayer) {
-            LayerPixels p = layerPixels(*was);
-            const std::uint8_t f = c.fg.paletteIndex();
+            LayerColours p = layerColours(*was);
+            const Color f = c.fg;
             if (cp == U'█')
                 p = {f, f};
             else if (cp == U'▀')

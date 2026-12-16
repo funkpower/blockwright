@@ -72,7 +72,7 @@ Rgb shownRgb(Color c);
 // empty for a cell that doesn't hold pixels.
 std::optional<HalfColours> halfColours(const Cell& cell, bool ice = true);
 // halfColours quantised to the palette, for the readers that work in the 16
-// colours (lint, compositing, pixel layers).
+// colours (lint, text styles, prefab).
 std::optional<HalfPair> halfBlocks(const Cell& cell, bool ice = true);
 // The cell that shows these two colours with iCE `ice`. With iCE off and
 // two bright colours that show differently (shownRgb) the top keeps its
@@ -118,8 +118,8 @@ std::optional<Color> pickColour(const Canvas& canvas, int x, int py, bool backgr
 // setting.
 class PixelPainter {
 public:
-    // `colour` lands in the cells as it is; on a pixel layer, which holds
-    // palette colours, as its nearest palette colour.
+    // `colour` lands in the cells as it is, on a pixel layer too
+    // (setLayerPixel).
     PixelPainter(const Canvas& canvas, Color colour, StrokeOptions options = {}, bool mirror = false);
 
     const Canvas& canvas() const { return canvas_; }

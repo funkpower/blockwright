@@ -381,9 +381,8 @@ void eyedropper(State& s, const Step& step, Outcome& out) {
     if (s.sampleMerged) {
         c = pickColour(cv, p.x, p.y, bg, s.p.ice);
     } else if (s.layer().props.kind == LayerKind::Pixels) {
-        const LayerPixels px = layerPixels(cell);
-        if (const std::optional<std::uint8_t> half = p.y % 2 ? px.bottom : px.top)
-            c = Color::indexed(*half);
+        const LayerColours px = layerColours(cell);
+        c = p.y % 2 ? px.bottom : px.top;
     } else if (!cell.transparent) {
         c = pickColour(cv, p.x, p.y, bg, s.p.ice);
     }

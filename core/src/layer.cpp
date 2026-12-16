@@ -239,56 +239,80 @@ bool layerPixelPaintable(const Layer& layer, int cx, int py) {
     return bool((py & 1) ? p.bottom : p.top);
 }
 
-LayerPixels layerPixels(const Cell& cell) {
+LayerColours layerColours(const Cell& cell) {
     if (cell.transparent) {
-        const std::uint8_t fg = cell.fg.paletteIndex();
         switch (cell.ch.codePointOr(kNoCodePoint)) {
-        case kUpperHalf: return {fg, std::nullopt};
-        case kLowerHalf: return {std::nullopt, fg};
+        case kUpperHalf: return {cell.fg, std::nullopt};
+        case kLowerHalf: return {std::nullopt, cell.fg};
         default: return {};
         }
     }
-    if (const auto pair = halfBlocks(cell, true))
+    if (const auto pair = halfColours(cell, true))
         return {pair->top, pair->bottom};
-    const std::uint8_t bg = cell.bg.paletteIndex();
-    return {bg, bg};
+    return {cell.bg, cell.bg};
 }
 
-Cell pixelLayerCell(LayerPixels p) {
+LayerPixels layerPixels(const Cell& cell) {
+    const LayerColours p = layerColours(cell);
+    const auto index = [](const std::optional<Color>& c) {
+        return c ? std::optional<std::uint8_t>(c->paletteIndex()) : std::nullopt;
+    };
+    return {index(p.top), index(p.bottom)};
+}
+
+Cell pixelLayerCell(LayerColours p) {
     if (p.top && p.bottom)
-        return halfBlockCell(HalfPair{std::uint8_t(*p.top & 15), std::uint8_t(*p.bottom & 15)}, true);
+        return halfBlockCell(HalfColours{*p.top, *p.bottom}, true);
     Cell c = transparentCell();
     if (p.top || p.bottom) {
         c.ch = p.top ? kUpperHalf : kLowerHalf;
-        c.fg = Color::indexed(p.top ? *p.top : *p.bottom);
+        c.fg = p.top ? *p.top : *p.bottom;
     }
     return c;
 }
 
-Cell setLayerPixel(const Cell& cell, bool bottom, std::optional<std::uint8_t> colour) {
-    LayerPixels p = layerPixels(cell);
-    (bottom ? p.bottom : p.top) = colour ? std::optional<std::uint8_t>(*colour & 15) : std::nullopt;
+namespace {
+
+std::optional<Color> indexedOrNone(std::optional<std::uint8_t> i) {
+    return i ? std::optional<Color>(Color::indexed(*i)) : std::nullopt;
+}
+
+} // namespace
+
+Cell pixelLayerCell(LayerPixels p) { return pixelLayerCell(LayerColours{indexedOrNone(p.top), indexedOrNone(p.bottom)}); }
+
+Cell setLayerPixel(const Cell& cell, bool bottom, std::optional<Color> colour) {
+    LayerColours p = layerColours(cell);
+    (bottom ? p.bottom : p.top) = colour;
     return pixelLayerCell(p);
 }
 
+Cell setLayerPixel(const Cell& cell, bool bottom, std::optional<std::uint8_t> colour) {
+    return setLayerPixel(cell, bottom, indexedOrNone(colour));
+}
+
+Cell setLayerPixel(const Cell& cell, bool bottom, std::nullopt_t) {
+    return setLayerPixel(cell, bottom, std::optional<Color>());
+}
+
 Cell halfPixelOver(const Cell& half, const Cell& under, bool pixelLayer, bool ice) {
-    const LayerPixels p = layerPixels(half);
+    const LayerColours p = layerColours(half);
     Cell out = under;
     // as PixelPainter::painted plots a pixel
     const bool layerCell = pixelLayer || under.transparent;
     if (p.top)
-        out = layerCell ? setLayerPixel(out, false, p.top) : setHalfBlock(out, false, Color::indexed(*p.top), ice);
+        out = layerCell ? setLayerPixel(out, false, p.top) : setHalfBlock(out, false, *p.top, ice);
     if (p.bottom)
-        out = layerCell ? setLayerPixel(out, true, p.bottom) : setHalfBlock(out, true, Color::indexed(*p.bottom), ice);
+        out = layerCell ? setLayerPixel(out, true, p.bottom) : setHalfBlock(out, true, *p.bottom, ice);
     return out;
 }
 
 Cell pixelCellOnCells(const Cell& cell, bool ice) {
-    if (const auto pair = halfBlocks(cell, true))
+    if (const auto pair = halfColours(cell, true))
         return halfBlockCell(*pair, ice);
     Cell c = cell;
-    if (!ice)
-        c.bg = Color::indexed(c.bg.paletteIndex() & 7);
+    if (!ice && brightColour(c.bg))
+        c.bg = darkColour(c.bg);
     return c;
 }
 
@@ -323,7 +347,7 @@ std::optional<CellEdit> fitLayerEdit(const Layer& layer, const CellEdit& canvasE
         if (pixels) {
             if (!c.after.transparent && !halfBlocks(c.after, true))
                 return std::nullopt;
-            c.after = pixelLayerCell(layerPixels(c.after));
+            c.after = pixelLayerCell(layerColours(c.after));
         } else if (c.after.transparent) {
             const LayerPixels half = layerPixels(c.after);
             if (half.top || half.bottom) {

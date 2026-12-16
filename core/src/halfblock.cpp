@@ -219,11 +219,10 @@ Cell PixelPainter::painted(int x, int y, std::uint8_t halves) const {
     const Cell& c = canvas_.at(x, y);
     if (options_.pixelLayer) {
         Cell out = c;
-        // a pixel layer holds palette colours
         if (halves & 1)
-            out = setLayerPixel(out, false, colour_.paletteIndex());
+            out = setLayerPixel(out, false, colour_);
         if (halves & 2)
-            out = setLayerPixel(out, true, colour_.paletteIndex());
+            out = setLayerPixel(out, true, colour_);
         return out;
     }
     if (halves == 3)
@@ -353,9 +352,9 @@ std::vector<std::pair<int, int>> floodPixels(const Canvas& canvas, int x, int py
         if (px < 0 || ppy < 0 || px >= w || ppy >= h || !area.pixelPaintable(px, ppy))
             return std::nullopt;
         if (options.pixelLayer) {
-            const LayerPixels p = layerPixels(canvas.at(px, cellRow(ppy)));
+            const LayerColours p = layerColours(canvas.at(px, cellRow(ppy)));
             const auto& half = bottomHalf(ppy) ? p.bottom : p.top;
-            return half ? std::optional<Rgb>(shownRgb(Color::indexed(*half))) : std::optional<Rgb>();
+            return half ? std::optional<Rgb>(shownRgb(*half)) : std::optional<Rgb>();
         }
         const auto pair = halfColours(canvas.at(px, cellRow(ppy)), options.ice);
         if (!pair)

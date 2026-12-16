@@ -14,11 +14,14 @@ namespace bw {
 
 namespace {
 
-// Perceived brightness of a palette colour, for ▒'s darker half.
-int luma(std::uint8_t i) {
-    const Rgb& c = kPalette[i & 15];
+// Perceived brightness of the colour shown, for ▒'s darker half.
+int luma(Color colour) {
+    const Rgb c = shownRgb(colour);
     return 299 * c.r + 587 * c.g + 114 * c.b;
 }
+
+// Whether two colours show the same (shownRgb).
+bool sameShown(Color a, Color b) { return shownRgb(a) == shownRgb(b); }
 
 bool composites(const Layer& l) {
     return l.props.visible && l.props.kind != LayerKind::Reference;
@@ -62,34 +65,30 @@ std::uint8_t over(Cell& acc, bool& text, const LayerProperties& props, const Cel
     // A pixel cell may be transparent and still hold one half (layer.h).
     if (text)
         return 0;
-    const LayerPixels p = layerPixels(lc);
+    const LayerColours p = layerColours(lc);
     if (p.top && p.bottom) {
-        acc = halfBlockCell(HalfPair{*p.top, *p.bottom}, ice);
+        acc = halfBlockCell(HalfColours{*p.top, *p.bottom}, ice);
         return kWroteBoth;
     }
     if (!p.top && !p.bottom)
         return 0;
-    HalfPair pair = halvesUnder(acc, ice);
+    HalfColours pair = halfColoursUnder(acc, ice);
     const bool bottom = !p.top;
-    const std::uint8_t colour = bottom ? *p.bottom : *p.top;
-    std::uint8_t& other = bottom ? pair.top : pair.bottom;
+    const Color colour = bottom ? *p.bottom : *p.top;
+    Color& other = bottom ? pair.top : pair.bottom;
     const Cell shown = iceCell(acc, ice);
     // With iCE off the foreground blinks: the half under was blinking if it
     // showed the foreground, and the blink showed if that differs from the
     // background.
-    const std::uint8_t shownFg = shown.fg.paletteIndex();
-    const bool blinking = (shown.attrs & attr::Blink) && other == shownFg && shownFg != shown.bg.paletteIndex();
-    const std::uint8_t under = other;
+    const bool blinking =
+        (shown.attrs & attr::Blink) && sameShown(other, shown.fg) && !sameShown(shown.fg, shown.bg);
+    const Color under = other;
     // iCE off fits one bright colour, and the pixel, on top, keeps its own:
     // the half under shows dark. Under a shade (or any cell not pixels) that
     // is its background, which iCE off always shows dark; under a pixel
     // cell, the half's dark counterpart.
-    if (!ice && colour >= 8 && other >= 8 && colour != other) {
-        if (halfBlocks(acc, ice))
-            other &= 7;
-        else
-            other = shown.bg.paletteIndex() & 7;
-    }
+    if (!ice && brightColour(colour) && brightColour(other) && !sameShown(colour, other))
+        other = darkColour(halfColours(acc, ice) ? other : shown.bg);
     (bottom ? pair.bottom : pair.top) = colour;
     acc = halfBlockCell(pair, ice);
     // The attributes the colours don't use stay (Blink with iCE off), but the
@@ -98,7 +97,7 @@ std::uint8_t over(Cell& acc, bool& text, const LayerProperties& props, const Cel
     // colour can be the background (dark, with iCE off).
     acc.attrs = shown.attrs & std::uint8_t(~attr::Blink);
     const char32_t underFg = bottom ? kUpperHalf : kLowerHalf;
-    if (blinking && other == under && colour != under && (ice || colour < 8)) {
+    if (blinking && other == under && !sameShown(colour, under) && (ice || !brightColour(colour))) {
         if (acc.ch != underFg) {
             acc.ch = underFg;
             std::swap(acc.fg, acc.bg);
@@ -345,18 +344,23 @@ void compositeInto(const LayerStack& stack, CellRect rect, Canvas& out, int ox, 
 
 } // namespace
 
-HalfPair halvesUnder(const Cell& below, bool ice) {
-    if (const auto pair = halfBlocks(below, ice))
+HalfColours halfColoursUnder(const Cell& below, bool ice) {
+    if (const auto pair = halfColours(below, ice))
         return *pair;
     const Cell shown = iceCell(below, ice);
-    const std::uint8_t fg = shown.fg.paletteIndex(), bg = shown.bg.paletteIndex();
+    const Color fg = shown.fg, bg = shown.bg;
     switch (shown.ch.codePointOr(kNoCodePoint)) {
     case kShadeLight: return {bg, bg};
     case kShadeDark: return {fg, fg};
     case kShadeMedium:
-        return luma(fg) < luma(bg) ? HalfPair{fg, bg} : HalfPair{bg, fg};
+        return luma(fg) < luma(bg) ? HalfColours{fg, bg} : HalfColours{bg, fg};
     default: return {bg, bg};
     }
+}
+
+HalfPair halvesUnder(const Cell& below, bool ice) {
+    const HalfColours c = halfColoursUnder(below, ice);
+    return HalfPair{c.top.paletteIndex(), c.bottom.paletteIndex()};
 }
 
 void recomposite(const LayerStack& stack, Canvas& out, CellRect rect, const CompositeOptions& options) {

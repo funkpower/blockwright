@@ -667,9 +667,8 @@ std::optional<Color> pickLayerColour(const Document& doc, int x, int py, bool ba
         return std::nullopt;
     const Cell& cell = cv.at(x, py / 2);
     if (layer->props.kind == LayerKind::Pixels) {
-        const LayerPixels p = layerPixels(cell);
-        const std::optional<std::uint8_t> half = py % 2 ? p.bottom : p.top;
-        return half ? std::optional<Color>(Color::indexed(*half)) : std::nullopt;
+        const LayerColours p = layerColours(cell);
+        return py % 2 ? p.bottom : p.top;
     }
     if (cell.transparent)
         return std::nullopt;

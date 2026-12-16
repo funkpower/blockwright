@@ -202,6 +202,14 @@ bool layerPixelPaintable(const Layer& layer, int cx, int py);
 // ---- pixel layers ----------------------------------------------------------
 
 // A pixel layer cell's two pixels, top and bottom; empty is transparent.
+// A pixel holds a Color as a cell does: a palette colour or an RGB one (an
+// mIRC colour 16-98 under IRC, any 24-bit colour under Micron), kept as it
+// is, as on a cells layer (halfColours).
+struct LayerColours {
+    std::optional<Color> top, bottom;
+    bool operator==(const LayerColours&) const = default;
+};
+// LayerColours quantised to the palette, for the readers that work in the 16.
 struct LayerPixels {
     std::optional<std::uint8_t> top, bottom;  // palette colours
     bool operator==(const LayerPixels&) const = default;
@@ -209,12 +217,18 @@ struct LayerPixels {
 // The pixels a pixel layer's cell holds (see above). An opaque cell that
 // isn't a pixel cell reads as its background in both halves, as halfblock.height
 // reads it.
+LayerColours layerColours(const Cell& cell);
+// layerColours quantised to the palette (Color::paletteIndex).
 LayerPixels layerPixels(const Cell& cell);
-// The cell a pixel layer stores for these pixels.
+// The cell a pixel layer stores for these pixels, written with iCE on
+// (halfBlockCell).
+Cell pixelLayerCell(LayerColours pixels);
 Cell pixelLayerCell(LayerPixels pixels);
 // The cell with one half set to `colour`, or made transparent when it is
-// empty; the other half is kept.
+// empty; the other half is kept as it is.
+Cell setLayerPixel(const Cell& cell, bool bottom, std::optional<Color> colour);
 Cell setLayerPixel(const Cell& cell, bool bottom, std::optional<std::uint8_t> colour);
+Cell setLayerPixel(const Cell& cell, bool bottom, std::nullopt_t);
 // A half pixel (`half`: a transparent cell holding one, as a copy of a pixel
 // layer holds it) plotted over `under` as the half-block tools plot that
 // pixel there. On a pixel layer (`pixelLayer`) it is setLayerPixel, the
