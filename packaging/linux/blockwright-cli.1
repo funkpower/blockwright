@@ -284,13 +284,15 @@ when it is set (see ENVIRONMENT).
 .B "blockwright-cli replay \-\-help"
 gives the steps file's format.
 .TP
-.BI "mcp \-\-file " piece
-Let an AI agent see and edit
-.IR piece ,
-a project or an .ans, over the Model Context Protocol on standard input and
-output. An MCP client starts it. The piece is read at the start and written
-only when the agent saves, back to the same file; no other file is opened, and
-no generator is run.
+.BI "mcp [\-\-file " piece ]
+Let an AI agent see and edit the piece open in the running editor, over the
+Model Context Protocol on standard input and output. An MCP client starts it.
+The editor takes agents only after Edit > Allow AI Agents to Connect is turned
+on. With
+.B \-\-file
+the piece is a project or an .ans and no window is needed: it is read at the
+start and written only when the agent saves, back to the same file. No other
+file is opened, and no generator is run.
 .B "blockwright-cli mcp \-\-help"
 lists the tools.
 .SH OPTIONS

@@ -45,6 +45,8 @@ QByteArray answer(const QByteArray& message, const Server& server) {
     const QJsonObject params = o["params"].toObject();
     const auto result = [&](const QJsonObject& r) { return line({{"jsonrpc", "2.0"}, {"id", id}, {"result", r}}); };
     if (method == "initialize") {
+        if (server.client)
+            server.client(params["clientInfo"].toObject()["name"].toString());
         QString version = QString::fromLatin1(kVersions[0]);
         for (const char* v : kVersions)
             if (params["protocolVersion"].toString() == QLatin1String(v))

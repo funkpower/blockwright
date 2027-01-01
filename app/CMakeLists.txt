@@ -208,6 +208,11 @@ target_include_directories(blockwright_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${
 # blockwright_cli_io for the replay --screenshot shares with blockwright-cli (#295)
 target_link_libraries(blockwright_app PUBLIC blockwright::core blockwright::render blockwright_cli_io
                       Qt6::Widgets Qt6::Concurrent Qt6::Svg)
+if(TARGET blockwright_mcp)
+  target_sources(blockwright_app PRIVATE agent_link.cpp agent_link.h main_window_agent.cpp)
+  target_link_libraries(blockwright_app PUBLIC blockwright_mcp)
+  target_compile_definitions(blockwright_app PUBLIC BW_MCP)
+endif()
 target_compile_options(blockwright_app PRIVATE
   $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic>)
 

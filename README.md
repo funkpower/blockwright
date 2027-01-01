@@ -363,6 +363,7 @@ composite) without a display:
 | `import-scene <scene.py> <out>` | make a project from a Python scene, a generator layer per scene layer |
 | `prefab <kind>` | draw a built-in smart prefab (`sky`, `stars`, `sun-moon`, `mountains`, `tree-line`, `ground`, `water`, `smoke`, `fire`, `figures`) from a generator layer's input on stdin as a .ans on stdout; `--list` names the kinds, `prefab <kind> --spec` prints its generator.json |
 | `replay <steps.json> -o <dir>` | apply a steps file through the editor's tools and write the canvas after each step |
+| `mcp [--file <project\|in.ans>]` | let an AI agent see and edit the piece open in the editor, or the file, over MCP |
 
 `blockwright-cli --help` gives every option and `replay --help` the steps
 format. Exit status: 0 ok, 1 bad input, a failure or a refused lossy write, 2 usage,
@@ -375,7 +376,7 @@ opening a window.
 ## Building
 
 Needs CMake 3.24 or later, Ninja, Qt 6.7 or later (Core, Gui, Widgets,
-Concurrent, Svg), libzip and zstd. Catch2 3 is downloaded for the tests when
+Concurrent, Svg, Network), libzip and zstd. Catch2 3 is downloaded for the tests when
 it isn't installed (`-DBW_FETCH_CATCH2=OFF` to use only an installed one).
 
 ```sh

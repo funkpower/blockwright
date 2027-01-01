@@ -1,4 +1,8 @@
 #include "main_window.h"
+
+#ifdef BW_MCP
+#include "agent_link.h"
+#endif
 #include "shown_palette.h"
 
 #include "branding.h"
@@ -579,6 +583,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     statusBar()->addPermanentWidget(encodingLabel_);
     status_ = new QLabel;
     statusBar()->addPermanentWidget(status_);
+#ifdef BW_MCP
+    agentLabel_ = new QLabel;
+    agentLabel_->setObjectName(QStringLiteral("agentLabel"));
+    agentLabel_->setTextFormat(Qt::PlainText);
+    agentLabel_->hide();
+    statusBar()->addPermanentWidget(agentLabel_);
+#endif
 
     connect(&doc_, &Document::cellsChanged, this, [this](const QRegion& changed) {
         // and each one's neighbours: a cell draws half of a wide glyph by
@@ -661,6 +672,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     createGenerators();
     createReferenceActions();
     createRecovery();
+#ifdef BW_MCP
+    createAgentLink();
+#endif
     applyShortcutSettings(this);
     // The glyph-set line's tooltip names the sets' keys.
     for (const char* name : {"previousGlyphSet", "nextGlyphSet", "defaultGlyphSet"})
@@ -691,6 +705,9 @@ MainWindow::~MainWindow() {
     // no drag, so it doesn't touch the document either. A focused dock
     // editor would write its edit into the document when the base class
     // hides the window, after doc_ is gone (#241), so it writes it first.
+#ifdef BW_MCP
+    delete agentLink_;  // no agent's call reaches a document that is going
+#endif
     commitFocusedEdit();
     view_->cancelDrag();
     doc_.blockSignals(true);
@@ -780,6 +797,12 @@ void MainWindow::createActions() {
     a->setObjectName(QStringLiteral("preferences"));
     a->setStatusTip(tr("Set the fonts folder, the target new documents get, and the actions' keys"));
     a->setMenuRole(QAction::PreferencesRole);
+#ifdef BW_MCP
+    allowAgents_ = edit->addAction(tr("Allow AI A&gents to Connect"));
+    allowAgents_->setObjectName(QStringLiteral("allowAgents"));
+    allowAgents_->setCheckable(true);
+    allowAgents_->setStatusTip(tr("Let an AI agent run by you on this computer see and edit the open piece (blockwright-cli mcp)"));
+#endif
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
     a = view->addAction(tr("Zoom &In"), this, &MainWindow::zoomIn);

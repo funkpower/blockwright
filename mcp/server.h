@@ -17,6 +17,8 @@ using Caller = std::function<QJsonObject(const QString& tool, const QJsonObject&
 struct Server {
     QString version;  // the program's
     Caller call;
+    // Told the agent's name from its initialize, if it gives one.
+    std::function<void(const QString& agent)> client = {};
 };
 
 // The answer to one message; empty for a notification.

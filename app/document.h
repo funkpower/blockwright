@@ -301,6 +301,15 @@ public:
     // now. False, with the reason in `error`, when nothing is selected or
     // canvasSizeProblem refuses the size; true and nothing pushed when the
     // selection is the whole canvas.
+    // An agent's edit (PLAN §9): the layers, canvas size, format, palette and
+    // target made `after`'s as one undo step called `text`. The fonts, files,
+    // notes, IRC budget and light stay the document's. `selection` is the
+    // view's now and `selectionAfter` the one the step leaves. `step`, not 0,
+    // is the step's number, which contentStep() gives while it is the newest.
+    void replaceContent(project::Project after, LayerId active, const Selection& selection,
+                        const Selection& selectionAfter, Cursor cursor, const QString& text, std::uint64_t step);
+    std::uint64_t contentStep() const;
+
     bool cropToSelection(const Selection& selection, Cursor cursor, QString* error = nullptr);
 
     // Trim (PLAN §5, bw::trimBounds): the canvas cut to the smallest
@@ -708,6 +717,7 @@ private:
     friend class IrcColoursCommand;
     friend class FormatCommand;
     friend class CanvasSizeCommand;
+    friend class ContentCommand;
     friend class PaletteCommand;
 
     void setModified(bool on);
@@ -748,6 +758,21 @@ private:
                         const Selection& after, Cursor cursor, QString* error);
     // A Canvas Size step's stack (or the one before it), the active layer
     // kept, then the selection and cursor the view is to show.
+    // One side of a ContentCommand: the stack's order, and the layers the
+    // other side doesn't have as they are here.
+    struct Content {
+        int width = 0, height = 0;
+        std::vector<LayerId> order;
+        std::map<LayerId, Layer> layers;
+        LayerId active = 0;
+        DocumentFormat format;
+        std::optional<Palette> palette;
+        Target target = Target::Ansi;
+        IrcColours ircColours = IrcColours::Mirc99;
+        Selection selection;
+        Cursor cursor;
+    };
+    void applyContent(const Content& content);
     void applyCanvasSize(LayerStack stack, const Selection& selection, Cursor cursor);
     // The layer edit (Layer::cells coordinates) applied to layer `id`
     // forwards or backwards: the layer, the composite and layerCanvas()

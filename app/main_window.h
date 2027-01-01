@@ -152,6 +152,7 @@ QString rejectedGlyphsMessage(const QString& text, Target target = Target::Ansi,
 QString saveWarning(const AnsiOutput& out, bool project = false, ArtFormat format = ArtFormat::Ansi);
 
 class SelectTool;
+class AgentLink;
 class GlyphBar;
 class HelpWindow;
 class IrcViewDock;
@@ -696,6 +697,16 @@ private:
     // the shipped CLI; otherwise asks about the PATH program.
     bool askToRunBundledPrefab(const QString& question, const generator::Spec& spec);
 
+#ifdef BW_MCP
+    // Agents (main_window_agent.cpp): the live link for an AI agent, off
+    // until Edit > Allow AI Agents to Connect.
+    void createAgentLink();
+    void setAgentsAllowed(bool on);
+    void showAgents();
+    QString agentEditProblem() const;
+    QString agentSave();
+#endif
+
     // renderer_ points into doc_'s canvas, so it is declared after it and
     // destroyed first; the child widgets that point to either are destroyed
     // after both (~MainWindow).
@@ -747,6 +758,11 @@ private:
     QLabel* glyphSetLabel_ = nullptr;
     QLabel* encodingLabel_ = nullptr;
     QLabel* targetLabel_ = nullptr;
+#ifdef BW_MCP
+    QLabel* agentLabel_ = nullptr;
+    QAction* allowAgents_ = nullptr;
+    AgentLink* agentLink_ = nullptr;
+#endif
     QAction* ansiTargetAction_ = nullptr;
     QAction* ircTargetAction_ = nullptr;
     QAction* micronTargetAction_ = nullptr;

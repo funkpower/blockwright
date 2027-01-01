@@ -37,7 +37,7 @@
 //   blockwright-cli prefab --list | prefab <kind> --spec | prefab <kind> < input.json > out.ans
 //   blockwright-cli replay [--project] [--render [--scale N] [--font-width 8|9]] [--allow-lossy]
 //                          [--output-encoding cp437|utf-8] [--user-library <dir>] <steps.json> -o <dir>
-//   blockwright-cli mcp --file <project|in.ans>
+//   blockwright-cli mcp [--file <project|in.ans>]
 //
 // info, convert, render, export, shade, remap, lint, pack and unpack take
 // --encoding auto|cp437|utf-8: what an .ans input's text is read as (PLAN §8).
@@ -107,6 +107,7 @@
 #include "sent.h"
 #ifdef BW_MCP
 #include "file_piece.h"
+#include "link.h"
 #include "server.h"
 #include "tools.h"
 #endif
@@ -1207,11 +1208,15 @@ int render(const std::string& in, const std::string& out, const bw::RenderOption
 #ifdef BW_MCP
 // mcp --help: the tools as tools/list gives them.
 std::string mcpHelp() {
-    std::string s = "usage: blockwright-cli mcp --file <project|piece.ans>\n\n"
+    std::string s = "usage: blockwright-cli mcp [--file <project|piece.ans>]\n\n"
                     "Serves MCP (the Model Context Protocol) on standard input and output, so an\n"
-                    "AI agent can see and edit one piece. An MCP client starts it. The piece is\n"
-                    "the file named, read at the start and written only by the save tool, back to\n"
-                    "the same file. No tool opens another file, or makes or runs a generator.\n\n"
+                    "AI agent can see and edit one piece. An MCP client starts it.\n\n"
+                    "The piece is the one open in the running editor, once the person has turned\n"
+                    "on Edit > Allow AI Agents to Connect there; each edit is one undo step in\n"
+                    "the window. The two meet on a socket only the same user can open.\n\n"
+                    "With --file the piece is the file named and no window is needed: it is read\n"
+                    "at the start and written only by the save tool, back to the same file.\n\n"
+                    "No tool opens another file, or makes or runs a generator.\n\n"
                     "Tools:\n";
     for (const QJsonValue& v : bwmcp::toolList()) {
         s += "\n  " + v["name"].toString().toStdString() + "\n";
@@ -1228,23 +1233,28 @@ std::string mcpHelp() {
     return s + "\nreplay --help gives the steps apply_steps takes.\n";
 }
 
-// mcp --file: answers on standard input and output until the input ends.
+// mcp: answers on standard input and output until the input ends.
 // Nothing but protocol messages goes to standard output.
-int mcp(const std::string& file) {
-    std::vector<std::string> notes;
-    bwmcp::FilePiece piece(file, &notes);
-    for (const std::string& n : notes)
-        std::cerr << "blockwright-cli: note: " << n << "\n";
+int mcp(const std::optional<std::string>& file) {
+    std::optional<bwmcp::FilePiece> piece;
+    if (file) {
+        std::vector<std::string> notes;
+        piece.emplace(*file, &notes);
+        for (const std::string& n : notes)
+            std::cerr << "blockwright-cli: note: " << n << "\n";
+    }
+    bwmcp::LinkClient editor;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     bwmcp::serve(std::cin, std::cout,
                  {QStringLiteral(BLOCKWRIGHT_VERSION), [&](const QString& tool, const QJsonObject& arguments) {
-                      return bwmcp::callTool(piece, tool, arguments);
-                  }});
-    if (piece.modified())
-        std::cerr << "blockwright-cli: note: " << file << ": closed with changes that weren't saved\n";
+                      return piece ? bwmcp::callTool(*piece, tool, arguments) : editor.call(tool, arguments);
+                  },
+                  [&](const QString& agent) { editor.setName(agent); }});
+    if (piece && piece->modified())
+        std::cerr << "blockwright-cli: note: " << *file << ": closed with changes that weren't saved\n";
     return kOk;
 }
 #endif
@@ -2015,10 +2025,10 @@ int main(int argc, char** argv) {
         "                       tools and write the canvas after each step as\n"
         "                       NN-<name>.ans (and .bwp with --project, .png with\n"
         "                       --render); replay --help gives the format\n"
-        "  mcp --file <project|in.ans>\n"
-        "                       let an AI agent see and edit the piece over MCP on\n"
-        "                       standard input and output; mcp --help lists the\n"
-        "                       tools\n\n"
+        "  mcp [--file <project|in.ans>]\n"
+        "                       let an AI agent see and edit the piece open in the\n"
+        "                       editor, or the file, over MCP on standard input and\n"
+        "                       output; mcp --help lists the tools\n\n"
         "Every command that reads an .ans, but not the library commands (library\n"
         "add takes .ans stamps and .prefab.json files; convert any other input\n"
         "to .ans first), also reads an XBIN (.xb) or BIN (.bin),\n"
@@ -2313,7 +2323,7 @@ int main(int argc, char** argv) {
     parser.addOption(userLibraryOpt);
 #ifdef BW_MCP
     const QCommandLineOption fileOpt(QStringLiteral("file"),
-                                     QStringLiteral("mcp: the project or .ans an agent sees and edits"),
+                                     QStringLiteral("mcp: the project or .ans an agent sees and edits, rather than the editor's open piece"),
                                      QStringLiteral("piece"));
     parser.addOption(fileOpt);
 #endif
@@ -2349,7 +2359,7 @@ int main(int argc, char** argv) {
                   << "       | replay [--project] [--render [--scale N] [--font-width 8|9]] [--allow-lossy]\n"
                   << "         [--user-library <dir>] <steps.json> -o <dir>   (replay --help gives the steps format)\n"
 #ifdef BW_MCP
-                  << "       | mcp --file <project|in.ans>   (mcp --help lists the tools)\n"
+                  << "       | mcp [--file <project|in.ans>]   (mcp --help lists the tools)\n"
 #endif
                   << "       | --version\n"
                   << "       info, convert, render, export, shade, remap, lint, pack and unpack take --encoding auto|cp437|utf-8\n"
@@ -2826,9 +2836,9 @@ int main(int argc, char** argv) {
         }
 #ifdef BW_MCP
         if (cmd == QLatin1String("mcp")) {
-            if (args.size() != 1 || !parser.isSet(fileOpt))
-                return usage("mcp takes --file <piece>, the project or .ans an agent sees and edits");
-            return mcp(parser.value(fileOpt).toStdString());
+            if (args.size() != 1)
+                return usage("mcp takes no arguments but --file <piece>");
+            return mcp(parser.isSet(fileOpt) ? std::optional(parser.value(fileOpt).toStdString()) : std::nullopt);
         }
 #endif
         if (cmd == QLatin1String("replay")) {

@@ -198,6 +198,8 @@ public:
     // The selected cells, clipped to the canvas; empty for none. It stays
     // across tool switches and is cleared by a new canvas.
     const Selection& selection() const { return selection_; }
+    // Whether the pointer is drawing or moving something.
+    bool inDrag() const { return dragging(); }
     void setSelection(const Selection& selection);
     // Draws the outline of cells `r` as the selection's (dashed) or a
     // floating selection's (dotted) marquee.

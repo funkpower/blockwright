@@ -56,6 +56,9 @@ include(CTest)
 option(BW_FETCH_CATCH2 "Download Catch2 when no installed Catch2 3 is found" ON)
 
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Widgets Concurrent Svg)
+if(NOT EMSCRIPTEN)
+  find_package(Qt6 6.7 REQUIRED COMPONENTS Network)
+endif()
 # Older Qt releases (6.8.3 among them) link the AGL framework, which the
 # macOS 26 SDK no longer has; Qt uses nothing in it.
 if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)

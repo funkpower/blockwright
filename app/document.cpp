@@ -476,6 +476,30 @@ private:
     Cursor cursorBefore_, cursorAfter_;
 };
 
+// An agent's edit: the two sides' differing layers, whole.
+class ContentCommand : public UndoStep {
+public:
+    ContentCommand(const QString& text, Document* doc, Document::Content before, Document::Content after,
+                   std::uint64_t step)
+        : UndoStep(text), doc_(doc), before_(std::move(before)), after_(std::move(after)), step_(step) {}
+
+    void redo() override { doc_->applyContent(after_); }
+    void undo() override { doc_->applyContent(before_); }
+    std::int64_t bytes() const override {
+        std::int64_t n = 0;
+        for (const Document::Content* c : {&before_, &after_})
+            for (const auto& [id, l] : c->layers)
+                n += layerBytes(l);
+        return n;
+    }
+    std::uint64_t step() const { return step_; }
+
+private:
+    Document* doc_;
+    Document::Content before_, after_;
+    std::uint64_t step_;
+};
+
 Document::Document(QObject* parent) : QObject(parent), doc_(blank()) {
     resetLayers(LayerStack::fromCanvas(doc_.canvas));
     connect(&undo_, &UndoStack::cleanChanged, this, [this](bool clean) { setModified(!clean); });
@@ -990,6 +1014,95 @@ bool Document::resizeCanvasBy(const QString& text, int width, int height, CellSh
     undo_.push(new CanvasSizeCommand(text, this, stack_, width, height, shift, canvasCellWidth(doc_.sauce), selection,
                                      after, cursor, to));
     return true;
+}
+
+void Document::replaceContent(project::Project after, LayerId active, const Selection& selection,
+                              const Selection& selectionAfter, Cursor cursor, const QString& text,
+                              std::uint64_t step) {
+    emit layersAboutToChange();
+    emit commandAboutToPush();
+    const auto side = [](const LayerStack& stack, const LayerStack& other) {
+        Content c;
+        c.width = stack.width();
+        c.height = stack.height();
+        for (const Layer& l : stack.layers()) {
+            c.order.push_back(l.props.id);
+            const Layer* o = other.find(l.props.id);
+            // the marks a cell carries count too (identical)
+            const bool same = o && o->props == l.props && o->width() == l.width() && o->height() == l.height() && [&] {
+                for (int y = 0; y < l.height(); ++y)
+                    for (int x = 0; x < l.width(); ++x)
+                        if (!identical(l.cells.at(x, y), o->cells.at(x, y)))
+                            return false;
+                return true;
+            }();
+            if (!same)
+                c.layers.emplace(l.props.id, l);
+        }
+        return c;
+    };
+    Content was = side(stack_, after.layers), now = side(after.layers, stack_);
+    was.active = active_;
+    was.format = format();
+    was.palette = doc_.palette;
+    was.target = extras_.target;
+    was.ircColours = extras_.ircColours;
+    was.selection = selection;
+    was.cursor = cursor;
+    now.active = active;
+    now.format = {after.sauce, after.ice};
+    now.palette = after.palette;
+    now.target = after.target;
+    now.ircColours = after.ircColours;
+    now.selection = selectionAfter;
+    now.cursor = {std::clamp(cursor.x, 0, now.width - 1), std::clamp(cursor.y, 0, now.height - 1),
+                  cursor.pastEnd && now.width == was.width && cursor.y < now.height};
+    stack_.reserveIds(after.layers.nextId());
+    undo_.push(new ContentCommand(text, this, std::move(was), std::move(now), step));
+}
+
+std::uint64_t Document::contentStep() const {
+    const auto* c = undo_.index() > 0 ? dynamic_cast<const ContentCommand*>(undo_.command(undo_.index() - 1)) : nullptr;
+    return c ? c->step() : 0;
+}
+
+void Document::applyContent(const Content& content) {
+    LayerStack stack(content.width, content.height);
+    for (const LayerId id : content.order) {
+        const auto changed = content.layers.find(id);
+        stack.add(changed != content.layers.end() ? changed->second : *stack_.find(id));
+    }
+    stack.reserveIds(stack_.nextId());
+    const bool resized = content.width != stack_.width() || content.height != stack_.height();
+    const bool activated = content.active != active_;
+    const bool formatted = !(content.format == format());
+    const bool recoloured = content.palette != doc_.palette;
+    const bool retargeted = content.target != extras_.target || content.ircColours != extras_.ircColours;
+    stack_ = std::move(stack);
+    active_ = content.active;
+    doc_.sauce = content.format.sauce;
+    doc_.ice = content.format.ice;
+    doc_.palette = content.palette;
+    extras_.target = content.target;
+    extras_.ircColours = content.ircColours;
+    doc_.canvas = composite(stack_, compositeOptions());
+    refreshLayerCanvas();
+    if (resized)
+        emit canvasResized();
+    emit layersChanged();
+    if (activated)
+        emit activeLayerChanged(active_);
+    if (formatted)
+        emit formatChanged();
+    if (recoloured)
+        emit paletteChanged();
+    if (retargeted)
+        emit targetChanged();
+    emit cellsChanged(QRegion(0, 0, stack_.width(), stack_.height()));
+    if (resized) {
+        emit selectionRequested(content.selection);
+        emit cursorRequested(content.cursor);
+    }
 }
 
 void Document::applyCanvasSize(LayerStack stack, const Selection& selection, Cursor cursor) {
