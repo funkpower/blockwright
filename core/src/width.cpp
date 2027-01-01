@@ -54,8 +54,7 @@ static_assert(joinsSortedAndDisjoint());
 
 // Box drawing, block elements and the geometric shapes before U+25FD, the
 // glyphs ANSI art is mostly made of: one column each, looked up without the
-// search. No run of the table may touch the range (a test checks each code
-// point there too), so the fast path can never give another width than the
+// search. No run of the table may touch the range, so the fast path can never give another width than the
 // table does.
 constexpr char32_t kNarrowFirst = 0x2500, kNarrowLast = 0x25FC;
 

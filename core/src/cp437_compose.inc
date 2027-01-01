@@ -1,9 +1,7 @@
 // The clusters of a base and one mark whose NFC form is one CP437 glyph,
 // sorted by base then mark: {base, mark, CP437 byte}. Generated from
-// Unicode's canonical decompositions as Qt 6.12 normalizes them, by the
-// test "the NFC composition table is every two-code-point cluster Qt
-// composes to a CP437 glyph" (tests/test_wide_writers.cpp), which
-// recomputes it and prints the table on a difference. Unicode's
+// Unicode's canonical decompositions as Qt 6.12 normalizes them: every
+// two-code-point cluster Qt composes to a CP437 glyph. Unicode's
 // normalization stability policy freezes what an assigned pair composes to,
 // so a newer Unicode adds no row here; the table is fixed so the writers'
 // output doesn't depend on the build's Qt (PLAN §16, Writing).

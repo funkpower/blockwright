@@ -92,7 +92,7 @@ if(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
       file(COPY ${bw_fonts} DESTINATION ${PROJECT_BINARY_DIR}/wine-fonts)
       set(bw_fontdir "export QT_QPA_FONTDIR=\"\${QT_QPA_FONTDIR-Z:${PROJECT_BINARY_DIR}/wine-fonts}\"")
     else()
-      message(WARNING "No sans fonts found for the tests under wine; set BW_WINE_FONTS. Layout tests will fail.")
+      message(WARNING "No sans fonts found for the tests under wine; set BW_WINE_FONTS. Tests that draw text may fail.")
     endif()
     file(CONFIGURE OUTPUT ${PROJECT_BINARY_DIR}/wine-run CONTENT [[#!/bin/sh
 # Runs one of this build's Windows programs under wine.

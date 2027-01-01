@@ -27,9 +27,8 @@ ARG QT_VERSION
 
 # The same packages as arch.Dockerfile, but Arch's Qt is installed only for its
 # dependencies (the libraries Qt's own build loads) and then removed, so CMake
-# and the tests can find no Qt but /opt/qt's. qt6-webengine's place is taken by
-# the qtpdf module, which brings the PDF image plugin the reference-layer tests
-# refuse.
+# and the tests can find no Qt but /opt/qt's. No test uses the qtpdf module any
+# more: leave it out of the next image.
 RUN pacman -Syu --noconfirm --needed \
       cmake ninja git qt6-base qt6-svg libzip zstd nss \
       xorg-server-xvfb xorg-xauth libxcb noto-fonts \

@@ -246,7 +246,7 @@ std::unique_ptr<PixelFace> bitmapFace(std::string name, std::span<const std::uin
         masks[ch - PixelFace::kFirst] = std::move(m);
     }
     // Screened with screenConfusables: neither IBM font has a confusable
-    // pair in kConfusableSets (test_face.cpp checks this).
+    // pair in kConfusableSets.
     return std::make_unique<PixelFace>(std::move(name), rows, 0, std::move(masks), std::vector<ConfusablePair>{});
 }
 
@@ -373,7 +373,7 @@ std::unique_ptr<PixelFace> makeMini() {
                 m.set(static_cast<int>(x), static_cast<int>(y), rows[y][x] == '#');
         masks[static_cast<char32_t>(ch) - PixelFace::kFirst] = std::move(m);
     }
-    // Screened with screenConfusables (test_face.cpp checks this list).
+    // This list is what screenConfusables finds.
     return std::make_unique<PixelFace>("mini", 8, 1, std::move(masks),
                                        std::vector<ConfusablePair>{{U'S', U'5'}, {U'O', U'0'}, {U'Z', U'2'}, {U'K', U'H'}});
 }

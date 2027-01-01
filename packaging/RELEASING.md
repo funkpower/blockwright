@@ -58,8 +58,7 @@ On the dev machine, with Catch2 3 installed (or its prefix in
 scripts/release --help-bundle ~/.cache/dw/bw-help-<version> --check ~/.cache/dw/bw-release-check <version>
 ```
 
-The tarball carries the bundle as `help/`; the check's build installs it and
-its `help_bundle_check` test checks it.
+The tarball carries the bundle as `help/`; the check's build installs it.
 
 It packages the tag `v<version>` (`git archive`, tracked files only), then
 unpacks the tarball, builds it with `BW_FETCH_CATCH2=OFF` and runs its tests

@@ -73,7 +73,7 @@ QList<QKeySequence> standardKeys(QAction* a, QKeySequence::StandardKey key) {
     a->setProperty(kStandardKeyProperty, int(key));
     if (!linuxStandardKeys)
         return QKeySequence::keyBindings(key);
-    // Qt's X11 table for the keys the window uses; a test holds it to Qt's.
+    // Qt's X11 table for the keys the window uses.
     // Kept here rather than read from Qt: the scheme's table is reachable only
     // through QPlatformTheme, private API the app doesn't link. Qt 6.10 added
     // the dedicated keys (New, Open, Save, Undo, Redo, Exit), so they are

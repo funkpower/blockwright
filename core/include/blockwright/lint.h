@@ -187,7 +187,7 @@ LadderReport checkLadder(const Canvas& canvas, const Ramp& ramp, std::optional<B
 //
 // What a change adds is what a brush's guard refuses, judged on the whole
 // canvas, the one-glyph and noise findings included when options.whole is
-// on (a test checks it against linting both whole canvases):
+// on:
 //  - a wide rung, unless the held canvas had one the same way (across or
 //    down), on the same row or column, of the same rung, whose run shares a
 //    cell with its run. Narrowed or widened at either end (6 cells wide to

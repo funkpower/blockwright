@@ -61,10 +61,7 @@ already take `share/blockwright/`), the FreeBSD port (`PORTDATA` lists
 `--help-bundle DIR` (the Flatpak copies it into its exported tree as `help/`)
 or `--no-help-bundle`; without either and without a `help/` in the tree they
 stop. `blockwright-git` builds `main`, which has no bundle, so its Help opens
-the website. `ctest` always runs `help_bundle_check`, on the bundle a build installs, or
-without one (CI) on the stand-in in `tests/data/help-bundle`:
-`helpdocs::check` on the bundle (the three Help pages, every tool's section,
-every link and picture) and the three pages opened in the help window.
+the website.
 
 ### Building without network
 
@@ -75,8 +72,7 @@ Distribution builders have no network. Configure with
   (the default, ON, downloads a pinned Catch2 when none is installed);
 - or `-DBUILD_TESTING=OFF`: no tests, and no Catch2 needed.
 
-Nothing else is downloaded at build time. The `catch2_offline` test checks
-both switches.
+Nothing else is downloaded at build time.
 
 ### Desktop files
 
@@ -97,8 +93,8 @@ The icons are rendered from the art in `branding/` by `branding/render`
 `packaging/macos/icon-1024.png` and `packaging/windows/blockwright.ico`.
 Redraw the art and rerun it rather than editing the PNGs.
 
-`linux_desktop` installs a build and checks these files, with
-`desktop-file-validate` and `appstreamcli validate` where they are installed.
+Check a changed desktop file or AppStream file with `desktop-file-validate`
+and `appstreamcli validate`.
 
 ### Arch Linux (AUR)
 
@@ -106,7 +102,7 @@ Redraw the art and rerun it rather than editing the PNGs.
 `packaging/aur/blockwright-git/` the newest commit of `main`, each with its
 `.SRCINFO`. Both build with `BW_FETCH_CATCH2=OFF` against Arch's `catch2` and
 run the tests in `check()` with `QT_QPA_PLATFORM=offscreen`; `noto-fonts` is
-a check dependency because the layout tests measure text and a clean chroot has
+a check dependency because the tests draw text and a clean chroot has
 no font. `package()` copies the notices and the font's and icons' licences into
 `/usr/share/licenses/<pkgname>/` rather than linking them into
 `/usr/share/doc/`, which pacman's `NoExtract` may drop. The release
@@ -133,9 +129,7 @@ lintian -I --pedantic ../blockwright_<version>-1_*.changes
 ```
 
 `dh_auto_test` runs the tests with `QT_QPA_PLATFORM=offscreen` against the
-packaged Catch2 3 (`BW_FETCH_CATCH2=OFF`). The layout tests measure the docks
-in the Noto Sans in `third_party/noto-sans`, registered under a family name of its
-own, so a Noto Sans the build root has installed can't take its place. The build
+packaged Catch2 3 (`BW_FETCH_CATCH2=OFF`). The build
 profile `nocheck` (`DEB_BUILD_PROFILES=nocheck DEB_BUILD_OPTIONS=nocheck`, and
 `apt-get build-dep -o APT::Build-Profiles=nocheck ./`) builds without the
 tests and without Catch2.
@@ -164,8 +158,7 @@ own Qt.
 | Ubuntu 24.04 | 6.4.2 | 3.4 | not packaged natively; use the AppImage |
 
 Catch2 before 3.8 reads its test list as a CMake list, which an unmatched `[`
-in a test name corrupts; the `catch_names` test keeps every name's brackets
-matched.
+in a test name corrupts: keep every name's brackets matched.
 
 ### Fedora
 
@@ -272,7 +265,7 @@ offscreen and, under a headless weston (hence `weston` above), on Wayland,
 checks with `ldd` that nothing in it loads Qt or Qt's libraries from the
 system, and checks that every bundled library has its notice; with
 `-DBW_APPIMAGE=<file>`, `ctest` runs it as the `appimage` test, which skips
-the Wayland run where weston isn't installed. `appimage_apprun` tests `packaging/linux/AppRun`.
+the Wayland run where weston isn't installed.
 
 `scripts/check-launch appimage <AppImage>` runs it on a clean Ubuntu 24.04
 container with only the five libraries above installed: `--version` of both
@@ -322,8 +315,7 @@ among them) are not there unless they are in the home directory and on
 
 To build a release rather than a commit, replace the manifest's `dir` source
 with the release tarball and its sha256, as the comment there shows. The
-static check `flatpak_manifest` (and `flatpak_manifest_self_test`, which
-breaks copies of the manifest) runs in `ctest` without network. The app is
+static check `flatpak_manifest` runs in `ctest` without network. The app is
 not on Flathub.
 
 `scripts/check-launch flatpak <bundle>` installs the bundle into a per-user
@@ -353,9 +345,8 @@ same reason as `noto-fonts` on Arch. The install block that
 serves Linux (desktop entry, metainfo, icons, man pages) applies unchanged,
 and the man pages land in `share/man`. `LICENSE` names the program's GPL
 and the bundled fonts' and icons' licences (CC BY-SA 4.0, MIT, OFL 1.1 for
-Unifont and Noto Sans), and `pkg-plist` lists their notices under `%%DOCSDIR%%`; the
-`install_notices_freebsd_plist` test fails when the install's notices and
-the plist part ways. The `distinfo` in the tree is a
+Unifont and Noto Sans), and `pkg-plist` lists their notices under `%%DOCSDIR%%`: change
+both together, as no test compares them. The `distinfo` in the tree is a
 template: `scripts/release` writes the port for its tarball, with
 `DISTVERSION` and the `distinfo` (the commit's time, the tarball's SHA-256 and
 size) filled in, to `dist/freebsd/blockwright/`. `MAINTAINER` is left unset,
@@ -408,16 +399,11 @@ nice -n 10 cmake --build ~/.cache/dw/bw-mac-build -j 8
 cd ~/.cache/dw/bw-mac-build && QT_QPA_PLATFORM=offscreen ctest -j 8
 ```
 
-The offscreen tests model a Mac's screen (72 dpi, the 13 pt system font, and
-popups that never take focus), so layout tests measure what a Mac shows. Tests
-that need something a Mac doesn't have skip and say why: the scene tests
-(no `ansidraw`), Qt PDF decoding, xcb, non-UTF-8 file names, Qt's native
-settings, and libzip allocation counting.
+Tests that need something a Mac doesn't have skip and say why.
 
 `-DBLOCKWRIGHT_MACOS_BUNDLE=ON` builds and installs the bundle layout instead
-of a Unix prefix; with tests on, `macos_bundle` checks the bundle's
-Info.plist and icon, and `gui_version` and `install_notices` check the
-notices it carries.
+of a Unix prefix; with tests on, `install_notices` checks the notices it
+carries.
 
 ### The disk image
 

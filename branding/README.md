@@ -36,6 +36,5 @@ It flattens each project to its `.ans` and renders:
 In every icon the black outside the tile, reached from its corners, is made
 transparent, and so would any black inside the tile that touched it.
 
-Never edit the PNGs by hand. The `branding` tests check that the files
-match the projects and the renders, and that the logos keep to their sizes,
-lint clean with iCE colours on and off, and fit one IRC message a row.
+Never edit the PNGs by hand. Keep the logos to their sizes, lint clean with
+iCE colours on and off, and within one IRC message a row.

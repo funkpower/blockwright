@@ -101,9 +101,8 @@ none of the caller's descriptors and under a lock (`flock`): a `wineserver`
 that stays up 60 seconds after its last program exits, then wine's services.
 A program that started the session would start the services, and they would
 hold its output open, and ctest with it, until the session ended. Each test
-under wine has 300 seconds unless it sets its own `TIMEOUT` (the `cli`
-script has 900), so a program that hangs fails its test instead of holding
-up the run; `-DDART_TESTING_TIMEOUT=<seconds>` sets another default, and
+under wine has 300 seconds unless it sets its own `TIMEOUT`, so a program
+that hangs fails its test instead of holding up the run; `-DDART_TESTING_TIMEOUT=<seconds>` sets another default, and
 `ctest --timeout <seconds>` overrides it for one run. `wineserver -k` with
 `WINEPREFIX` set to the prefix stops the session at once; otherwise its
 server and services are still running for the 60 seconds after the last
@@ -118,26 +117,16 @@ that crashes ends at once with its exception's code, as on Windows with no
 debugger, instead of waiting in `winedbg`'s crash dialog until its test times
 out (#553).
 
-ctest runs each Catch2 test case as its own program. `blockwright-tests.exe`
-run whole in one process takes about as long as on Linux, over ten minutes
-on the dev machine, so a `timeout` round it needs more than 300 seconds.
-A test spec of `"*"` takes in the hidden measurement tests (`[.measure]`,
-`[.timing]`, `[.survey]`, `[.sheets]` and others) too, a few more minutes;
-`[.sheets]` skips unless `BW_PRESET_SHEETS` names a directory to write to.
+ctest runs each Catch2 test case as its own program.
 
 The tests skip what a Windows program can't do (POSIX permissions, FIFOs,
-Linux symbolic links made outside wine, open-file limits, sh
-generators and Python scenes when the prefix has no Python). The symbolic-link
-tests run, since wine makes links without Developer Mode; their scratch
+`sh` generators). The symbolic-link tests run, since wine makes links without Developer Mode; their scratch
 folder is on `Z:` there, as wine reads a link named by a path that starts
 with `/` as what it points at.
-`test_generator_win.cpp` runs generators the Windows way,
-`test_junction_win.cpp` checks junctions are refused as symbolic links are,
-and `test_scene_import.cpp` finds a scene's Python (`py -3`, `python`,
-`python3`) among stand-ins built from `bw-gen-helper.exe`. Qt's offscreen
+`test_junction_win.cpp` checks junctions are refused as symbolic links are.
+No test runs a generator on Windows. Qt's offscreen
 platform finds no font under wine, so the configure step
 copies one sans family from `/usr/share/fonts` (Noto Sans, else DejaVu Sans;
 `-DBW_WINE_FONTS=<files>` names others) into the build's `wine-fonts` and
 `wine-run` points `QT_QPA_FONTDIR` there. Wine's FreeType hints them a
-pixel or two apart from Linux's; the Tool Options layout tests draw with the
-Noto Sans in `third_party/noto-sans` and fit under wine too.
+pixel or two apart from Linux's.

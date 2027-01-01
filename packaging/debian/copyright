@@ -35,7 +35,7 @@ Files: third_party/noto-sans/*
 Copyright: 2022 The Noto Project Authors
 License: OFL-1.1
 Comment: Built into the program as the window's font of blockwright
- --screenshot, under a family name of its own; the layout tests measure in it.
+ --screenshot, under a family name of its own.
 
 Files: help/*
 Copyright: 2026 funkpower

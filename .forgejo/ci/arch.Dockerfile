@@ -4,10 +4,9 @@
 FROM archlinux:base-devel@sha256:624bdc7fc6615155d67bc34cf7146c0c9fd0e3c92943977da63a630e4ca49c30
 
 # Catch2 is left out on purpose: tests/CMakeLists.txt then fetches the version
-# it pins. Noto Sans is the sans-serif the dock layout tests are measured in.
-# qt6-webengine is there for Qt's PDF image plugin (Arch ships it in that
-# package): the reference-layer tests check that a PDF is refused.
-# msitools (wixl, msiinfo) is for the check_msi test of packaging/windows/check-msi.
+# it pins. Noto Sans is the sans-serif the tests draw text in.
+# No test uses qt6-webengine (Qt's PDF image plugin) or msitools any more:
+# leave them out of the next image.
 RUN pacman -Syu --noconfirm --needed \
       cmake ninja git qt6-base qt6-svg qt6-webengine libzip zstd \
       xorg-server-xvfb xorg-xauth libxcb noto-fonts \

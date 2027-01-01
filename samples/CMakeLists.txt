@@ -10,9 +10,8 @@ endforeach()
 
 # The tool that writes them: run it yourself, as it runs the generators (the fog's
 # python3, the ridges' and stars' sh and awk). It is built with the tests on
-# a POSIX host, where the samples_remade test runs it to check that the
-# samples checked in are what it writes; otherwise it is outside the default
-# build.
+# a POSIX host, so that it keeps compiling; otherwise it is outside the
+# default build.
 if(BUILD_TESTING AND UNIX AND NOT CMAKE_CROSSCOMPILING)
   set(bw_maker_all "")
 else()

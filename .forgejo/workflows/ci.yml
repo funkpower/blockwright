@@ -105,18 +105,10 @@ jobs:
           : "${HOME:?}"
           cmake --build "$HOME/build" -j8
 
-      # The install_notices tests each configure and build Blockwright again
-      # at -j8. Run beside each other and the rest of the suite, they need more
-      # than the job's 12 GB, so they run after it, one at a time.
       - name: Test
         run: |
           : "${HOME:?}"
-          ctest --test-dir "$HOME/build" -j8 --output-on-failure --timeout 300 --no-tests=error -E '^install_notices'
-
-      - name: Test (nested builds)
-        run: |
-          : "${HOME:?}"
-          ctest --test-dir "$HOME/build" -j1 --output-on-failure --timeout 300 --no-tests=error -R '^install_notices'
+          ctest --test-dir "$HOME/build" -j8 --output-on-failure --timeout 300 --no-tests=error
 
   # The same build and suite against the oldest Qt minor version that
   # CMakeLists.txt accepts, Qt's own build of its last patch release from the
@@ -128,10 +120,7 @@ jobs:
     container:
       # Built on the runner's host by .forgejo/ci/build-image; never pulled.
       image: blockwright-ci:qt-min-1
-    # Green runs take 13 to 15 minutes; a slow runner has taken 26 without
-    # the nested builds, and once ran past 30. At 60 the longest ctest limit
-    # (app_tests_leave_profile_alone, 3000 s) ends first, so a stuck run
-    # still leaves the ctest summary in the log.
+    # Green runs take about 4 minutes; the rest is room for a slow runner.
     timeout-minutes: 60
     env:
       LANG: C.UTF-8
@@ -182,12 +171,7 @@ jobs:
       - name: Test
         run: |
           : "${HOME:?}"
-          ctest --test-dir "$HOME/build" -j8 --output-on-failure --timeout 300 --no-tests=error -E '^install_notices'
-
-      - name: Test (nested builds)
-        run: |
-          : "${HOME:?}"
-          ctest --test-dir "$HOME/build" -j1 --output-on-failure --timeout 300 --no-tests=error -R '^install_notices'
+          ctest --test-dir "$HOME/build" -j8 --output-on-failure --timeout 300 --no-tests=error
 
   # Windows, on the Linux runner: the toolchain of packaging/windows/README.md
   # baked into an image. The MSI is built as a release builds it (without the
@@ -311,17 +295,11 @@ jobs:
           : "${WS:?}"
           cmake --build "$WS/build" -j4
 
-      # Four processors and 6 GB: the suite runs two at a time, and the nested
-      # builds one at a time after it.
+      # Four processors and 6 GB: the suite runs two at a time.
       - name: Test
         run: |
           : "${WS:?}"
-          ctest --test-dir "$WS/build" -j2 --output-on-failure --timeout 900 --no-tests=error -E '^install_notices'
-
-      - name: Test (nested builds)
-        run: |
-          : "${WS:?}"
-          ctest --test-dir "$WS/build" -j1 --output-on-failure --timeout 900 --no-tests=error -R '^install_notices'
+          ctest --test-dir "$WS/build" -j2 --output-on-failure --timeout 900 --no-tests=error
 
       - name: Clean up
         if: always()

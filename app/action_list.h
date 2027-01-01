@@ -9,7 +9,7 @@
 // and not the entries of lists like File > Open Recent and Help > Samples.
 // An action the document's policy hides is in it all the same (#400): the
 // window's first document is a new ANSI one, which hides glyph sets 17-21.
-// The sheet lists no action without an id (a test holds it to that).
+// The sheet lists no action without an id.
 //
 // One object per action:
 //   "id"          its objectName: the stable name settings (shortcuts/<id>)
