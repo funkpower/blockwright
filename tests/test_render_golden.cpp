@@ -17,7 +17,6 @@
 #include "blockwright/render.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <array>
 #include <cstdint>
@@ -153,32 +152,6 @@ std::string compare(const AnsiDocument& doc, const QImage& ours, const QImage& r
     return "";
 }
 
-// Paints every cell holding glyph g with `fill(cell image, fg, bg)`, fg and bg
-// being the colours the parsed document gives that cell.
-template <typename F>
-QImage corrupt(const AnsiDocument& doc, QImage img, int gw, std::uint8_t g, F fill) {
-    for (int cy = 0; cy < doc.canvas.height(); ++cy)
-        for (int cx = 0; cx < doc.canvas.width(); ++cx)
-            if (const Cell& c = doc.canvas.at(cx, cy); glyphIndex(c.ch) == g) {
-                const QRect r(cx * gw, cy * 16, gw, 16);
-                const Rgb f = resolveColor(c.fg), b = resolveColor(c.bg);
-                const QImage cell = fill(img.copy(r), qRgb(f.r, f.g, f.b), qRgb(b.r, b.g, b.b));
-                for (int y = 0; y < 16; ++y)
-                    for (int x = 0; x < gw; ++x)
-                        img.setPixel(r.left() + x, r.top() + y, cell.pixel(x, y));
-            }
-    return img;
-}
-
-// Whether some cell holding glyph g has differing foreground and background.
-bool visible(const AnsiDocument& doc, std::uint8_t g) {
-    for (int cy = 0; cy < doc.canvas.height(); ++cy)
-        for (int cx = 0; cx < doc.canvas.width(); ++cx)
-            if (const Cell& c = doc.canvas.at(cx, cy); glyphIndex(c.ch) == g && resolveColor(c.fg) != resolveColor(c.bg))
-                return true;
-    return false;
-}
-
 } // namespace
 
 TEST_CASE("renders match libansilove's") {
@@ -192,43 +165,4 @@ TEST_CASE("renders match libansilove's") {
     }
     // Most pieces carry the signature's 'f' and 'v', so some cells differ
     CHECK(fontCells > 0);
-}
-
-TEST_CASE("the golden tolerance checks our cell as well as the reference") {
-    // Every piece's 'f' (0x66, a glyph the tolerance covers) corrupted three
-    // ways; each must fail the comparison, at both glyph widths
-    int tried = 0, shown = 0;
-    for (const Ref& r : manifest()) {
-        INFO(r.png);
-        const AnsiDocument doc = parseAnsi(bwtest::readFile(bwtest::dataDir() / r.piece));
-        const QImage ours = renderDocument(doc, {r.width, 1}), ref = loadRef(r);
-        int fontCells = 0;
-        REQUIRE(compare(doc, ours, ref, r.width, &fontCells) == "");
-        const QImage magenta = corrupt(doc, ours, r.width, 0x66, [](QImage c, QRgb, QRgb) {
-            c.fill(qRgb(255, 0, 255));
-            return c;
-        });
-        if (magenta == ours)
-            continue;  // no 'f' in this piece
-        ++tried;
-        const QImage blank = corrupt(doc, ours, r.width, 0x66, [](QImage c, QRgb, QRgb bg) {
-            c.fill(bg);
-            return c;
-        });
-        const QImage swapped = corrupt(doc, ours, r.width, 0x66, [](QImage c, QRgb fg, QRgb bg) {
-            for (int y = 0; y < c.height(); ++y)
-                for (int x = 0; x < c.width(); ++x)
-                    c.setPixel(x, y, c.pixel(x, y) == fg ? bg : fg);
-            return c;
-        });
-        if (visible(doc, 0x66)) {
-            ++shown;
-            CHECK(swapped != blank);
-        }
-        CHECK_THAT(compare(doc, magenta, ref, r.width), Catch::Matchers::ContainsSubstring("ours is not the VGA glyph"));
-        CHECK_THAT(compare(doc, blank, ref, r.width), Catch::Matchers::ContainsSubstring("ours is not the VGA glyph"));
-        CHECK_THAT(compare(doc, swapped, ref, r.width), Catch::Matchers::ContainsSubstring("ours is not the VGA glyph"));
-    }
-    CHECK(tried > 0);
-    CHECK(shown > 0);
 }

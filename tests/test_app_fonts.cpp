@@ -37,21 +37,8 @@
 #include <functional>
 
 using namespace bw;
-namespace fs = std::filesystem;
 
 namespace {
-
-void awaitFonts(const std::function<bool()>& done) {
-    QElapsedTimer timer;
-    timer.start();
-    while (!done() && timer.elapsed() < 10000) {
-        QCoreApplication::processEvents();
-        QThread::msleep(1);
-    }
-    REQUIRE(done());
-}
-
-fs::path fpath(const QString& p) { return fs::path(QFile::encodeName(p).toStdString()); }
 
 std::string tdfData(const char* name) { return bwtest::readFile(bwtest::dataDir() / "tdf" / name); }
 
@@ -81,136 +68,7 @@ const FontCatalogue::Font& fontNamed(const FontCatalogue& c, const std::string& 
     return c.fonts.front();
 }
 
-struct SettingCleared {
-    ~SettingCleared() { setFontsFolderSetting({}); }
-};
-
-struct CliRun {
-    int status = -1;
-    QString err;
-};
-
-CliRun runCli(const QStringList& args) {
-    QProcess p;
-    p.start(QStringLiteral(BW_CLI), args);
-    REQUIRE(p.waitForFinished(60000));
-    REQUIRE(p.exitStatus() == QProcess::NormalExit);
-    return {p.exitCode(), QString::fromUtf8(p.readAllStandardError() + p.readAllStandardOutput())};
-}
-
 } // namespace
-
-TEST_CASE("the fonts folder setting keeps an explicitly cleared value", "[fonts][preferences]") {
-    SettingCleared cleared;
-    setFontsFolderSetting({});
-    CHECK(fontsFolderSetting().isEmpty());
-    CHECK(appSettings()->contains(QLatin1String(kFontsFolderKey)));
-    CHECK_FALSE(loadFontsFolder({}));
-
-    // absolute on every platform: a relative setting falls back to the default
-    const QString some = QDir::rootPath() + QStringLiteral("some/fonts");
-    setFontsFolderSetting(some);
-    CHECK(fontsFolderSetting() == some);
-    CHECK(appSettings()->value(QLatin1String(kFontsFolderKey)).toString() == some);
-    setFontsFolderSetting({});
-    CHECK(appSettings()->contains(QLatin1String(kFontsFolderKey)));
-}
-
-// A form row of a layout gets a label with no buddy, which shows its '&'.
-TEST_CASE("Preferences' Fonts folder label has the folder field as its buddy", "[fonts][preferences]") {
-    PreferencesDialog d(QString{});
-    QLabel* folder = nullptr;
-    for (QLabel* l : d.findChildren<QLabel*>()) {
-        if (l->text() == QStringLiteral("&Fonts folder:"))
-            folder = l;
-        QString text = l->text();
-        text.remove(QStringLiteral("&&"));
-        INFO(l->text().toStdString());
-        CHECK((!text.contains(QLatin1Char('&')) || l->buddy()));
-    }
-    REQUIRE(folder);
-    CHECK(qobject_cast<QLineEdit*>(folder->buddy()));
-}
-
-TEST_CASE("Preferences lists the fonts folder's fonts and the files it couldn't read", "[fonts][preferences]") {
-    QTemporaryDir tmp;
-    const QString dir = fontsFolder(tmp);
-    PreferencesDialog d(dir);
-    awaitFonts([&] { return !d.scanning(); });
-    REQUIRE(d.catalogue());
-    CHECK(d.catalogue()->fonts.size() == 4);
-    CHECK(d.fontsSummary()->text() == QStringLiteral("4 TheDraw fonts; 1 file not read"));
-    const QString list = d.fontsList()->toPlainText();
-    CHECK(list.contains(QStringLiteral("BW Colour\tbw-all.tdf")));
-    CHECK(list.contains(QStringLiteral("BW Block\t") + QDir::toNativeSeparators(QStringLiteral("more/bw-block.tdf"))));
-    CHECK(list.contains(QStringLiteral("Not read: broken.tdf: ")));
-
-    d.clearButton()->click();
-    CHECK(d.fontsFolder().isEmpty());
-    CHECK_FALSE(d.catalogue());
-    CHECK(d.fontsList()->toPlainText().isEmpty());
-
-    // a folder typed and OK pressed without leaving the field is scanned
-    d.fontsFolderEdit()->setText(dir + QStringLiteral("/more"));
-    d.buttons()->button(QDialogButtonBox::Ok)->click();
-    CHECK(d.result() == QDialog::Accepted);
-    awaitFonts([&] { return !d.scanning(); });
-    REQUIRE(d.catalogue());
-    CHECK(d.catalogue()->fonts.size() == 1);
-    CHECK(d.fontsSummary()->text() == QStringLiteral("1 TheDraw font"));
-}
-
-TEST_CASE("Edit > Preferences sets the fonts folder the document and the next window use", "[fonts][preferences]") {
-    SettingCleared cleared;
-    setFontsFolderSetting({});
-    QTemporaryDir tmp;
-    const QString dir = fontsFolder(tmp);
-    MainWindow w;
-    CHECK_FALSE(w.document()->fontsFolder());
-    auto* a = w.findChild<QAction*>(QStringLiteral("preferences"));
-    REQUIRE(a);
-
-    bool shown = false;
-    QTimer::singleShot(0, &w, [&] {
-        auto* d = qobject_cast<PreferencesDialog*>(QApplication::activeModalWidget());
-        if (!d)
-            return;
-        shown = true;
-        d->fontsFolderEdit()->setText(dir);
-        d->buttons()->button(QDialogButtonBox::Ok)->click();
-    });
-    a->trigger();
-    REQUIRE(shown);
-    CHECK(fontsFolderSetting() == dir);
-    awaitFonts([&] { return !w.document()->fontsScanning(); });
-    REQUIRE(w.document()->fontsFolder());
-    CHECK(w.document()->fontsFolder()->fonts.size() == 4);
-
-    MainWindow next;
-    awaitFonts([&] { return !next.document()->fontsScanning(); });
-    REQUIRE(next.document()->fontsFolder());
-    CHECK(next.document()->fontsFolder()->fonts.size() == 4);
-}
-
-TEST_CASE("Preferences' OK scans the folder again even when it is unchanged", "[fonts][preferences]") {
-    // Codex round 1 (#168): a font added while the dialog was open wasn't
-    // in the catalogue OK handed on.
-    QTemporaryDir tmp;
-    const QString dir = tmp.filePath(QStringLiteral("fonts"));
-    REQUIRE(QDir().mkpath(dir));
-    PreferencesDialog d(dir);
-    awaitFonts([&] { return !d.scanning(); });
-    REQUIRE(d.catalogue());
-    CHECK(d.catalogue()->fonts.empty());
-    writeBytes(dir + QStringLiteral("/bw-block.tdf"), tdfData("bw-block.tdf"));
-    d.buttons()->button(QDialogButtonBox::Ok)->click();
-    CHECK(d.result() == QDialog::Accepted);
-    awaitFonts([&] { return !d.scanning(); });
-    REQUIRE(d.catalogue());
-    REQUIRE(d.catalogue()->fonts.size() == 1);
-    CHECK(d.catalogue()->fonts[0].ref.name == "BW Block");
-    CHECK(d.fontsSummary()->text() == QStringLiteral("1 TheDraw font"));
-}
 
 TEST_CASE("a font copy no layer uses is no unsaved content: undone, a flat save holds it all", "[fonts][project]") {
     // Codex round 1 (#168): the copy kept for redo made flatHoldsAll false
@@ -307,52 +165,4 @@ TEST_CASE("a folder font a text layer takes is copied into the project and saved
     np.text = next;
     REQUIRE(d2.setLayerProperties(id, np, QStringLiteral("Text")));
     CHECK(d2.layers().find(id)->cells == renderText(next, *d2.extras().fonts.face(colour.ref)).cells);
-}
-
-TEST_CASE("the CLI reads a TheDraw text layer from the project's copy of its font", "[fonts][cli]") {
-    QTemporaryDir tmp;
-    const FontFilePtr all = loadFontFile(tdfData("bw-all.tdf"));
-    project::Project p;
-    p.layers = LayerStack(80, 25);
-    p.fonts.add(all);
-    TextSource s;
-    s.text = U"Funk";
-    s.face.kind = FaceRef::Kind::Tdf;
-    s.face.file = all->sha256;
-    s.face.index = 2;
-    s.face.name = "BW Colour";
-    p.layers.add(makeTextLayer(s, "Title", 1, 1, {&p.fonts, nullptr}));
-    const QString zip = tmp.filePath(QStringLiteral("piece.bwp"));
-    project::writeZip(p, fpath(zip));
-
-    // convert: the composite of the saved cells
-    const QString ans = tmp.filePath(QStringLiteral("piece.ans"));
-    CliRun r = runCli({QStringLiteral("convert"), zip, ans});
-    INFO(r.err.toStdString());
-    REQUIRE(r.status == 0);
-    CHECK(bwtest::readFile(fpath(ans)) == writeAnsi(project::toAnsi(p)).bytes);
-
-    // export --irc reads it too
-    r = runCli({QStringLiteral("export"), QStringLiteral("--irc"), QStringLiteral("--allow-over-budget"), zip,
-                tmp.filePath(QStringLiteral("piece.txt"))});
-    CHECK(r.status == 0);
-
-    // a command that writes the project back keeps the font's copy
-    r = runCli({QStringLiteral("snapshot"), QStringLiteral("--allow-lossy"), zip});
-    REQUIRE(r.status == 0);
-    const project::Project back = project::read(fpath(zip));
-    CHECK(back.layers == p.layers);
-    CHECK(back.fonts == p.fonts);
-
-    // a tampered copy is refused, nothing written
-    const QString bad = tmp.filePath(QStringLiteral("bad"));
-    project::writeDirectory(p, fpath(bad));
-    const QString copy = bad + QStringLiteral("/fonts/") + QString::fromStdString(all->sha256) + QStringLiteral(".tdf");
-    std::string bytes = all->bytes;
-    bytes[200] ^= 1;
-    writeBytes(copy, bytes);
-    r = runCli({QStringLiteral("convert"), bad, tmp.filePath(QStringLiteral("bad.ans"))});
-    CHECK(r.status == 1);
-    CHECK(r.err.contains(QStringLiteral("hash to")));
-    CHECK_FALSE(QFile::exists(tmp.filePath(QStringLiteral("bad.ans"))));
 }

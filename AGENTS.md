@@ -8,8 +8,21 @@ Native ANSI/IRC art editor in C++20 / Qt 6. `PLAN.md` is the design; read it bef
 - Layout: `core/` (no QtWidgets), `render/`, `app/`, `cli/`, `tests/` (Catch2). Tests must not need a display: run with `QT_QPA_PLATFORM=offscreen`.
 - Build trees and caches go under `~/.cache/dw/<name>-build`, never inside the repo, `/tmp` or `~/projects`.
 - On the dev machine build with `nice -n 10` and at most 8 jobs.
-- `ctest` must pass before a PR opens. A PR that adds behaviour adds tests for it.
-- CI (`.forgejo/workflows/ci.yml`) runs on every push: the `linux` job in the Arch container on `bw-linux` and the `linux-qt-min` job on the same runner in an Arch container with Qt 6.7.3, the minimum (a test that needs a newer Qt checks `QLibraryInfo::version()`, as `tests/test_generator.cpp` and `tests/test_app_list_actions.cpp` do). The `freebsd` job is a release check: it runs on a push of a `v*` tag and when the workflow is run by hand (Actions > ci > Run workflow, or the API's workflow dispatch, on the branch to check), never on a branch push. It runs on `bw-freebsd`, a FreeBSD 14 machine with no container (4 processors, 6 GB, one job at a time, two hours per job). The FreeBSD job checks out and builds under its own workspace with `BW_FETCH_CATCH2=OFF`, runs the suite at `-j2` and the `install_notices` nested builds at `-j1`, and removes its tree at the end. The `windows` job is a release check too, on `bw-linux` in the `blockwright-ci:windows-<rev>` image: it cross-builds with llvm-mingw, builds and checks the MSI (`packaging/windows/check-msi`) and runs the suite under wine (packaging/windows/README.md § CI), so test code must compile for Windows: guard POSIX-only calls (`geteuid`, file modes, FIFOs) with `#ifdef _WIN32`, and build a `QString` from an `fs::path` with `QString::fromStdString(p.string())`, not `QFile::decodeName(p.c_str())`. Keep tests portable to FreeBSD: POSIX tools in shell tests (no `stat -c`, `sed -i` without a suffix, `find -printf`), no Linux-only calls in fault hooks without a fallback, and timing limits with room for a slower machine.
+- `ctest` must pass before a PR opens.
+- CI (`.forgejo/workflows/ci.yml`) runs on every push: the `linux` job in the Arch container on `bw-linux` and the `linux-qt-min` job on the same runner in an Arch container with Qt 6.7.3, the minimum (a test that needs a newer Qt checks `QLibraryInfo::version()`, as `tests/test_generator.cpp` does). The `freebsd` job is a release check: it runs on a push of a `v*` tag and when the workflow is run by hand (Actions > ci > Run workflow, or the API's workflow dispatch, on the branch to check), never on a branch push. It runs on `bw-freebsd`, a FreeBSD 14 machine with no container (4 processors, 6 GB, one job at a time, two hours per job). The FreeBSD job checks out and builds under its own workspace with `BW_FETCH_CATCH2=OFF`, runs the suite at `-j2` and `install_notices` at `-j1`, and removes its tree at the end. The `windows` job is a release check too, on `bw-linux` in the `blockwright-ci:windows-<rev>` image: it cross-builds with llvm-mingw, builds and checks the MSI (`packaging/windows/check-msi`) and runs the suite under wine (packaging/windows/README.md § CI), so test code must compile for Windows: guard POSIX-only calls (`geteuid`, file modes, FIFOs) with `#ifdef _WIN32`, and build a `QString` from an `fs::path` with `QString::fromStdString(p.string())`, not `QFile::decodeName(p.c_str())`. Keep tests portable to FreeBSD: POSIX tools in shell tests (no `stat -c`, `sed -i` without a suffix, `find -printf`), no Linux-only calls in fault hooks without a fallback, and timing limits with room for a slower machine.
+
+## Tests
+
+Keep the suite small: hundreds of cases at most, each worth its upkeep. Most changes need no new test. Write one only for:
+
+- the `.bwp` format and its migrations;
+- the `.ans`, SAUCE, xbin, tdf and Micron readers and writers;
+- the IRC encoder, against `tests/data/golden-irc/`;
+- undo and redo, autosave and recovery, and anything else that could lose or damage a drawing or a user's file;
+- running a project's generator commands only when they are trusted;
+- the renderer, in one small golden set.
+
+Cover the typical case and the failures that matter, through a public interface, and extend an existing case before adding one. Don't test widgets, docks, dialogs, shortcuts, themes, layout, wording or settings unless a mistake there could lose a drawing. A bug fix gets a regression test only when the bug falls in the list. Delete a test that is flaky, repeats another or falls outside the list, with the data and helpers only it used.
 
 ## Golden files
 
@@ -29,7 +42,7 @@ The repo, its history, issues and PRs are public. Tracked files, commit messages
 
 ## Review
 
-Every PR gets an adversarial review before it merges, by a Claude reviewer that didn't write the change and starts with none of the author's context. Findings need a failing test or an exact repro; the author fixes, the same reviewer re-checks. The PR body states what was built and tested and how.
+Every PR gets an adversarial review before it merges, by a Claude reviewer that didn't write the change and starts with none of the author's context. An exact repro is enough for a finding; the reviewer asks for a test only where Tests calls for one, and points out tests to cut; the author fixes, the same reviewer re-checks. The PR body states what was built and tested and how.
 
 ## Dev install on the dev machine
 

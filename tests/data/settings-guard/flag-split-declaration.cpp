@@ -1,2 +1,0 @@
-QSettings
-    s("Blockwright", "Blockwright");

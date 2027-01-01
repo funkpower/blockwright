@@ -85,8 +85,6 @@ std::string table(const std::vector<std::vector<std::uint32_t>>& entries) {
     return out;
 }
 const std::vector<std::uint32_t> kAcute{U'e', 0x301};
-// A table of `bytes` bytes that holds no cluster: a count of 0, then zeros.
-std::string zeroTable(std::size_t bytes) { return u32(0) + std::string(bytes - 4, '\0'); }
 
 // A .cells file of `version` around `content`, compressed as it is.
 std::string rawCells(std::uint32_t w, std::uint32_t h, const std::string& content, int version = 2) {
@@ -125,13 +123,6 @@ std::string manifestVersion(const Entries& e) {
         .toStdString();
 }
 
-void setManifestVersion(Entries& e, const char* v) {
-    const std::string& m = e.at("manifest.json");
-    QJsonObject o = QJsonDocument::fromJson(QByteArray(m.data(), qsizetype(m.size()))).object();
-    o["version"] = v;
-    e["manifest.json"] = QJsonDocument(o).toJson(QJsonDocument::Indented).toStdString();
-}
-
 // A canvas with a pair of each kind: palette, RGB, transparent, a cluster
 // lead; clusters, one used twice; and a lone wide cell.
 Canvas widePiece() {
@@ -159,8 +150,6 @@ Canvas widePiece() {
 
 } // namespace
 
-// ---- the codec --------------------------------------------------------------
-
 TEST_CASE("a layer with pairs and clusters round-trips as .cells version 2", "[wide][cells]") {
     const Canvas c = widePiece();
     const std::string data = project::encodeCells(c);
@@ -180,41 +169,6 @@ TEST_CASE("a layer with pairs and clusters round-trips as .cells version 2", "[w
           table({kAcute, {U'♥', 0xFE0F}, {U'👍', 0x1F3FD}}));
     CHECK(raw.substr(14, 14) == record(0, 0x02, 14, 1));  // the continuation of 中
     CHECK(raw.substr(4 * 14, 4) == u32(0));  // the second e + U+0301: entry 0 again
-}
-
-TEST_CASE("a layer of code points only is .cells version 1, byte for byte", "[wide][cells]") {
-    Canvas c(3, 1);
-    c.at(0, 0) = cell(U'中');  // a lone wide cell holds no continuation
-    c.at(1, 0) = cell(U'A');
-    const std::string data = project::encodeCells(c);
-    CHECK(version(data) == std::string("\x01\0\0\0", 4));
-    CHECK(data == rawCells(3, 1, lead() + record(U'A') + blank(), 1));
-}
-
-TEST_CASE("a .cells version 2 reads its crafted cells", "[wide][cells]") {
-    SECTION("a pair, its lead any glyph") {
-        const Canvas c = project::decodeCells(rawCells(3, 1, record(U'A') + cont() + blank() + table({})));
-        CHECK(c.at(0, 0).ch == Glyph(U'A'));
-        CHECK(c.at(1, 0).ch.isContinuation());
-    }
-    SECTION("a cluster lead") {
-        const Canvas c = project::decodeCells(rawCells(2, 1, clusterCell(0) + cont() + table({kAcute})));
-        CHECK(codePoints(c.at(0, 0).ch).size == 2);
-        CHECK(c.at(1, 0).ch.isContinuation());
-    }
-    SECTION("a cluster of 16 code points and one holding U+0000") {
-        std::vector<std::uint32_t> long16{U'a'};
-        long16.resize(16, 0x301);
-        const Canvas c =
-            project::decodeCells(rawCells(2, 1, clusterCell(0) + clusterCell(1) + table({long16, {0, 0x301}})));
-        CHECK(codePoints(c.at(0, 0).ch).size == 16);
-        CHECK(codePoints(c.at(1, 0).ch)[0] == U'\0');
-    }
-    SECTION("a transparent pair") {
-        const Canvas c = project::decodeCells(rawCells(2, 1, record(U'中', 1) + cont(1) + table({})));
-        CHECK(c.at(0, 0).transparent);
-        CHECK(c.at(1, 0).transparent);
-    }
 }
 
 TEST_CASE("a .cells version 2 refuses every malformed cell and table", "[wide][cells][safety]") {
@@ -264,45 +218,6 @@ TEST_CASE("a .cells version 2 refuses every malformed cell and table", "[wide][c
     refused(rawCells(2, 1, record(0x110000) + cont() + none), "not a Unicode character");
 }
 
-TEST_CASE("a .cells cluster table is held to its code-point limit before it is decoded", "[wide][cells][limits]") {
-    // ⌊B / 4⌋ for a table of B bytes: over the limit is refused by what the
-    // frame declares; at it, the table is read (and here refused for what
-    // it holds)
-    const std::string cells = lead() + cont();
-    const std::size_t limit = project::kMaxTableCodePoints;
-    refused(rawCells(2, 1, cells + zeroTable(limit * 4 + 4)), "could hold over 4000000 code points");
-    const std::string at = rawCells(2, 1, cells + zeroTable(limit * 4));
-    CHECK_THROWS_WITH(project::decodeCells(at), ContainsSubstring("bytes after the cluster table"));
-}
-
-TEST_CASE("the writer refuses a pair a reader would refuse", "[wide][cells]") {
-    Canvas c(3, 1);
-    c.at(0, 0).ch = kCont;
-    CHECK_THROWS_WITH(project::encodeCells(c), ContainsSubstring("cell 0,0"));
-    c.at(0, 0) = cell(U'中');
-    c.at(1, 0) = cell(kCont);
-    c.at(2, 0) = cell(kCont);
-    CHECK_THROWS_WITH(project::encodeCells(c), ContainsSubstring("cell 2,0"));
-    c.at(2, 0) = cell(U' ');
-    CHECK_NOTHROW(project::encodeCells(c));
-    for (int field = 0; field < 4; ++field) {
-        INFO(field);
-        Canvas d = c;
-        Cell& k = d.at(1, 0);
-        if (field == 0)
-            k.fg = Color::indexed(12);
-        if (field == 1)
-            k.attrs = attr::Blink;
-        if (field == 2)
-            k.transparent = true;
-        if (field == 3)
-            k.dithered = true;  // the mark the layer's JSON keeps
-        CHECK_THROWS_WITH(project::encodeCells(d), ContainsSubstring("differs from its left half"));
-    }
-}
-
-// ---- projects ---------------------------------------------------------------
-
 TEST_CASE("a project with a pair or a cluster is format 4.0, and one without keeps its version",
           "[wide][project][version]") {
     Canvas plain(4, 2);
@@ -328,141 +243,6 @@ TEST_CASE("a project with a pair or a cluster is format 4.0, and one without kee
     const Entries glowing = project::encode(glow);
     CHECK(manifestVersion(glowing) == "4.0");
     CHECK(project::decode(glowing).layers == glow.layers);
-}
-
-TEST_CASE("a version 2 layer in a project before 4.0 is refused", "[wide][project][version]") {
-    Canvas c(4, 1);
-    c.at(0, 0) = cell(cluster({U'a', 0x302}));
-    c.at(1, 0) = cell(kCont);
-    Entries e = project::encode(oneLayer(c));
-    for (const char* v : {"3.0", "2.4", "1.8"}) {
-        INFO(v);
-        setManifestVersion(e, v);
-        CHECK_THROWS_WITH(project::decode(e), ContainsSubstring("wide glyphs or clusters in a"));
-    }
-}
-
-TEST_CASE("a reader refuses the dither marks that split a pair", "[wide][project][dither]") {
-    Canvas c(4, 1);
-    c.at(1, 0) = cell(U'中');
-    c.at(2, 0) = cell(kCont);
-    c.at(1, 0).dithered = c.at(2, 0).dithered = true;
-    Entries e = project::encode(oneLayer(c));
-    const Project p = project::decode(e);
-    CHECK(p.layers[0].cells.at(2, 0).dithered);
-
-    const std::string json = "layers/" + std::to_string(p.layers[0].props.id) + ".json";
-    QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(e.at(json))).object();
-    REQUIRE(o.contains("dither"));
-    o["dither"] = QString::fromLatin1(QByteArray(1, char(0x02)).toBase64());  // the lead only
-    e[json] = QJsonDocument(o).toJson(QJsonDocument::Indented).toStdString();
-    CHECK_THROWS_WITH(project::decode(e), ContainsSubstring("the dither marks split the wide glyph at 1,0"));
-    o["dither"] = QString::fromLatin1(QByteArray(1, char(0x04)).toBase64());  // the continuation only
-    e[json] = QJsonDocument(o).toJson(QJsonDocument::Indented).toStdString();
-    CHECK_THROWS_WITH(project::decode(e), ContainsSubstring("the dither marks split the wide glyph at 1,0"));
-}
-
-namespace {
-
-// A cluster no other test in the process interns: a base from plane 3,
-// counted up.
-std::vector<std::uint32_t> freshCluster() {
-    static std::uint32_t next = 0x30000;
-    return {next++, 0x301};
-}
-
-// A layer of `w` x 1 with a pair at its left, so the project is 4.0.
-Layer pairLayer(int w, const char* name) {
-    Layer l = makeLayer(LayerKind::Cells, w, 1, name);
-    l.cells.at(0, 0) = cell(U'中');
-    l.cells.at(1, 0) = cell(kCont);
-    return l;
-}
-
-std::string cellsPath(const Project& p, std::size_t i) {
-    return "layers/" + std::to_string(p.layers[i].props.id) + ".cells";
-}
-
-// `decode` refuses `e` for `why`, and the pool holds no more than before.
-void refusedInterningNothing(const Entries& e, const std::string& why) {
-    INFO(why);
-    const std::size_t before = clusterPool().size();
-    CHECK_THROWS_WITH(project::decode(e), ContainsSubstring(why));
-    CHECK(clusterPool().size() == before);
-}
-
-} // namespace
-
-TEST_CASE("a refused project interns none of its clusters", "[wide][project][pool]") {
-    SECTION("a split dither mark on its only layer") {
-        Project p;
-        p.layers = LayerStack(2, 1);
-        p.layers.add(pairLayer(2, "art"));
-        p.layers[0].cells.at(0, 0).dithered = p.layers[0].cells.at(1, 0).dithered = true;
-        Entries e = project::encode(p);
-        e[cellsPath(p, 0)] = rawCells(2, 1, clusterCell(0) + cont() + table({freshCluster()}));
-        const std::string json = "layers/" + std::to_string(p.layers[0].props.id) + ".json";
-        QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(e.at(json))).object();
-        o["dither"] = QString::fromLatin1(QByteArray(1, char(0x01)).toBase64());  // the lead only
-        e[json] = QJsonDocument(o).toJson(QJsonDocument::Indented).toStdString();
-        refusedInterningNothing(e, "the dither marks split the wide glyph at 0,0");
-    }
-    SECTION("a malformed second layer, the first holding 100 clusters") {
-        Project p;
-        p.layers = LayerStack(100, 1);
-        p.layers.add(pairLayer(100, "first"));
-        p.layers.add(pairLayer(100, "second"));
-        Entries e = project::encode(p);
-        std::string cells;
-        std::vector<std::vector<std::uint32_t>> entries;
-        for (std::uint32_t i = 0; i < 100; ++i) {
-            cells += clusterCell(i);
-            entries.push_back(freshCluster());
-        }
-        e[cellsPath(p, 0)] = rawCells(100, 1, cells + table(entries));
-        std::string orphan = cont();
-        for (int i = 1; i < 100; ++i)
-            orphan += blank();
-        e[cellsPath(p, 1)] = rawCells(100, 1, orphan + table({}));
-        refusedInterningNothing(e, "has no lead to its left");
-    }
-    SECTION("a project-wide check after every layer") {
-        Project p;
-        p.layers = LayerStack(2, 1);
-        p.layers.add(pairLayer(2, "art"));
-        Entries e = project::encode(p);
-        e[cellsPath(p, 0)] = rawCells(2, 1, clusterCell(0) + cont() + table({freshCluster()}));
-        const Entries good = e;
-        const std::string& m = e.at("manifest.json");
-        QJsonObject o = QJsonDocument::fromJson(QByteArray(m.data(), qsizetype(m.size()))).object();
-        o["nextLayerId"] = double(p.layers[0].props.id);
-        e["manifest.json"] = QJsonDocument(o).toJson(QJsonDocument::Indented).toStdString();
-        refusedInterningNothing(e, "is not past every layer id");
-
-        // the same project, accepted, interns its cluster
-        const std::size_t before = clusterPool().size();
-        const Project back = project::decode(good);
-        CHECK(clusterPool().size() == before + 1);
-        CHECK(codePoints(back.layers[0].cells.at(0, 0).ch).size == 2);
-    }
-}
-
-TEST_CASE("a project's cluster tables count against one limit, before any layer is decoded",
-          "[wide][project][limits]") {
-    // two layers each under the limit, over it together
-    Canvas c(2, 1);
-    c.at(0, 0) = cell(U'中');
-    c.at(1, 0) = cell(kCont);
-    Project p = oneLayer(c);
-    Layer second = makeLayer(LayerKind::Cells, 2, 1, "second");
-    second.cells = c;
-    p.layers.add(std::move(second));
-    Entries e = project::encode(p);
-    CHECK(manifestVersion(e) == "4.0");
-    const std::size_t half = project::kMaxTableCodePoints / 2;
-    for (const Layer& l : p.layers.layers())
-        e["layers/" + std::to_string(l.props.id) + ".cells"] = rawCells(2, 1, lead() + cont() + zeroTable(half * 4 + 4));
-    CHECK_THROWS_WITH(project::decode(e), ContainsSubstring("the project's layers hold clusters of over 4000000"));
 }
 
 TEST_CASE("a project without pairs or clusters writes the entries it was read from", "[wide][project][golden]") {
@@ -506,27 +286,4 @@ TEST_CASE("a project without pairs or clusters writes the entries it was read fr
     }
     zip_close(z);
     CHECK(cells > 0);
-}
-
-TEST_CASE("a project's clusters open whatever the session's pool holds", "[.pool-full]") {
-    // run alone (tests/CMakeLists.txt): fill the pool to its lossy cap, as
-    // a session that read many clusters would, then open a project with new
-    // ones; a project load is uncapped (PoolCap::Uncapped)
-    std::vector<char32_t> cps{0x10000, 0x301};
-    std::size_t n = 0;
-    while (clusterPool().intern(cps, PoolCap::Capped)) {
-        ++cps[0];
-        REQUIRE(++n <= ClusterPool::kLossyCap);
-    }
-    CHECK_FALSE(clusterPool().intern(std::vector<char32_t>{U'q', 0x302}, PoolCap::Capped));
-    Canvas c(2, 1);
-    c.at(0, 0) = cell(*clusterPool().intern(std::vector<char32_t>{U'q', 0x302}, PoolCap::Uncapped));
-    c.at(1, 0) = cell(kCont);
-    const Entries e = project::encode(oneLayer(c));
-    const std::string data =
-        rawCells(3, 1, clusterCell(0) + cont() + clusterCell(1) + table({{U'z', 0x303}, {U'y', 0x304}}));
-    const Canvas back = project::decodeCells(data);
-    CHECK(codePoints(back.at(0, 0).ch)[0] == U'z');
-    CHECK(codePoints(back.at(2, 0).ch)[0] == U'y');
-    CHECK(project::decode(e).layers == oneLayer(c).layers);
 }

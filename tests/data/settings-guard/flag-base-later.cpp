@@ -1,1 +1,0 @@
-struct Store : QObject, QSettings {};

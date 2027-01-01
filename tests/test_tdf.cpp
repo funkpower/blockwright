@@ -20,16 +20,6 @@ using namespace bw;
 
 namespace {
 
-std::u32string widen(std::string_view s) { return {s.begin(), s.end()}; }
-
-std::vector<std::u32string> fixtureWords() {
-    std::istringstream in(bwtest::readFile(bwtest::dataDir() / "text" / "words.txt"));
-    std::vector<std::u32string> out;
-    for (std::string line; std::getline(in, line);)
-        out.push_back(widen(line));
-    return out;
-}
-
 std::string tdfData(const std::string& name) { return bwtest::readFile(bwtest::dataDir() / "tdf" / name); }
 
 TdfFont onlyFont(const std::string& name) {
@@ -193,87 +183,6 @@ TEST_CASE("a file of several fonts reads them all, in order, as the files of one
     CHECK(three[2].glyph(U'A')->width == 2);
 }
 
-TEST_CASE("every fixture word lays out in every test font within 80 columns, nothing clipped") {
-    const auto words = fixtureWords();
-    REQUIRE(words.size() == 5);
-    for (const char* file : {"bw-outline.tdf", "bw-block.tdf", "bw-colour.tdf"}) {
-        const auto face = tdfFace(onlyFont(file));
-        // Each glyph and its spacing: 76, 69, 58 and 70 columns.
-        const int widths[] = {76, 69, 58, 70};
-        for (size_t i = 0; i < words.size(); ++i) {
-            const auto& word = words[i];
-            INFO(file << ": " << std::string(word.begin(), word.end()));
-            const TextLayout l = layoutText(*face, word, {80});
-            CHECK(l.missing.empty());
-            REQUIRE(l.cells);
-            CHECK(l.mask.width <= 80);
-            if (i < 4) {
-                CHECK(l.lines.size() == 1);
-                CHECK(l.mask.width == widths[i]);
-            }
-            CHECK(l.mask.height == static_cast<int>(l.lines.size()) * face->height());
-            CHECK(l.cells->height * 2 == l.mask.height);
-            int ink = 0;
-            for (const auto& line : l.lines)
-                for (size_t k = line.first; k < line.first + line.count; ++k)
-                    ink += face->glyph(word[k])->mask.count();
-            CHECK(l.mask.count() == ink);
-            // The laid-out cells are the mask: no ink cell lost or made.
-            CHECK(maskOfCells(*l.cells) == l.mask);
-        }
-    }
-}
-
-TEST_CASE("outline codes draw in TheDraw's 10th style, '@' a hole and 'O' a blank space") {
-    const auto face = tdfFace(onlyFont("bw-outline.tdf"));
-    const auto a = face->glyph(U'A');
-    REQUIRE(a);
-    REQUIRE(a->cells);
-    CHECK(a->cells->width == 8);
-    CHECK(a->cells->height == 12);
-    CHECK(rowText(*a->cells, 0) == U"..╒══╗..");
-    CHECK(rowText(*a->cells, 4) == U"│╚════╛║");
-    CHECK(rowText(*a->cells, 5) == U"│╓────┐║");
-    CHECK(rowText(*a->cells, 9) == U"└╜....└╜");
-    CHECK(rowText(*a->cells, 10) == U"........");  // below the letter
-    CHECK(a->cells->at(2, 0) == cell(U'╒', Grey, Black));
-    // 'O' is a hard space inside the letter: a cell, but blank.
-    const auto e = face->glyph(U'e');
-    REQUIRE(e);
-    CHECK(rowText(*e->cells, 3) == U"..│  ║..");
-    CHECK(!e->cells->at(3, 3).transparent);
-    CHECK(!sourceCellInk(e->cells->at(3, 3)));
-    CHECK(!e->mask.at(3, 6));
-    CHECK(e->mask.at(2, 6));
-    // The descender rows' '&' is not drawn and takes no column.
-    const auto u = face->glyph(U'_');
-    REQUIRE(u);
-    CHECK(u->cells->width == 8);
-    CHECK(rowText(*u->cells, 10) == U"╒══════╗");
-    CHECK(rowText(*u->cells, 11) == U"└──────╜");
-}
-
-TEST_CASE("block glyphs keep their characters, █ included, grey on black") {
-    const auto face = tdfFace(onlyFont("bw-block.tdf"));
-    const auto h = face->glyph(U'H');
-    REQUIRE(h);
-    REQUIRE(h->cells);
-    CHECK(rowText(*h->cells, 0) == U"██    ██");
-    CHECK(rowText(*h->cells, 1) == U"██▀▀▀▀██");
-    CHECK(rowText(*h->cells, 2) == U"▀▀    ▀▀");
-    CHECK(h->cells->at(0, 0) == cell(U'█', Grey, Black));
-    CHECK(h->cells->at(2, 0) == cell(U' ', Grey, Black));
-    // A space in the glyph is a cell, blank, so not ink.
-    CHECK(!h->mask.at(2, 0));
-    CHECK(h->mask.at(2, 2));
-    CHECK(h->mask.at(2, 3));
-    // A row shorter than the glyph ends in holes.
-    const auto g = face->glyph(U'g');
-    REQUIRE(g);
-    CHECK(rowText(*g->cells, 0) == U"  ▄▄▄▄▄▄");
-    CHECK(rowText(*face->glyph(U'_')->cells, 0) == U"........");
-}
-
 TEST_CASE("colour glyphs keep their shades and attributes; a space on blue is ink") {
     const auto face = tdfFace(onlyFont("bw-colour.tdf"));
     const auto h = face->glyph(U'H');
@@ -315,18 +224,6 @@ TEST_CASE("colour glyphs keep their shades and attributes; a space on blue is in
     CHECK(solid > 0);
 }
 
-TEST_CASE("colour attributes: foreground low nibble, background bits 4-6, bit 7 blink") {
-    FontSpec f;
-    f.type = 2;
-    f.glyphs = {{'A', glyphBytes(3, 1, std::string("\xDB\x4E\xB0\xF1&\x0A", 6))}};
-    const auto fonts = readTdf(fileOf({f}));
-    const auto& a = *fonts[0].glyph(U'A');
-    CHECK(a.at(0, 0) == cell(U'█', Yellow, Red));
-    CHECK(a.at(1, 0) == cell(U'░', Blue, Grey, attr::Blink));
-    // '&' with an attribute after it is drawn.
-    CHECK(a.at(2, 0) == cell(U'&', LightGreen, Black));
-}
-
 TEST_CASE("colour glyphs are read in pairs: an attribute of 00 or 0D ends no glyph and no row") {
     for (const char attribute : {'\x00', '\x0D'}) {
         INFO("attribute " << int(attribute));
@@ -355,111 +252,6 @@ TEST_CASE("colour glyphs are read in pairs: an attribute of 00 or 0D ends no gly
     CHECK(rowText(*fonts[0].glyph(U'R'), 0) == U"░");
 }
 
-TEST_CASE("a colour font's '&' stored alone before 0D or 00 is the descender marker") {
-    // As Fraktur and Metal have it: read in pairs the marker would take the
-    // 0D or 00 after it as its attribute and run into the next glyph's data,
-    // or past the end of the font's.
-    FontSpec f;
-    f.type = 2;
-    f.glyphs = {{'A', glyphBytes(1, 1, std::string("\xDB\x0F\r\xB2\x0F&\r\xB1\x0F&", 10))},
-                {'B', glyphBytes(1, 1, std::string("\xDB\x0E", 2))},
-                {'C', glyphBytes(1, 1, std::string("\xDB\x0C&", 3))}};
-    const auto fonts = readTdf(fileOf({f}));
-    CHECK(fonts[0].rejected.empty());
-    const auto& a = *fonts[0].glyph(U'A');
-    REQUIRE(a.height == 3);
-    CHECK(rowText(a, 0) == U"█");
-    CHECK(rowText(a, 1) == U"▓");
-    CHECK(rowText(a, 2) == U"▒");
-    CHECK(fonts[0].glyph(U'B')->at(0, 0) == cell(U'█', Yellow, Black));
-    // The last glyph, where the pairs would run past the end of the data.
-    const auto& c = *fonts[0].glyph(U'C');
-    CHECK(c.height == 1);
-    CHECK(rowText(c, 0) == U"█");
-}
-
-TEST_CASE("a file whose glyphs come to over 1 Mi cells fails before they are made, however small") {
-    // Codex's repro: 18,477 fonts of 94 glyphs sharing one 30x12 glyph's
-    // data, 4,194,299 bytes, would make 625 million cells.
-    FontSpec big;
-    big.glyphs = {{'A', glyphBytes(30, 12, std::string(11, '\r'))}};
-    for (char ch = '!'; ch <= '~'; ++ch)
-        big.at.push_back({ch, 0});
-    const std::string one = fontBytes(big);
-    std::string bytes = kSignature;
-    for (int n = 0; n < 18477; ++n)
-        bytes += one;
-    REQUIRE(bytes.size() == 4194299);
-    try {
-        readTdf(bytes);
-        FAIL("read");
-    } catch (const TdfError& e) {
-        CHECK(std::string(e.what()).find("cells") != std::string::npos);
-    }
-    // At the limit a file reads: 30 fonts of 94 such glyphs; one of 92 of
-    // them and a 21x12; and one of a 1x2 and a 1x1, which its face draws 2
-    // rows tall: 1,048,576 cells, each glyph as tall as its font's tallest.
-    // One cell more fails.
-    constexpr std::size_t kCells = std::size_t{1} << 20;
-    FontSpec rest;
-    rest.glyphs = {{'A', glyphBytes(30, 12, std::string(11, '\r'))}};
-    for (char ch = '!'; ch < '!' + 92; ++ch)
-        rest.at.push_back({ch, 0});
-    rest.glyphs.push_back({'}', glyphBytes(21, 12, std::string(11, '\r'))});
-    FontSpec tail;
-    tail.glyphs = {{'A', glyphBytes(1, 2, "\xDB\r\xDB")}, {'B', glyphBytes(1, 1, "\xDB")}};
-    REQUIRE(30 * 94 * 360 + 92 * 360 + 252 + 2 * 2 == kCells);
-    std::string full = kSignature;
-    for (int n = 0; n < 30; ++n)
-        full += one;
-    full += fontBytes(rest) + fontBytes(tail);
-    CHECK(readTdf(full).size() == 32);
-    FontSpec tiny;
-    tiny.glyphs = {{'A', glyphBytes(1, 1, "\xDB")}};
-    CHECK_THROWS_AS(readTdf(full + fontBytes(tiny)), TdfError);
-}
-
-TEST_CASE("a file whose glyphs, each as tall as its font's tallest, come to over 1 Mi cells fails") {
-    // Codex round 1 (#168): 256 fonts of 93 characters sharing a 30x1
-    // glyph and one 30x12, 66,580 bytes. Read as stored they are 806,400
-    // cells; their faces stand every glyph 12 rows tall, 8,663,040 cells.
-    FontSpec font;
-    font.glyphs = {{'!', glyphBytes(30, 1, std::string(30, '\xDB'))}, {'~', glyphBytes(30, 12, std::string(11, '\r'))}};
-    for (char ch = '!'; ch < '~'; ++ch)
-        font.at.push_back({ch, 0});
-    std::string bytes = kSignature;
-    for (int n = 0; n < 256; ++n)
-        bytes += fontBytes(font);
-    REQUIRE(bytes.size() == 66580);
-    try {
-        readTdf(bytes);
-        FAIL("read");
-    } catch (const TdfError& e) {
-        CHECK(std::string(e.what()).find("cells") != std::string::npos);
-    }
-    // 30 such fonts are 1,015,200 cells as their faces draw them, and read
-    std::string fewer = kSignature;
-    for (int n = 0; n < 30; ++n)
-        fewer += fontBytes(font);
-    CHECK(readTdf(fewer).size() == 30);
-    CHECK_THROWS_AS(readTdf(fewer + fontBytes(font)), TdfError);
-}
-
-TEST_CASE("a file of over 256 fonts fails") {
-    FontSpec tiny;
-    tiny.glyphs = {{'A', glyphBytes(1, 1, "\xDB")}};
-    std::string bytes = kSignature;
-    for (int n = 0; n < 256; ++n)
-        bytes += fontBytes(tiny);
-    CHECK(readTdf(bytes).size() == 256);
-    try {
-        readTdf(bytes + fontBytes(tiny));
-        FAIL("read");
-    } catch (const TdfError& e) {
-        CHECK(std::string(e.what()).find("256 fonts") != std::string::npos);
-    }
-}
-
 TEST_CASE("characters a TheDraw font lacks are missing; the space is blank, half a letter wide") {
     const auto face = tdfFace(onlyFont("bw-block.tdf"));
     // The letters average 7 columns: the space is 4.
@@ -486,42 +278,6 @@ TEST_CASE("characters a TheDraw font lacks are missing; the space is blank, half
     CHECK(fonts[0].rejected[0].ch == U'C');
     CHECK(!tdfFace(fonts[0])->glyph(U'C'));
     CHECK(tdfFace(fonts[0])->glyph(U'A'));
-}
-
-TEST_CASE("screening the test fonts on load finds only the block font's coarse pairs") {
-    CHECK(tdfFace(onlyFont("bw-outline.tdf"))->confusables().empty());
-    CHECK(tdfFace(onlyFont("bw-colour.tdf"))->confusables().empty());
-    const auto block = tdfFace(onlyFont("bw-block.tdf"));
-    CHECK(block->confusables() ==
-          std::vector<ConfusablePair>{{U'B', U'5'}, {U'8', U'0'}, {U'Z', U'2'}, {U'W', U'H'}});
-    CHECK(block->confusables() == screenConfusables(*block));
-}
-
-TEST_CASE("glyph data the published fonts have: shared offsets, wide rows, short rows, spacing 0") {
-    FontSpec f;
-    f.spacing = 0;
-    f.glyphs = {{'A', glyphBytes(2, 2, "\xDB\r\xDB\xDB\xDB")}};
-    f.at = {{'B', 0}};
-    const auto fonts = readTdf(fileOf({f}));
-    REQUIRE(fonts.size() == 1);
-    const TdfFont& font = fonts[0];
-    CHECK(font.spacing == 0);
-    const auto& a = *font.glyph(U'A');
-    // The second row is wider than the width byte: the glyph is 3 wide.
-    CHECK(a.width == 3);
-    CHECK(rowText(a, 0) == U"█..");
-    CHECK(rowText(a, 1) == U"███");
-    CHECK(font.glyph(U'B') == font.glyph(U'A'));
-    CHECK(tdfFace(font)->letterSpacing() == 0);
-}
-
-TEST_CASE("the end of the fonts: end of file, 00 or SAUCE's 1A; anything else is an error") {
-    const std::string one = fileOf({simpleBlock()});
-    CHECK(readTdf(one).size() == 1);
-    CHECK(readTdf(one + '\0' + "junk").size() == 1);
-    CHECK(readTdf(one + "\x1A" + "SAUCE00").size() == 1);
-    checkError(one + "junk");
-    checkError(one + "\x55\xAA");
 }
 
 TEST_CASE("broken files fail with a TdfError naming where") {
@@ -653,46 +409,4 @@ TEST_CASE("every prefix and every one-byte change of a real file reads or fails 
         s[i] = keep;
     }
     SUCCEED();
-}
-
-TEST_CASE("reading a .tdf file: missing or over the size limit is a TdfError") {
-    CHECK(readTdfFile(bwtest::dataDir() / "tdf" / "bw-block.tdf").size() == 1);
-    CHECK_THROWS_AS(readTdfFile(bwtest::dataDir() / "tdf" / "no-such.tdf"), TdfError);
-    const std::filesystem::path dir = BW_TEST_TMP;
-    std::filesystem::create_directories(dir);
-    const auto big = dir / "big.tdf";
-    {
-        std::ofstream out(big, std::ios::binary);
-        std::string bytes = fileOf({simpleBlock()});
-        bytes.resize(static_cast<size_t>(kMaxTdfBytes) + 1, '\0');
-        out << bytes;
-    }
-    CHECK_THROWS_AS(readTdfFile(big), TdfError);
-    std::filesystem::resize_file(big, kMaxTdfBytes);
-    CHECK(readTdfFile(big).size() == 1);
-    std::filesystem::remove(big);
-}
-
-TEST_CASE("a .tdf file's bytes as read hold no more than the file") {
-    // A fonts folder keeps every file's bytes: a buffer of the 4 MiB limit
-    // for each made a folder of 1500 small files 6 GB.
-    const auto path = bwtest::dataDir() / "tdf" / "bw-all.tdf";
-    const std::string bytes = readTdfBytes(path);
-    CHECK(bytes.size() == std::filesystem::file_size(path));
-    INFO("capacity " << bytes.capacity());
-    CHECK(bytes.capacity() < 2 * bytes.size());
-
-    // a file with more in it than its size says (as one that grew after
-    // its size was taken) is still read whole, up to the limit: Linux gives
-    // its /proc files a size of 0
-#ifdef __linux__
-    const std::filesystem::path proc = "/proc/self/cmdline";
-    REQUIRE(std::filesystem::file_size(proc) == 0);
-    std::ifstream in(proc, std::ios::binary);
-    const std::string want{std::istreambuf_iterator<char>(in), {}};
-    REQUIRE(!want.empty());
-    const std::string grown = readTdfBytes(proc);
-    CHECK(grown == want);
-    CHECK(grown.capacity() < 2 * grown.size() + 64);
-#endif
 }

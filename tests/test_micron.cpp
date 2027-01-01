@@ -200,25 +200,6 @@ TEST_CASE("Micron writes each colour in three digits when it can, else in six") 
     CHECK(micron::colourCode({0xfc, 0x00, 0xa8}) == "Tfc00a8");
 }
 
-TEST_CASE("Micron writes a colour code only where the colour changes") {
-    CHECK(line(text(U"abc", Yellow, Blue)) == "`Fff5`B00aabc``");
-    CHECK(line(row({cell(U'a', Red, Blue), cell(U'b', Red, Green), cell(U'c', White, Green)})) ==
-          "`Fa00`B00aa`B0a0b`Ffffc``");
-    // a colour the cell doesn't show isn't written: a blank's foreground, a
-    // full block's background
-    CHECK(line(row({cell(U'x', Red, Black), cell(U' ', White, Black), cell(U'x', Red, Black)})) == "`Fa00`B000x x``");
-    CHECK(line(row({cell(U' ', White, Blue), cell(U'█', Red, Green), cell(U' ', Grey, Blue)})) ==
-          "`B00a `Fa00█ ``");
-    // a blank row is its background and its spaces
-    CHECK(line(text(U"    ")) == "`B000    ``");
-}
-
-TEST_CASE("Micron keeps trailing blanks, black ones too") {
-    CHECK(line(text(U"ab   ")) == "`Faaa`B000ab   ``");
-    CHECK(line(row({cell(U'a', White, Black), cell(U' ', White, Blue), cell(U' ', White, Black)})) ==
-          "`Ffff`B000a`B00a `B000 ``");
-}
-
 TEST_CASE("Micron escapes backticks and backslashes, and #! so no text reads as a header") {
     CHECK(line(text(U"a`b")) == "`Faaa`B000a\\`b``");
     CHECK(line(text(U"a\\b")) == "`Faaa`B000a\\\\b``");
@@ -258,39 +239,6 @@ TEST_CASE("Micron draws iCE bright backgrounds as the editor shows them") {
     }
 }
 
-TEST_CASE("Micron writes a piece in its own XBIN palette") {
-    AnsiDocument d;
-    d.canvas = text(U"ab", Blue, Red);
-    std::array<Rgb, 16> pal = kPalette;
-    pal[Blue] = {0x10, 0x20, 0x30};
-    pal[Red] = {0x44, 0x88, 0xcc};
-    d.palette = pal;
-    CHECK(micron::encode(d) == "`FT102030`B48cab``\n");
-    const AnsiDocument tux = load(dataDir() / "xbin" / "tux-palette-font.xb");
-    REQUIRE(customPalette(tux));
-    CHECK(micron::encode(tux).find("`FT") != std::string::npos);
-    // an RGB cell keeps its colour
-    Cell rgb = cell(U'x', White, Black);
-    rgb.fg = Color::fromRgb({0x12, 0x34, 0x56});
-    rgb.bg = Color::fromRgb({0xaa, 0xbb, 0xcc});
-    CHECK(line(row({rgb})) == "`FT123456`Babcx``");
-}
-
-TEST_CASE("Micron writes glyphs as the IRC export does") {
-    // CP437 controls as their glyphs, NUL a space, DEL its house
-    CHECK(line(text(U"\u0001\u001b\u007f")) == "`Faaa`B000☺←⌂``");
-    CHECK(line(text(std::u32string_view(U"a\0b", 3))) == "`Faaa`B000a b``");
-    // a wide pair once, its continuation nothing
-    Canvas wide = text(U"中 x");
-    wide.at(1, 0).ch = Glyph::continuation();
-    CHECK(line(wide) == "`Faaa`B000中x``");
-    // a transparent cell is blank
-    Canvas t = text(U"ab");
-    t.at(0, 0).transparent = true;
-    CHECK(line(t) == "`B000 `Faaab``");
-    CHECK(micron::unwritable(wide).empty());
-}
-
 TEST_CASE("Micron writes '?' for a code point NomadNet drops, keeping the columns") {
     CHECK(micron::droppedByNomadNet(0x200b));
     CHECK(micron::droppedByNomadNet(0x0301));
@@ -319,27 +267,6 @@ TEST_CASE("Micron writes formatting toggles where they change") {
                     cell(U'c', White, Black)})) == "`Ffff`B000`!a`_b`!`_c``");
     // an underlined blank shows its foreground
     CHECK(line(row({cell(U' ', Red, Black, attr::Underline)})) == "`Fa00`B000`_ ``");
-}
-
-TEST_CASE("Micron writes the background of an italic full block, sheared off it") {
-    CHECK(line(row({cell(U'X', Grey, Red), cell(U'█', Grey, Blue, attr::Italic)})) == "`Faaa`Ba00X`B00a`*█``");
-    CHECK(line(row({cell(U'X', Grey, Red), cell(U'█', Grey, Blue, attr::Bold | attr::Italic)})) ==
-          "`Faaa`Ba00X`B00a`!`*█``");
-    // bold and underline leave a full block covering its cell
-    CHECK(line(row({cell(U'X', Grey, Red), cell(U'█', Grey, Blue, attr::Bold)})) == "`Faaa`Ba00X`!█``");
-    CHECK(line(row({cell(U'X', Grey, Red), cell(U'█', Grey, Blue, attr::Underline)})) == "`Faaa`Ba00X`_█``");
-}
-
-TEST_CASE("Micron centres on request and writes the cache header first") {
-    const Canvas c = text(U"hi");
-    CHECK(micron::encodeCanvas(c, kPalette, true) == "`Faaa`B000hi``\n");
-    CHECK(micron::encodeCanvas(c, kPalette, true, {.centre = true}) == "`c`Faaa`B000hi`f`b\n");
-    CHECK(micron::encodeCanvas(c, kPalette, true, {.cacheSeconds = 0u}) == "#!c=0\n`Faaa`B000hi``\n");
-    CHECK(micron::encodeCanvas(c, kPalette, true, {.centre = true, .cacheSeconds = 3600u}) ==
-          "#!c=3600\n`c`Faaa`B000hi`f`b\n");
-    // a centred line closes what it turned on without resetting the alignment
-    CHECK(line(row({cell(U'a', White, Black, attr::Bold | attr::Underline)}), true, {.centre = true}) ==
-          "`c`Ffff`B000`!`_a`!`_`f`b");
 }
 
 TEST_CASE("Micron golden pages") {

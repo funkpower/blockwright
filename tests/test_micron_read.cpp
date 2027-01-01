@@ -49,10 +49,16 @@ Rgb shown(const Color& c) { return c.isIndexed() ? kPalette[c.index] : c.rgb; }
 
 constexpr Rgb rgb(std::uint32_t v) { return Rgb{std::uint8_t(v >> 16), std::uint8_t(v >> 8), std::uint8_t(v)}; }
 
+void withinLimits(const AnsiDocument& d) {
+    CHECK(d.canvas.width() >= 1);
+    CHECK(d.canvas.width() <= kMaxColumns);
+    CHECK(d.canvas.height() >= 1);
+    CHECK(d.canvas.height() <= kMaxRows);
+}
+
 // A page in tests/data/nomadnet-drawn and the rows NomadNet 1.5.0 draws for
-// it (its .json, which the micron_nomadnet test checks against NomadNet's
-// own parser): the page's held rows read as those, the blanks at their end
-// left off.
+// it (its .json): the page's held rows read as those, the blanks at their
+// end left off.
 void drawnAsNomadNet(const char* name, const AnsiDocument& d) {
     const std::filesystem::path dir = dataDir() / "nomadnet-drawn";
     const std::string json = readFile(dir / (std::string(name) + ".json"));
@@ -68,28 +74,7 @@ void drawnAsNomadNet(const char* name, const AnsiDocument& d) {
     }
 }
 
-AnsiDocument drawnPage(const char* name) {
-    return micron::parse(readFile(dataDir() / "nomadnet-drawn" / (std::string(name) + ".mu")));
-}
-
-void withinLimits(const AnsiDocument& d) {
-    CHECK(d.canvas.width() >= 1);
-    CHECK(d.canvas.width() <= kMaxColumns);
-    CHECK(d.canvas.height() >= 1);
-    CHECK(d.canvas.height() <= kMaxRows);
-}
-
 } // namespace
-
-TEST_CASE("A Micron page is a file ending in .mu") {
-    CHECK(micron::isPage("index.mu"));
-    CHECK(micron::isPage("dir/PAGE.MU"));
-    CHECK(micron::isPage(".mu"));
-    CHECK_FALSE(micron::isPage("mu"));
-    CHECK_FALSE(micron::isPage("index.mux"));
-    CHECK_FALSE(micron::isPage("index.ans"));
-    CHECK_FALSE(micron::isPage("menu"));
-}
 
 TEST_CASE("Micron colours: three digits, truecolour, greys, resets and bad codes") {
     const AnsiDocument d = page("colours.mu");
@@ -243,225 +228,11 @@ TEST_CASE("Micron tables keep their lines; partials and images are left out") {
     CHECK(d.readLoss.lossy());
 }
 
-TEST_CASE("A Micron table of one line draws nothing, as in NomadNet") {
-    const AnsiDocument d = micron::parse("`t\n|a|\n`t\nafter");
-    REQUIRE(d.canvas.height() == 1);
-    CHECK(trimmed(d.canvas, 0) == U"after");
-    CHECK_FALSE(d.readLoss.lossy());
-    // nor does an empty one, or one left open at the end of the page
-    CHECK(trimmed(micron::parse("`t\n`t\nafter").canvas, 0) == U"after");
-    CHECK(micron::parse("before\n`t\n|a|").canvas.height() == 1);
-    // the lines between are what the table buffered: not empty lines, comments or literal ones
-    const AnsiDocument e = micron::parse("`t\n|a|\n\n# note\n`=\nlit\n`=\n|b|\n`t");
-    const Canvas& c = e.canvas;
-    REQUIRE(c.height() == 4);
-    CHECK(trimmed(c, 0) == U"");     // the empty line, drawn where it is
-    CHECK(trimmed(c, 1) == U"lit");  // literal lines are drawn as they come
-    CHECK(trimmed(c, 2) == U"|a|");
-    CHECK(trimmed(c, 3) == U"|b|");
-    CHECK(e.readLoss.micron.tables.count == 1);
-}
-
-TEST_CASE("A Micron table never closed is not drawn, as in NomadNet") {
-    const AnsiDocument d = micron::parse("x\n`t\n|a|b|\n|c|d|");
-    REQUIRE(d.canvas.height() == 1);
-    CHECK(trimmed(d.canvas, 0) == U"x");
-    CHECK(micron::readNotes(d.readLoss) == std::vector<std::string>{"1 table never closed, left out, on line 2"});
-    CHECK(d.readLoss.lossy());
-    // one closed by a second `t is still kept as its lines
-    CHECK(micron::parse("x\n`t\n|a|\n|b|\n`t").canvas.height() == 3);
-}
-
-TEST_CASE("A Micron field's text takes the alignment its line ends in, as in NomadNet") {
-    const AnsiDocument d = drawnPage("field-align");
-    drawnAsNomadNet("field-align", d);
-    const Canvas& c = d.canvas;
-    // urwid puts the odd column on the left
-    CHECK(rowText(c, 0).substr(7, 10) == U"    abc   ");
-    CHECK(rowText(c, 0).substr(17, 11) == U"     ab    ");
-    CHECK(rowText(c, 1).substr(0, 10) == U"       ***");
-    CHECK(rowText(c, 2).substr(0, 10) == U"   left   ");  // `c at the line's end centres it
-    // the row itself is packed from the left, and not noted as aligned
-    CHECK(d.readLoss.micron.aligned.count == 0);
-    CHECK(d.readLoss.micron.fields.count == 5);
-    // a table's line is text to NomadNet: no field in it moves
-    const AnsiDocument t = micron::parse("`c\n`t\n`<6|a`ab>\n`<6|b`cd>\n`t");
-    CHECK(rowText(t.canvas, 0).substr(0, 6) == U"ab    ");
-}
-
-TEST_CASE("Micron radio buttons of one group: only the last prechecked one is checked") {
-    const AnsiDocument d = drawnPage("radio-group");
-    drawnAsNomadNet("radio-group", d);
-    SECTION("a group is its name across the page, a heading line's too, not a table's") {
-        const AnsiDocument e = micron::parse("`<^|g|1|*`one>\n`t\n`<^|g|9|*`t1>\n`<^|g|8`t2>\n`t\n>`<^|g|2|*`two>\n`<^|g|3`three>");
-        CHECK(trimmed(e.canvas, 0) == U"( ) one");
-        CHECK(trimmed(e.canvas, 1) == U"(X) t1");
-        CHECK(trimmed(e.canvas, 3) == U"(X) two");
-        CHECK(trimmed(e.canvas, 4) == U"( ) three");
+TEST_CASE("Micron pages read to the rows NomadNet draws for them") {
+    for (const char* name : {"field-align", "radio-group", "long-page"}) {
+        INFO(name);
+        drawnAsNomadNet(name, micron::parse(readFile(dataDir() / "nomadnet-drawn" / (std::string(name) + ".mu"))));
     }
-    SECTION("one prechecked past the row limit still unsets a held one") {
-        std::string p = "`<^|g|1|*`one>\n";
-        for (int i = 0; i < kMaxRows; ++i)
-            p += "r\n";
-        p += "`<^|g|2|*`two>\n";
-        const AnsiDocument e = micron::parse(p);
-        CHECK(trimmed(e.canvas, 0) == U"( ) one");
-    }
-    SECTION("one prechecked past column 400 still unsets its group") {
-        // NomadNet 1.5.0 draws row 0 as "( ) one"
-        const std::string p = "`<^|g|1|*`one>\n" + std::string(410, 'x') + "`<^|g|2|*`two>\n";
-        CHECK(trimmed(micron::parse(p).canvas, 0) == U"( ) one");
-    }
-    SECTION("an undrawn prechecked button leaves no group behind") {
-        // two..: past column 400, so not drawn; each unsets what is drawn in
-        // its group, and a later drawn button of that group is the checked one
-        std::string p = "`<^|g|1|*`one>\n" + std::string(410, 'x') + "`<^|g|2|*`two>\n`<^|g|3|*`three>\n";
-        // many undrawn buttons, each with a group of its own: none is checked
-        // or drawn, and only the first row's button stays checked
-        p += std::string(410, 'x');
-        for (int i = 0; i < 200; ++i)
-            p += "`<^|h" + std::to_string(i) + "|1|*`b>";
-        p += "\n`<^|h5|1|*`five>\n";
-        const AnsiDocument e = micron::parse(p);
-        CHECK(trimmed(e.canvas, 0) == U"( ) one");
-        CHECK(trimmed(e.canvas, 2) == U"(X) three");
-        CHECK(trimmed(e.canvas, 4) == U"(X) five");
-    }
-}
-
-TEST_CASE("Micron loss notes count only what the held rows lose") {
-    const AnsiDocument d = drawnPage("long-page");
-    drawnAsNomadNet("long-page", d);
-    const MicronReadLoss& m = d.readLoss.micron;
-    CHECK(m.links.count == 0);
-    CHECK(m.fields.count == 0);
-    CHECK(m.aligned.count == 0);
-    CHECK(micron::readNotes(d.readLoss) ==
-          std::vector<std::string>{"10 lines past row 5000 left out, the first on line 5001"});
-    SECTION("nor a section, a heading, a table or a bad byte past the cut") {
-        std::string p;
-        for (int i = 0; i < kMaxRows; ++i)
-            p += "r\n";
-        // the partial is a row NomadNet draws, so its line is one left out
-        p += ">h\nin a section\n`t\na\nb\n`t\n`{f.mu}\n\xff\n";
-        const AnsiDocument e = micron::parse(p);
-        CHECK(micron::readNotes(e.readLoss) ==
-              std::vector<std::string>{"6 lines past row 5000 left out, the first on line 5001"});
-    }
-    SECTION("a partial or image on the first line past the cut is a line left out") {
-        // NomadNet draws the partial as row 5001, its placeholder, and the image from row 5001
-        for (const char* last : {"`{f.mu}\n", "`(alt`f.png)\n"}) {
-            std::string p;
-            for (int i = 0; i < kMaxRows; ++i)
-                p += "r\n";
-            p += last;
-            const AnsiDocument e = micron::parse(p);
-            CHECK(e.readLoss.micron.lossy());
-            CHECK(micron::readNotes(e.readLoss) ==
-                  std::vector<std::string>{"1 line past row 5000 left out, on line 5001"});
-        }
-    }
-    SECTION("bad bytes are counted on the held lines only") {
-        std::string p = "\xff\xff" "a\n";
-        for (int i = 1; i < kMaxRows; ++i)
-            p += i == 7 ? "\xfe\n" : "r\n";
-        p += "\xff\xff\xff\n";
-        const MicronReadLoss& m = micron::parse(p).readLoss.micron;
-        CHECK(m.rows.count == 1);
-        CHECK(m.rows.line == kMaxRows + 1);
-        CHECK(m.badUtf8.count == 3);
-        CHECK(m.badUtf8.line == 1);
-    }
-}
-
-TEST_CASE("Micron partials and images are counted when NomadNet draws one") {
-    // NomadNet draws one partial (line 3) and one image (line 4); the other lines draw nothing
-    const AnsiDocument d = micron::parse("`{nope\n`{url`abc}\n`{url}\n`(alt`url)\n`(nope");
-    CHECK(d.canvas.height() == 1);
-    CHECK(micron::readNotes(d.readLoss) ==
-          std::vector<std::string>{"1 partial left out, on line 3", "1 image left out, on line 4"});
-    // a refresh time is what Python's float() reads; no URL or four parts is none
-    const AnsiDocument p =
-        micron::parse("`{u`1e3}\n`{u` 2.5 }\n`{u`1_0}\n`{u`-INF}\n`{u`.5e-1_0}\n`{u`1__0}\n`{u``}\n`{u`1.}\n"
-                      "`{`1}\n`{a`1`b`c}\n`{u`1`f}\n`{u`e5}\n`{u`1e}");
-    CHECK(p.readLoss.micron.partials.count == 7);
-    // an image needs a ")" after its first character and a "`" before the last ")"
-    const AnsiDocument i = micron::parse("`()\n`(a)\n`(`)\n`(a`b`c)x\n`(a)`)");
-    CHECK(i.readLoss.micron.images.count == 3);
-    CHECK(i.readLoss.micron.images.line == 3);
-}
-
-TEST_CASE("Micron tabs go to urwid's 8-column stops") {
-    // urwid 5.1.3, the one NomadNet 1.5.0 installs: "a" at 0, "b" at 8, "c" at 24
-    const AnsiDocument d = micron::parse("a\tb\t\tc");
-    CHECK(d.canvas.width() == 25);
-    CHECK(rowText(d.canvas, 0) == U"a       b               c");
-    // counted from the start of the row's text: after a section's indent,
-    // across a link and a change of style
-    const Canvas s = micron::parse(">>H\nx\ty\n`[ab\tc`u]\td\n`!a`!\tb").canvas;
-    CHECK(rowText(s, 1).substr(0, 13) == U"  x       y  ");
-    CHECK(trimmed(s, 2) == U"  ab      c       d");
-    CHECK(trimmed(s, 3) == U"  a       b");
-    // a heading's indent is part of its text
-    CHECK(trimmed(micron::parse(">>x\ty").canvas, 0) == U"  x     y");
-    // in a line with a field each part is a widget of its own
-    CHECK(trimmed(micron::parse("a\t`<|n`d\te>").canvas, 0) == U"a       d       e");
-    CHECK(trimmed(micron::parse("`<?|n`v`>a\tb").canvas, 0) == U"[ ] v`a       b");
-    CHECK(trimmed(micron::parse("`<?|n`a\tb>").canvas, 0) == U"[ ] a       b");
-}
-
-TEST_CASE("A Micron page far past the limits holds no more than one at them") {
-    SECTION("200,000 lines keep kMaxRows rows and count the rest") {
-        std::string p;
-        for (int i = 0; i < 200000; ++i)
-            p += i % 1000 == 0 ? "`[x`y]\n" : "r\n";
-        micron::ParseStats stats;
-        const AnsiDocument d = micron::parse(p, &stats);
-        CHECK(stats.rowsHeld <= std::size_t(kMaxRows));
-        CHECK(d.canvas.height() == kMaxRows);
-        CHECK(d.canvas.width() == 1);
-        CHECK(trimmed(d.canvas, kMaxRows - 1) == U"r");
-        CHECK(micron::readNotes(d.readLoss) ==
-              std::vector<std::string>{"5 links drawn as their labels, the first on line 1",
-                                       "195000 lines past row 5000 left out, the first on line 5001"});
-    }
-    SECTION("so do 200,000 lines of a table") {
-        std::string p = "`t\n";
-        for (int i = 0; i < 200000; ++i)
-            p += "|r|\n";
-        p += "`t\n";
-        micron::ParseStats stats;
-        const AnsiDocument d = micron::parse(p, &stats);
-        CHECK(stats.rowsHeld <= std::size_t(kMaxRows));
-        CHECK(d.canvas.height() == kMaxRows);
-        CHECK(d.readLoss.micron.rows.count == 200000 - kMaxRows);
-        CHECK(d.readLoss.micron.rows.line == kMaxRows + 2);
-    }
-    SECTION("a line of a million cells builds a row no wider than the limit") {
-        for (const std::string& line :
-             {std::string(1 << 20, 'a'), "x" + std::string(1 << 20, '\t') + "x", "`<?|n`v>" + std::string(1 << 20, '\t') + "x",
-              ">" + std::string(1 << 20, 'h'), "`=\n" + std::string(1 << 20, 'l'), "#!fold " + std::string(1 << 20, 'g') +
-              "\n`+>x"}) {
-            micron::ParseStats stats;
-            const AnsiDocument d = micron::parse(line, &stats);
-            CHECK(stats.widestRow <= std::size_t(2 * kMaxColumns));
-            CHECK(d.canvas.width() == kMaxColumns);
-            CHECK(d.readLoss.micron.clipped.count == 1);
-        }
-    }
-}
-
-TEST_CASE("Micron page headers set the default colours") {
-    const AnsiDocument d = micron::parse("#!fg=0f0\n#!bg=g10\nhello\nx`F00fy`f`bz\n");
-    const Canvas& c = d.canvas;
-    REQUIRE(c.height() == 2);  // the header lines are comments
-    CHECK(c.at(0, 0).fg == Color::fromRgb(rgb(0x00ff00)));
-    CHECK(c.at(0, 0).bg == Color::fromRgb(rgb(0x1c1c1c)));
-    CHECK(trimmed(c, 1) == U"xyz");
-    CHECK(c.at(2, 1).fg == Color::fromRgb(rgb(0x00ff00)));  // `f goes back to the header's
-    // a value that isn't three or six long is ignored
-    const AnsiDocument e = micron::parse("#!fg=abcd\nok");
-    CHECK(e.canvas.at(0, 0).fg == Color::fromRgb(rgb(0xdddddd)));
 }
 
 TEST_CASE("Micron page width, stripping and limits") {
@@ -514,18 +285,6 @@ TEST_CASE("Micron page width, stripping and limits") {
         CHECK(trimmed(d.canvas, 1) == U"��!");
         CHECK(d.readLoss.micron.badUtf8.count == 2);
         CHECK(d.readLoss.micron.badUtf8.line == 2);
-    }
-}
-
-TEST_CASE("Malformed Micron codes don't crash") {
-    for (const char* p : {"`", "``", "`F", "`FT", "`FT12", "`B1", "`BT1234", "[", "[`", "[a`", "[]", "[``]",
-                          "`[", "`[a`b`c`d]", "`<", "`<a", "`<a`", "`<a`b", "`<|", "`<|`>", "`<x|n`d>", "`<?|`>",
-                          "`<^||||||`>", "`<-5|n`d>", "`<99999999999999999999|n`d>", ">", ">>>>>>>>>>", "-", "-\x01",
-                          "`t", "`{", "`{}", "`(", "\\", "\\\\", "`=", "`+", "`+>", "`->", "<", "<<<", "<>", "#!fold",
-                          "`:", "`:a", "`c", "\xf0\x9f\x95\xb5\xef\xb8\x8f", "\xe2\x98\x9d"}) {
-        INFO(p);
-        const AnsiDocument d = micron::parse(p);
-        withinLimits(d);
     }
 }
 

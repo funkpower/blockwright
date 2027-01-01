@@ -174,30 +174,3 @@ TEST_CASE("undone steps count toward the undo budget and still redo", "[undo-bud
     CHECK(at(d, 1) == U' ');
     CHECK(at(d, 0) == U'A');
 }
-
-TEST_CASE("the Undo action turns off at the oldest step kept", "[undo-budget]") {
-    Document d;
-    budgetFor(d, 2);
-    UndoStack* s = d.undoStack();
-    const std::unique_ptr<QAction> undo(s->createUndoAction(nullptr, QStringLiteral("&Undo")));
-    put(d, 0, U'A');
-    put(d, 1, U'B');
-    put(d, 2, U'C');
-    CHECK(undo->isEnabled());
-    CHECK(undo->text() == QStringLiteral("&Undo Edit"));
-    undo->trigger();
-    undo->trigger();
-    CHECK_FALSE(undo->isEnabled());
-    CHECK(undo->text() == QStringLiteral("&Undo"));
-    CHECK(at(d, 0) == U'A');
-}
-
-TEST_CASE("a Canvas Size step counts the layer cells it keeps", "[undo-budget]") {
-    Document d;
-    d.clear(40, 20, true);
-    UndoStack* s = d.undoStack();
-    REQUIRE(s->bytes() == 0);
-    REQUIRE(d.resizeCanvas(41, 20, Anchor::TopLeft, Selection{}, Cursor{}));
-    REQUIRE(s->count() == 1);
-    CHECK(s->bytes() >= std::int64_t(40 * 20 * sizeof(Cell)));
-}

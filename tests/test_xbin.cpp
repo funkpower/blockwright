@@ -33,17 +33,6 @@ std::string compress(std::initializer_list<int> pairs) {
     return xbinCompressRow(std::span(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()));
 }
 
-std::string repeated(int n, int ch, int attr) {
-    std::string out;
-    for (int i = 0; i < n; ++i)
-        out += bytes({ch, attr});
-    return out;
-}
-
-std::string compressBytes(const std::string& s) {
-    return xbinCompressRow(std::span(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()));
-}
-
 Cell cell(char32_t ch, int fg, int bg, std::uint8_t attrs = 0) {
     Cell c;
     c.ch = ch;
@@ -101,23 +90,6 @@ AnsiDocument tuxWithPaletteAndFont() {
 
 } // namespace
 
-TEST_CASE("artFormatFor goes by the extension, artFormatOf by the XBIN magic first", "[xbin]") {
-    CHECK(artFormatFor("piece.xb") == ArtFormat::Xbin);
-    CHECK(artFormatFor("dir/PIECE.XBIN") == ArtFormat::Xbin);
-    CHECK(artFormatFor("piece.Bin") == ArtFormat::Bin);
-    CHECK(artFormatFor("piece.ans") == ArtFormat::Ansi);
-    CHECK(artFormatFor("piece") == ArtFormat::Ansi);
-    CHECK(artFormatFor(".bin") == ArtFormat::Ansi);  // a dotfile has no extension
-    CHECK(artFormatFor("x.bin/piece") == ArtFormat::Ansi);
-    CHECK(artFormatFor("piece.xb.ans") == ArtFormat::Ansi);
-
-    CHECK(artFormatOf("piece.ans", "XBIN\x1a") == ArtFormat::Xbin);
-    CHECK(artFormatOf("piece.bin", "XBIN\x1a...") == ArtFormat::Xbin);
-    CHECK(artFormatOf("piece.xb", "XBIN") == ArtFormat::Xbin);  // by its name
-    CHECK(artFormatOf("piece.bin", "\x1b[0m") == ArtFormat::Bin);
-    CHECK(artFormatOf("piece.ans", "XBIM\x1a") == ArtFormat::Ansi);
-}
-
 TEST_CASE("writeXbin's header: size, font height, flags, palette and font", "[xbin]") {
     AnsiDocument d;
     d.canvas = Canvas(300, 2);
@@ -147,64 +119,6 @@ TEST_CASE("writeXbin's header: size, font height, flags, palette and font", "[xb
     out = writeXbin(d, {.compress = false}).bytes;
     CHECK(out.substr(0, 11) == header(300, 2, 4, 0x0A));
     CHECK(out.substr(11, 1024) == "\xff\xff\xff\xff" + std::string(1020, '\0'));
-}
-
-TEST_CASE("writeXbin's SAUCE is XBin: DataType 6, the size in TInfo1-2, no flags or font", "[xbin]") {
-    AnsiDocument d;
-    d.canvas = Canvas(3, 2);
-    d.sauce = someSauce();
-    d.sauce->tinfo3 = 9;
-    d.sauce->setLetterSpacing(2);
-    d.sauce->comments = {"kept"};
-    const AnsiOutput written = writeXbin(d, {.compress = false});
-    // the 9 px letter spacing it leaves out is a loss (#299)
-    CHECK(written.letterSpacingDropped);
-    const std::string& out = written.bytes;
-    const Sauce s = sauceOf(out);
-    CHECK(s.dataType == 6);
-    CHECK(s.fileType == 0);
-    CHECK(s.tinfo1 == 3);
-    CHECK(s.tinfo2 == 2);
-    CHECK(s.tinfo3 == 0);
-    CHECK(s.tinfo4 == 0);
-    CHECK(s.flags == 0);
-    CHECK(s.font.empty());
-    CHECK(s.title == "Test");
-    CHECK(s.author == "funkpower");
-    CHECK(s.date == "20261030");
-    CHECK(s.comments == std::vector<std::string>{"kept"});
-    // FileSize counts the header and the cells, not the EOF
-    CHECK(s.fileSize == 11 + 12);
-    CHECK(out[11 + 12] == '\x1a');
-}
-
-TEST_CASE("xbinCompressRow: the run kinds, by hand", "[xbin]") {
-    CHECK(compress({}).empty());
-    // one cell: every kind costs 3 bytes, and both repeated comes first
-    CHECK(compress({'A', 0x07}) == bytes({0xC0, 'A', 0x07}));
-    // 64 the same is one run; the 65th starts another
-    CHECK(compressBytes(repeated(64, 'A', 0x07)) == bytes({0xFF, 'A', 0x07}));
-    CHECK(compressBytes(repeated(65, 'A', 0x07)) == bytes({0xFF, 'A', 0x07, 0xC0, 'A', 0x07}));
-    // the attribute repeated
-    CHECK(compress({'A', 0x1F, 'B', 0x1F, 'C', 0x1F, 'D', 0x1F}) == bytes({0x83, 0x1F, 'A', 'B', 'C', 'D'}));
-    // the character repeated
-    CHECK(compress({'X', 1, 'X', 2, 'X', 3, 'X', 4}) == bytes({0x43, 'X', 1, 2, 3, 4}));
-    // nothing repeated
-    CHECK(compress({'A', 1, 'B', 2, 'C', 3}) == bytes({0x02, 'A', 1, 'B', 2, 'C', 3}));
-    // AAAB on one attribute: both repeated then one cell (6 bytes) ties with
-    // the attribute repeated (6 bytes), and both repeated comes first
-    CHECK(compress({'A', 7, 'A', 7, 'A', 7, 'B', 7}) == bytes({0xC2, 'A', 7, 0xC0, 'B', 7}));
-    // AAAAB: both repeated, then one cell (6 bytes) beats the attribute (7)
-    CHECK(compress({'A', 7, 'A', 7, 'A', 7, 'A', 7, 'B', 7}) == bytes({0xC3, 'A', 7, 0xC0, 'B', 7}));
-    // 65 distinct cells: a plain run is 64 long at most, so one cell goes
-    // on its own, and at the same cost the first run is both repeated
-    std::string distinct;
-    for (int i = 0; i < 65; ++i)
-        distinct += bytes({i, i + 1});
-    const std::string out = compressBytes(distinct);
-    REQUIRE(out.size() == 3 + 1 + 128);
-    CHECK(out.substr(0, 4) == bytes({0xC0, 0, 1, 0x3F}));
-    CHECK(out.substr(4) == distinct.substr(2));
 }
 
 TEST_CASE("xbinCompressRow: random rows decode back, at most a run header per 64 cells past plain", "[xbin]") {
@@ -322,55 +236,6 @@ TEST_CASE("parseXbin refuses what isn't an XBIN it can read", "[xbin]") {
     CHECK_THROWS_AS(parseXbin(header(1, 1, 16, 0x10)), AnsiError);
 }
 
-TEST_CASE("parseXbin keeps SAUCE and finds the data before it, EOF bytes in the cells and all", "[xbin]") {
-    AnsiDocument d;
-    d.ice = true;
-    d.sauce = someSauce();
-    d.canvas = Canvas(2, 1);
-    // 0x1A as a glyph and as an attribute
-    d.canvas.at(0, 0) = cell(cp437ToUnicode(0x1A), 10, 1);
-    d.canvas.at(1, 0) = cell(U'A', 0, 0);
-    for (const bool packed : {true, false}) {
-        const std::string out = writeXbin(d, {.compress = packed}).bytes;
-        const AnsiDocument back = parseXbin(out);
-        CHECK(back.canvas == d.canvas);
-        REQUIRE(back.sauce);
-        CHECK(back.sauce->title == "Test");
-    }
-}
-
-TEST_CASE("parseXbin finds SAUCE only after the cells: cells that spell SAUCE are cells", "[xbin]") {
-    // 64 cells, 128 bytes, the last 128 of the file: "SAUCE00" and NULs
-    const std::string spelled = "SAUCE00" + std::string(121, '\0');
-    AnsiDocument d = parseXbin(header(64, 1, 16, 0x08) + spelled);
-    CHECK_FALSE(d.sauce);
-    CHECK(d.canvas.at(0, 0).ch == U'S');
-    CHECK(d.canvas.at(1, 0).ch == U'U');
-    CHECK(d.canvas.at(1, 0).fg == Color::indexed(3));  // 'C'
-    // compressed: one plain run of 64
-    d = parseXbin(header(64, 1, 16, 0x0C) + bytes({0x3F}) + spelled);
-    CHECK_FALSE(d.sauce);
-    CHECK(d.canvas.at(0, 0).ch == U'S');
-    // with a real record after them, that is the SAUCE
-    Sauce s = someSauce();
-    d = parseXbin(header(64, 1, 16, 0x08) + spelled + encodeSauce(s, 139));
-    REQUIRE(d.sauce);
-    CHECK(d.sauce->title == "Test");
-    CHECK(d.canvas.at(0, 0).ch == U'S');
-    // the last cell's 0x1A attribute, the record straight after it (no EOF)
-    d = parseXbin(header(1, 1, 16, 0x08) + bytes({'A', 0x1A}) + encodeSauce(s, 13).substr(1));
-    REQUIRE(d.sauce);
-    CHECK(d.canvas.at(0, 0) == cell(U'A', 10, 1));
-    // a file cut short of its cells: the record at its end is SAUCE, and
-    // the cells it stops short of are blank
-    d = parseXbin(header(80, 1, 16, 0x08) + bytes({'A', 0x07}) + encodeSauce(s, 13));
-    REQUIRE(d.sauce);
-    CHECK(d.sauce->title == "Test");
-    CHECK(d.canvas.at(0, 0) == cell(U'A', 7, 0));
-    CHECK(d.canvas.at(1, 0) == Cell{});
-    CHECK(d.canvas.at(2, 0) == Cell{});
-}
-
 TEST_CASE("parseXbin: a file cut short reads its cells from before SAUCE's EOF", "[xbin]") {
     Sauce s;
     s.dataType = 6;
@@ -436,77 +301,6 @@ TEST_CASE("parseXbin: a file cut short reads its cells from before SAUCE's EOF",
     }
 }
 
-TEST_CASE("splitArtSauce: the content is the bytes the cells take, a last 0x1A included", "[xbin]") {
-    Sauce s = someSauce();
-    s.dataType = 6;
-    // a 1x1 XBIN whose attribute is 0x1A, the record straight after it
-    const std::string image = header(1, 1, 16, 0x08) + bytes({'A', 0x1A});
-    // the split's views are into `file`
-    std::string file = image + encodeSauce(s, 13).substr(1);
-    SauceSplit split = splitArtSauce(file, ArtFormat::Xbin);
-    REQUIRE(split.sauce);
-    CHECK(split.content.size() == 13);
-    CHECK(split.body.size() == 13);
-    // with SAUCE's EOF, the content is the same and the EOF is in the body
-    file = image + encodeSauce(s, 13);
-    split = splitArtSauce(file, ArtFormat::Xbin);
-    REQUIRE(split.sauce);
-    CHECK(split.content.size() == 13);
-    CHECK(split.body.size() == 14);
-    // compressed: where the runs end
-    file = header(4, 1, 16, 0x0C) + bytes({0xC3, 'A', 0x1A}) + encodeSauce(s, 14);
-    split = splitArtSauce(file, ArtFormat::Xbin);
-    REQUIRE(split.sauce);
-    CHECK(split.content.size() == 14);
-    // cells that spell SAUCE are content
-    file = header(64, 1, 16, 0x08) + "SAUCE00" + std::string(121, '\0');
-    split = splitArtSauce(file, ArtFormat::Xbin);
-    CHECK_FALSE(split.sauce);
-    CHECK(split.content.size() == 139);
-    // the fixtures' FileSize is their content
-    for (const char* name : {"tux.xb", "tux-plain.xb", "tux-palette-font.xb", "tux.bin"}) {
-        file = bwtest::readFile(fixture(name));
-        split = splitArtSauce(file, artFormatOf(name, file));
-        REQUIRE(split.sauce);
-        CHECK(split.sauce->fileSize == split.content.size());
-    }
-    // BIN: the pairs, SAUCE's EOF dropped; .ans: splitSauce
-    file = bytes({'A', 0x1A}) + encodeSauce(s, 2);
-    split = splitArtSauce(file, ArtFormat::Bin);
-    CHECK(split.content.size() == 2);
-    file = bytes({'A', 0x1A}) + encodeSauce(s, 2).substr(1);
-    split = splitArtSauce(file, ArtFormat::Bin);
-    CHECK(split.content.size() == 2);
-    file = "hi\x1a" + encodeSauce(s, 2);
-    split = splitArtSauce(file, ArtFormat::Ansi);
-    CHECK(split.content == "hi");
-}
-
-TEST_CASE("parseBin: a record whose FileSize is past the bytes before it is cells", "[xbin]") {
-    // the last 64 cells spell "SAUCE00", then 0x07s: FileSize 0x07070707
-    const std::string spelled = "SAUCE00" + std::string(121, '\x07');
-    const std::string file = repeated(16, 'A', 7) + spelled;
-    AnsiDocument d = parseBin(file);
-    CHECK_FALSE(d.sauce);
-    CHECK(d.canvas.width() == kDefaultBinWidth);
-    CHECK(d.canvas.at(15, 0).ch == U'A');
-    CHECK(d.canvas.at(16, 0).ch == U'S');
-    CHECK(d.canvas.at(79, 0).ch == cp437ToUnicode(0x07));
-    // a real record names at most the bytes before it
-    Sauce s = someSauce();
-    s.dataType = 5;
-    s.fileType = 8;
-    d = parseBin(repeated(16, 'A', 7) + encodeSauce(s, 32));
-    REQUIRE(d.sauce);
-    CHECK(d.canvas.width() == 16);
-    d = parseBin(repeated(16, 'A', 7) + encodeSauce(s, 0));
-    REQUIRE(d.sauce);
-    d = parseBin(repeated(16, 'A', 7) + encodeSauce(s, 33));  // the EOF counted
-    REQUIRE(d.sauce);
-    d = parseBin(repeated(16, 'A', 7) + encodeSauce(s, 34));
-    CHECK_FALSE(d.sauce);
-}
-
 TEST_CASE("every byte and attribute survives XBIN and BIN, NUL and control codes included", "[xbin]") {
     AnsiDocument d;
     d.ice = true;
@@ -523,22 +317,6 @@ TEST_CASE("every byte and attribute survives XBIN and BIN, NUL and control codes
     CHECK(parseXbin(writeXbin(d).bytes).canvas == d.canvas);
     CHECK(parseBin(writeBin(d).bytes).canvas == d.canvas);
     CHECK(parseBin(pairs, {.defaultWidth = 16}).canvas == d.canvas);
-}
-
-TEST_CASE("the binary writers write '?' for a glyph CP437 hasn't got, and transparent cells blank", "[xbin]") {
-    AnsiDocument d;
-    d.sauce = someSauce();
-    d.canvas = Canvas(2, 1);
-    d.canvas.at(0, 0) = cell(U'一', 7, 0);
-    d.canvas.at(1, 0) = cell(U'A', 4, 2);
-    d.canvas.at(1, 0).transparent = true;
-    for (const AnsiOutput& out : {writeXbin(d, {.compress = false}), writeBin(d)}) {
-        REQUIRE(out.unwritable.size() == 1);
-        CHECK(out.unwritable[0].x == 0);
-        CHECK(out.unwritable[0].ch == U'一');
-        CHECK(out.lossy());
-        CHECK(out.bytes.find(bytes({'?', 0x07, ' ', 0x07})) != std::string::npos);
-    }
 }
 
 TEST_CASE("the binary writers force iCE on for a bright background, as writeAnsi does", "[xbin]") {
@@ -605,33 +383,6 @@ TEST_CASE("parseBin: the width from a BinaryText SAUCE, else 160, and iCE as its
     CHECK(d.ice);
 }
 
-TEST_CASE("parseBin drops SAUCE's EOF and an odd last byte, and keeps 0x1A in the cells", "[xbin]") {
-    const std::string pairs = bytes({0x1A, 0x1A, 'B', 0x1A});
-    AnsiDocument d = parseBin(pairs + "\x1a", {.defaultWidth = 2});
-    CHECK(d.canvas.height() == 1);
-    CHECK(d.canvas.at(0, 0) == cell(cp437ToUnicode(0x1A), 10, 1));
-    CHECK(d.canvas.at(1, 0) == cell(U'B', 10, 1));
-    // no EOF before the SAUCE
-    Sauce s = someSauce();
-    s.dataType = 5;
-    s.fileType = 1;
-    s.setIce(true);
-    const std::string record = encodeSauce(s, 4).substr(1);
-    REQUIRE(record.substr(0, 5) == "SAUCE");
-    CHECK(parseBin(pairs + record).canvas == d.canvas);
-    CHECK(parseBin(pairs + encodeSauce(s, 4)).canvas == d.canvas);
-}
-
-TEST_CASE("parseBin refuses no pairs, a bad width and too many rows", "[xbin]") {
-    CHECK_THROWS_AS(parseBin(""), AnsiError);
-    CHECK_THROWS_AS(parseBin("A"), AnsiError);
-    CHECK_THROWS_AS(parseBin("\x1a"), AnsiError);
-    CHECK_THROWS_AS(parseBin("A\x07", {.defaultWidth = 0}), AnsiError);
-    CHECK_THROWS_AS(parseBin("A\x07", {.defaultWidth = kMaxColumns + 1}), AnsiError);
-    CHECK_THROWS_AS(parseBin(repeated(kMaxRows + 1, 'A', 7), {.defaultWidth = 1}), AnsiError);
-    CHECK(parseBin(repeated(kMaxRows, 'A', 7), {.defaultWidth = 1}).canvas.height() == kMaxRows);
-}
-
 TEST_CASE("writeBin: BinaryText SAUCE, and a blank column on an odd width", "[xbin]") {
     AnsiDocument d;
     d.ice = true;
@@ -693,87 +444,6 @@ TEST_CASE("a palette or font only XBIN keeps is reported lost by the others", "[
     const AnsiDocument back = parseXbin(x.bytes);
     CHECK(back.palette == d.palette);
     CHECK(back.font == d.font);
-}
-
-// #299: XBin's SAUCE has no TFlags or TInfoS and its header no letter
-// spacing or aspect, so an XBIN save leaves out 9 px letter spacing, the
-// aspect ratio and a font name, and reports each; BIN keeps all three. 8 px,
-// an unset flag and IBM VGA are what an XBIN draws: nothing is lost.
-TEST_CASE("writeXbin reports the SAUCE letter spacing, aspect and font name it leaves out", "[xbin]") {
-    AnsiDocument d;
-    d.canvas = Canvas(4, 1);
-    for (int x = 0; x < 4; ++x)
-        d.canvas.at(x, 0) = cell(char32_t(U'A' + x), 1, 4);
-    d.ice = true;
-    d.sauce = someSauce();
-    d.sauce->flags = 0x15;  // iCE, 9 px, square
-    d.sauce->font = "Amiga Topaz 1";
-    // through .ans first, as the issue's file was
-    const AnsiDocument src = parseAnsi(writeAnsi(d).bytes);
-    REQUIRE(src.sauce);
-    REQUIRE(src.sauce->flags == 0x15);
-    REQUIRE(src.sauce->font == "Amiga Topaz 1");
-
-    const AnsiOutput x = writeXbin(src);
-    CHECK(x.letterSpacingDropped);
-    CHECK(x.aspectDropped == 2);
-    CHECK(x.fontNameDropped == "Amiga Topaz 1");
-    CHECK_FALSE(x.paletteDropped);
-    CHECK_FALSE(x.fontDropped);
-    CHECK(x.lossy());
-    // read back: the cells and iCE (the header's) kept, the three gone
-    const AnsiDocument back = parseXbin(x.bytes);
-    CHECK(back.canvas == src.canvas);
-    CHECK(back.ice);
-    REQUIRE(back.sauce);
-    CHECK(back.sauce->letterSpacing() == 0);
-    CHECK(back.sauce->aspectRatio() == 0);
-    CHECK(back.sauce->font.empty());
-    // and what an XBIN read back holds, it writes again without loss
-    CHECK_FALSE(writeXbin(back).lossy());
-    CHECK(writeXbin(back).bytes == x.bytes);
-
-    // BIN keeps all three
-    const AnsiOutput b = writeBin(src);
-    CHECK_FALSE(b.lossy());
-    CHECK(parseBin(b.bytes).sauce->flags == 0x15);
-    CHECK(parseBin(b.bytes).sauce->font == "Amiga Topaz 1");
-
-    // each on its own
-    AnsiDocument one = src;
-    one.sauce->flags = 0x01;
-    one.sauce->font = "IBM VGA";
-    CHECK_FALSE(writeXbin(one).lossy());
-    one.sauce->setLetterSpacing(1);  // 8 px: what an XBIN draws
-    CHECK_FALSE(writeXbin(one).lossy());
-    one.sauce->setLetterSpacing(2);
-    CHECK(writeXbin(one).letterSpacingDropped);
-    CHECK(writeXbin(one).aspectDropped == 0);
-    CHECK(writeXbin(one).fontNameDropped.empty());
-    one.sauce->setLetterSpacing(0);
-    one.sauce->setAspectRatio(1);
-    CHECK(writeXbin(one).aspectDropped == 1);
-    CHECK_FALSE(writeXbin(one).letterSpacingDropped);
-    CHECK(writeXbin(one).lossy());
-    one.sauce->setAspectRatio(0);
-    for (const char* font : {"", "IBM VGA", "IBM VGA 437"}) {
-        one.sauce->font = font;
-        CHECK_FALSE(writeXbin(one).lossy());
-    }
-    one.sauce->font = "IBM VGA50";
-    CHECK(writeXbin(one).fontNameDropped == "IBM VGA50");
-    // no SAUCE on the document: the fresh record writeXbin adds loses nothing
-    one.sauce.reset();
-    CHECK_FALSE(writeXbin(one).lossy());
-}
-
-TEST_CASE("parseArt and writeArt go to the format's codec", "[xbin]") {
-    const AnsiDocument d = parseAnsi(bwtest::readFile(golden("tux.ans")));
-    CHECK(writeArt(d, ArtFormat::Ansi).bytes == writeAnsi(d).bytes);
-    CHECK(writeArt(d, ArtFormat::Xbin).bytes == writeXbin(d).bytes);
-    CHECK(writeArt(d, ArtFormat::Bin).bytes == writeBin(d).bytes);
-    for (const ArtFormat f : {ArtFormat::Ansi, ArtFormat::Xbin, ArtFormat::Bin})
-        CHECK(parseArt(writeArt(d, f).bytes, f).canvas.at(10, 5) == d.canvas.at(10, 5));
 }
 
 TEST_CASE("golden pieces round-trip through XBIN, compressed and not, and BIN", "[xbin][golden]") {

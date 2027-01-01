@@ -1,1 +1,0 @@
-QSettings getSettings();

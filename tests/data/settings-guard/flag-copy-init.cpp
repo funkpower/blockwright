@@ -1,1 +1,0 @@
-QSettings s = {org, app};

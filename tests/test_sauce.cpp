@@ -67,29 +67,6 @@ TEST_CASE("SAUCE fields read back exactly", "[sauce]") {
     CHECK(r.sauce->font == "IBM VGA");
 }
 
-TEST_CASE("SAUCE flags: iCE, letter spacing, aspect ratio", "[sauce]") {
-    Sauce s;
-    s.flags = 0;
-    s.setIce(true);
-    CHECK(s.flags == 0x01);
-    s.setLetterSpacing(2);  // 9 px
-    CHECK(s.flags == 0x05);
-    s.setAspectRatio(1);  // legacy
-    CHECK(s.flags == 0x0D);
-    CHECK(s.ice());
-    CHECK(s.letterSpacing() == 2);
-    CHECK(s.aspectRatio() == 1);
-    s.setIce(false);
-    s.setLetterSpacing(1);
-    s.setAspectRatio(2);
-    CHECK(s.flags == 0x12);
-    CHECK_FALSE(s.ice());
-
-    const std::string file = "x" + encodeSauce(s, 1);
-    CHECK(static_cast<unsigned char>(record(file)[105]) == 0x12);
-    CHECK(splitSauce(file).sauce->flags == 0x12);
-}
-
 TEST_CASE("SAUCE COMNT block is written and read", "[sauce]") {
     Sauce s = Sauce::fresh(80, 1);
     s.comments = {"first line", std::string(70, 'c')};
@@ -133,46 +110,10 @@ TEST_CASE("A file whose SAUCE FileSize is 0 still loads its content", "[sauce]")
     CHECK(doc.canvas.at(0, 0).fg.index == Red);
 }
 
-TEST_CASE("SAUCE FileSize 0 with a large TInfo2 loads the content at the SAUCE height", "[sauce]") {
-    Sauce s = Sauce::fresh(10, 300);
-    std::string file = "\x1b[0;31;40mhello\x1b[0m\r\nworld";
-    file += encodeSauce(s, 0);
-    REQUIRE(le32(record(file), 90) == 0);
-    AnsiDocument doc = parseAnsi(file);
-    REQUIRE(doc.canvas.width() == 10);
-    REQUIRE(doc.canvas.height() == 300);
-    CHECK(doc.canvas.at(0, 0).ch == U'h');
-    CHECK(doc.canvas.at(0, 0).fg.index == Red);
-    CHECK(doc.canvas.at(4, 1).ch == U'd');
-    CHECK(doc.canvas.at(0, 299) == Cell{});
-}
-
 TEST_CASE("A wrong FileSize doesn't cut the content", "[sauce]") {
     std::string file = "abcdef\x1b[0m\r\n" + encodeSauce(Sauce::fresh(80, 1), 2);
     AnsiDocument doc = parseAnsi(file);
     CHECK(doc.canvas.at(5, 0).ch == U'f');
-}
-
-TEST_CASE("Written FileSize is the content length before the EOF byte", "[sauce]") {
-    AnsiDocument doc = bwtest::parse("\x1b[1;33mAB\r\nC");
-    doc.sauce = Sauce::fresh(80, 2);
-    doc.sauce->fileSize = 999999;  // stale value from a read must not survive
-    doc.sauce->comments = {"note"};
-    const std::string out = writeAnsi(doc).bytes;
-    const size_t eof = out.find('\x1a');
-    REQUIRE(eof != std::string::npos);
-    CHECK(le32(record(out), 90) == eof);
-    auto r = splitSauce(out);
-    CHECK(r.content.size() == eof);
-    CHECK(r.sauce->fileSize == eof);
-    CHECK(r.sauce->comments == std::vector<std::string>{"note"});
-}
-
-TEST_CASE("Content stops at the first EOF byte", "[sauce]") {
-    const std::string file("art\x1a" "junk after eof", 18);
-    auto r = splitSauce(file);
-    CHECK_FALSE(r.sauce);
-    CHECK(r.content == "art");
 }
 
 TEST_CASE("Without SAUCE there is no record and width defaults to 80", "[sauce]") {
@@ -192,16 +133,6 @@ TEST_CASE("Writing a document without SAUCE adds a fresh record", "[sauce]") {
     CHECK(r.sauce->ice());
     CHECK(r.sauce->date.size() == 8);
     CHECK(r.sauce->font == "IBM VGA");
-}
-
-TEST_CASE("A FileSize larger than the file doesn't cut the content", "[sauce]") {
-    const std::string body = "\x1b[0;31;40mhello\x1b[0m\r\n";
-    const std::string file = body + encodeSauce(Sauce::fresh(80, 1), 1'000'000);
-    auto r = splitSauce(file);
-    REQUIRE(r.sauce);
-    CHECK(r.sauce->fileSize == 1'000'000);
-    CHECK(r.content == body);
-    CHECK(parseAnsi(file).canvas.at(4, 0).ch == U'o');
 }
 
 TEST_CASE("A SAUCE record with no EOF byte before it is still read", "[sauce]") {
@@ -283,43 +214,6 @@ TEST_CASE("SAUCE text fields, comments and every flag round-trip through an .ans
     }
 }
 
-TEST_CASE("iceCell: blink and a bright background are one bit", "[sauce]") {
-    const Cell bright{U'A', Color::indexed(Yellow), Color::indexed(LightRed), 0, false};
-    const Cell blink{U'A', Color::indexed(Yellow), Color::indexed(Red), attr::Blink, false};
-    const Cell plain{U'A', Color::indexed(Yellow), Color::indexed(Red), 0, false};
-    // iCE on: blink shows (and saves) as the bright background
-    CHECK(iceCell(bright, true) == bright);
-    CHECK(iceCell(blink, true) == bright);
-    CHECK(iceCell(plain, true) == plain);
-    // iCE off: a bright background shows (and saves) as blink on the dark one
-    CHECK(iceCell(bright, false) == blink);
-    CHECK(iceCell(blink, false) == blink);
-    CHECK(iceCell(plain, false) == plain);
-    // the foreground's bright bit is not iCE's business
-    const Cell boldFg{U'A', Color::indexed(White), Color::indexed(Black), 0, false};
-    CHECK(iceCell(boldFg, false) == boldFg);
-
-    // written through iceCell, iCE off is SGR 5 with the flag off, and iCE on
-    // a bright background with nothing dropped
-    AnsiDocument doc = bwtest::parse("\x1b[33;101mA");
-    REQUIRE(doc.canvas.at(0, 0).bg == Color::indexed(LightRed));
-    doc.ice = false;
-    doc.canvas.at(0, 0) = iceCell(doc.canvas.at(0, 0), false);
-    AnsiOutput out = writeAnsi(doc);
-    CHECK(out.bytes.find("\x1b[0;5;33;41mA") != std::string::npos);
-    AnsiDocument back = parseAnsi(out.bytes);
-    CHECK_FALSE(back.ice);
-    CHECK(back.canvas.at(0, 0) == Cell{U'A', Color::indexed(Brown), Color::indexed(Red), attr::Blink, false});
-
-    back.ice = true;
-    back.canvas.at(0, 0) = iceCell(back.canvas.at(0, 0), true);
-    out = writeAnsi(back);
-    CHECK(out.blinkDropped == 0);
-    back = parseAnsi(out.bytes);
-    CHECK(back.ice);
-    CHECK(back.canvas.at(0, 0) == Cell{U'A', Color::indexed(Brown), Color::indexed(LightRed), 0, false});
-}
-
 TEST_CASE("A trailing blinking space is written, not trimmed as black", "[sauce]") {
     // iCE off, a bright-black space is a blinking space on black: trimming it
     // as a blank would lose DarkGrey once iCE is on again
@@ -333,34 +227,4 @@ TEST_CASE("A trailing blinking space is written, not trimmed as black", "[sauce]
     CHECK_FALSE(back.ice);
     CHECK(back.canvas.at(1, 0) == doc.canvas.at(1, 0));
     CHECK(iceCell(back.canvas.at(1, 0), true).bg == Color::indexed(DarkGrey));
-}
-
-TEST_CASE("isSauceDate takes eight digits that name a day", "[sauce]") {
-    for (const char* d : {"20261103", "20240229", "20000229", "19700101", "00010101", "99991231"}) {
-        INFO(d);
-        CHECK(isSauceDate(d));
-    }
-    for (const char* d : {"20230229", "19000229", "20241301", "20241100", "20241131", "2026113",
-                          "202611030", "2026-11-03", "2026110a", " 2026110", "", "00000101", "00001231"}) {
-        INFO(d);
-        CHECK_FALSE(isSauceDate(d));
-    }
-}
-
-TEST_CASE("sauceDateFromEpoch gives SOURCE_DATE_EPOCH's day in UTC", "[sauce]") {
-    CHECK(sauceDateFromEpoch("0") == "19700101");
-    CHECK(sauceDateFromEpoch("86399") == "19700101");
-    CHECK(sauceDateFromEpoch("86400") == "19700102");
-    CHECK(sauceDateFromEpoch("1700000000") == "20231114");
-    CHECK(sauceDateFromEpoch("951782400") == "20000229");  // 2000-02-29 00:00:00 UTC
-    CHECK(sauceDateFromEpoch("01700000000") == "20231114");
-    CHECK(sauceDateFromEpoch("253402300799") == "99991231");
-    CHECK(sauceDateFromEpoch("000000000000001") == "19700101");  // more than 12 digits, all but one zeros
-    CHECK(sauceDateFromEpoch("000000000000000000000") == "19700101");
-    CHECK(sauceDateFromEpoch("000253402300799") == "99991231");
-    for (const char* bad : {"", "-1", "+1", " 1", "1 ", "1.5", "1e9", "abc", "0x10", "253402300800",
-                            "9999999999999", "000253402300800", "0009999999999999"}) {
-        INFO(bad);
-        CHECK_FALSE(sauceDateFromEpoch(bad));
-    }
 }

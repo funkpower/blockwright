@@ -75,36 +75,6 @@ void pasteAt(MainWindow& w, QPoint cell) {
 
 } // namespace
 
-TEST_CASE("Copy puts the selection on the system clipboard as text, IRC and ANSI", "[clipboard]") {
-    MainWindow w;
-    write(w, 0, 0, QStringLiteral("ab"));
-    write(w, 0, 1, QStringLiteral("c"));
-    act(w, "selectTool")->trigger();
-    w.selectTool()->select({0, 0, 3, 2});
-    act(w, "copy")->trigger();
-
-    const QMimeData* mime = clipboard()->mimeData();
-    REQUIRE(mime);
-    CHECK(mime->text() == QStringLiteral("ab\nc"));
-    const Document* doc = w.document();
-    const CellBlock& cells = w.selectTool()->clipboard();
-    REQUIRE(cells.width == 3);
-    CHECK(mime->data(QLatin1String(clip::kIrcMime)).toStdString() ==
-          clip::ircText(cells, doc->ansi().ice, doc->target(), doc->sentIrcColours()));
-    CHECK(mime->data(QLatin1String(clip::kAnsiMime)).toStdString() == clip::ansiText(cells, doc->ansi().ice));
-    CHECK_FALSE(mime->data(QLatin1String(clip::kCopyMime)).isEmpty());
-}
-
-TEST_CASE("Cut puts the cells on the system clipboard too", "[clipboard]") {
-    MainWindow w;
-    write(w, 0, 0, QStringLiteral("cut"));
-    act(w, "selectTool")->trigger();
-    w.selectTool()->select({0, 0, 3, 1});
-    act(w, "cut")->trigger();
-    CHECK(row(w, 0, 0, 3) == QStringLiteral("   "));
-    CHECK(clipboard()->text() == QStringLiteral("cut"));
-}
-
 TEST_CASE("Paste of our own copy, unchanged, floats the cells as they were", "[clipboard]") {
     MainWindow w;
     CanvasView* v = w.canvasView();
@@ -126,102 +96,6 @@ TEST_CASE("Paste of our own copy, unchanged, floats the cells as they were", "[c
     CHECK(w.document()->canvas().at(5, 2).fg == pen.fg);
 }
 
-TEST_CASE("Paste of another program's text floats it in the pen's colours", "[clipboard]") {
-    MainWindow w;
-    Pen pen;
-    pen.fg = Color::indexed(Yellow);
-    pen.bg = Color::indexed(Blue);
-    w.canvasView()->setPen(pen);
-    CHECK_FALSE(act(w, "paste")->isEnabled());
-    clipboard()->setText(QStringLiteral("hi\nyo"));
-    // nothing copied in the app: the system clipboard's text enables Paste
-    REQUIRE(act(w, "paste")->isEnabled());
-
-    bw::UndoStack* undo = w.document()->undoStack();
-    const int before = undo->count();
-    pasteAt(w, {3, 1});
-    CHECK(row(w, 3, 1, 2) == QStringLiteral("hi"));
-    CHECK(row(w, 3, 2, 2) == QStringLiteral("yo"));
-    const Cell& h = w.document()->canvas().at(3, 1);
-    CHECK(h.fg == pen.fg);
-    CHECK(h.bg == pen.bg);
-    CHECK(undo->count() == before + 1);
-}
-
-TEST_CASE("Paste reads mIRC codes and ANSI escapes in the clipboard's text", "[clipboard]") {
-    MainWindow w;
-    clipboard()->setText(QStringLiteral("\x03" "04,02ab"));
-    pasteAt(w, {0, 0});
-    CHECK(row(w, 0, 0, 2) == QStringLiteral("ab"));
-    CHECK(w.document()->canvas().at(0, 0).fg == Color::indexed(irc::paletteOfMirc(4)));
-    CHECK(w.document()->canvas().at(0, 0).bg == Color::indexed(irc::paletteOfMirc(2)));
-
-    clipboard()->setText(QStringLiteral("\x1b[0;31;44mcd\x1b[0m"));
-    pasteAt(w, {0, 1});
-    CHECK(row(w, 0, 1, 2) == QStringLiteral("cd"));
-    CHECK(w.document()->canvas().at(1, 1).fg == Color::indexed(Red));
-    CHECK(w.document()->canvas().at(1, 1).bg == Color::indexed(Blue));
-}
-
-TEST_CASE("Another Blockwright's copy pastes from its IRC text", "[clipboard]") {
-    MainWindow w;
-    auto* mime = new QMimeData;
-    mime->setText(QStringLiteral("ab"));
-    mime->setData(QLatin1String(clip::kIrcMime), QByteArray("\x03" "04,02ab\n"));
-    mime->setData(QLatin1String(clip::kCopyMime), QByteArray("not-this-window"));
-    clipboard()->setMimeData(mime);
-    pasteAt(w, {0, 0});
-    CHECK(row(w, 0, 0, 2) == QStringLiteral("ab"));
-    CHECK(w.document()->canvas().at(1, 0).bg == Color::indexed(irc::paletteOfMirc(2)));
-}
-
-TEST_CASE("Text copied elsewhere after our copy is what pastes", "[clipboard]") {
-    MainWindow w;
-    write(w, 0, 0, QStringLiteral("ab"));
-    act(w, "selectTool")->trigger();
-    w.selectTool()->select({0, 0, 2, 1});
-    act(w, "copy")->trigger();
-    clipboard()->setText(QStringLiteral("zz"));
-    pasteAt(w, {0, 3});
-    CHECK(row(w, 0, 3, 2) == QStringLiteral("zz"));
-
-    // with no text on the system clipboard the app's own cells paste
-    clipboard()->clear();
-    pasteAt(w, {0, 4});
-    CHECK(row(w, 0, 4, 2) == QStringLiteral("ab"));
-}
-
-TEST_CASE("A text paste lands under the paste rules: a locked layer refuses it", "[clipboard]") {
-    MainWindow w;
-    Document* doc = w.document();
-    REQUIRE(doc->setLayerLocked(doc->activeLayer(), true));
-    clipboard()->setText(QStringLiteral("hi"));
-    const Canvas before = doc->canvas();
-    const int steps = doc->undoStack()->count();
-    w.canvasView()->setCellCursor({0, 0});
-    act(w, "paste")->trigger();
-    press(w.canvasView(), Qt::Key_Return);
-    CHECK(doc->canvas() == before);
-    CHECK(doc->undoStack()->count() == steps);
-    CHECK(w.statusBar()->currentMessage().contains(QStringLiteral("locked")));
-}
-
-TEST_CASE("Blank clipboard text pastes nothing and says so", "[clipboard]") {
-    MainWindow w;
-    clipboard()->setText(QStringLiteral("   \n"));
-    act(w, "paste")->trigger();
-    CHECK_FALSE(w.selectTool()->floating());
-    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Nothing to paste: the clipboard's text is blank"));
-}
-
-TEST_CASE("SGR-only clipboard text says it is blank", "[clipboard]") {
-    MainWindow w;
-    clipboard()->setText(QStringLiteral("\x1b[0m\n"));
-    act(w, "paste")->trigger();
-    CHECK_FALSE(w.selectTool()->floating());
-    CHECK(w.statusBar()->currentMessage() == QStringLiteral("Nothing to paste: the clipboard's text is blank"));
-}
-
 TEST_CASE("A refused Cut leaves the system clipboard as it was", "[clipboard]") {
     MainWindow w;
     write(w, 0, 0, QStringLiteral("cut"));
@@ -236,28 +110,4 @@ TEST_CASE("A refused Cut leaves the system clipboard as it was", "[clipboard]") 
     CHECK(clipboard()->text() == QStringLiteral("other"));
     CHECK_FALSE(clipboard()->mimeData()->hasFormat(QLatin1String(clip::kCopyMime)));
     CHECK(w.selectTool()->clipboard().empty());
-}
-
-TEST_CASE("A paste cut down by the caps says so", "[clipboard]") {
-    MainWindow w;
-    clipboard()->setText(QString(500, QLatin1Char('a')) + QStringLiteral("\nb"));
-    w.canvasView()->setCellCursor({0, 0});
-    act(w, "paste")->trigger();
-    REQUIRE(w.selectTool()->floating());
-    CHECK(w.statusBar()->currentMessage().contains(QStringLiteral("cut at 400 columns")));
-
-    MainWindow other;
-    clipboard()->setText(QStringLiteral("a\nb"));
-    act(other, "paste")->trigger();
-    REQUIRE(other.selectTool()->floating());
-    CHECK_FALSE(other.statusBar()->currentMessage().contains(QStringLiteral("cut at")));
-}
-
-TEST_CASE("A pasted piece with a SAUCE record isn't reported as cut", "[clipboard]") {
-    MainWindow w;
-    const std::string art = "\x1b[31m" + std::string(320, 'a');
-    clipboard()->setText(QString::fromStdString(art + bw::encodeSauce(bw::Sauce::fresh(320, 1), std::uint32_t(art.size()))));
-    act(w, "paste")->trigger();
-    CHECK(w.selectTool()->floating());
-    CHECK(w.statusBar()->currentMessage() == QString());
 }

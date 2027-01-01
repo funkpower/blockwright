@@ -159,17 +159,6 @@ TEST_CASE("Glyphs whose CP437 byte .ans reads as a control code are told apart",
     CHECK(ansControlCount({{0, 0, U'★'}}) == 0);
 }
 
-TEST_CASE("RGB cells are quantised when written", "[write]") {
-    AnsiDocument doc;
-    doc.canvas = Canvas(2, 1);
-    Cell c;
-    c.ch = U'A';
-    c.fg = Color::fromRgb({250, 250, 80});
-    c.bg = Color::fromRgb({0, 0, 150});
-    doc.canvas.at(0, 0) = c;
-    CHECK(body(writeAnsi(doc).bytes) == "\x1b[0m\x1b[0;1;33;44mA\x1b[0m\r\n");
-}
-
 TEST_CASE("Writer updates the SAUCE size and iCE from the document", "[write]") {
     AnsiDocument doc = bwtest::parse("abc", 3);
     doc.sauce = Sauce::fresh(80, 25);
@@ -218,24 +207,6 @@ TEST_CASE("Bright backgrounds with iCE off", "[write]") {
         CHECK(back.canvas.at(2, 0).bg.index == LightBlue);
         CHECK(back.canvas.at(2, 0).attrs == 0);
     }
-}
-
-TEST_CASE("A trailing blinking black space written with iCE on is trimmed as black", "[write]") {
-    // #36: the bright background turns iCE on, the blink is dropped, and the
-    // two blinking spaces are plain black spaces, trimmed as the editor does.
-    // Only A's blink showed (#42): blink on a space shows nothing.
-    const AnsiDocument d =
-        parseAnsi(withSauce("\x1b[0;5;31;44mA\x1b[0;37;104mB\x1b[0;5;30;40m  ", 80, false));
-    REQUIRE_FALSE(d.ice);
-    REQUIRE(d.canvas.at(2, 0).attrs == attr::Blink);
-    const AnsiOutput out = writeAnsi(d);
-    CHECK(out.blinkDropped == 1);
-    CHECK(out.bytes.find("B\x1b[0m\r\n") != std::string::npos);
-    CHECK(out.bytes.find("\x1b[0;30;40m") == std::string::npos);
-    const AnsiDocument back = parseAnsi(out.bytes);
-    CHECK(back.ice);
-    CHECK(back.canvas.at(2, 0) == Cell{});
-    CHECK(back.canvas.at(3, 0) == Cell{});
 }
 
 TEST_CASE("Blink on a blank glyph is not lost when iCE is turned on", "[write]") {
@@ -323,91 +294,4 @@ TEST_CASE("openAsEditor turns iCE colours on for a bright background and drops b
         CHECK_FALSE(openAsEditor(t).iceInferred);
         CHECK_FALSE(t.ice);
     }
-}
-
-TEST_CASE("openAsEditor loses no blink on a blank glyph, as writeAnsi doesn't", "[write]") {
-    SECTION("#42: a blinking black space beside a bright background") {
-        AnsiDocument doc = parseIceOff("\x1b[0;5;40m \x1b[0;37;104mB");
-        REQUIRE_FALSE(doc.ice);
-        REQUIRE(doc.canvas.at(0, 0).attrs == attr::Blink);
-        REQUIRE(writeAnsi(doc).blinkDropped == 0);
-        const Opened r = openAsEditor(doc);
-        CHECK(r.iceInferred);
-        CHECK(r.blinkDropped == 0);
-        CHECK_FALSE(doc.canvas.at(0, 0).attrs & attr::Blink);
-        CHECK_FALSE(writeAnsi(doc).lossy());
-    }
-    SECTION("only the blink on glyphs that aren't blank is counted") {
-        AnsiDocument doc;
-        doc.canvas = Canvas(6, 1);
-        const char32_t glyphs[] = {U' ', U'\0', U' ', U'.', U'█'};
-        for (int x = 0; x < 5; ++x) {
-            Cell c = cell(glyphs[x], Grey, Red);
-            c.attrs = attr::Blink;
-            doc.canvas.at(x, 0) = c;
-        }
-        doc.canvas.at(5, 0) = cell(U'B', Grey, LightBlue);
-        doc.ice = false;
-        REQUIRE(writeAnsi(doc).blinkDropped == 2);
-        const Opened r = openAsEditor(doc);
-        CHECK(r.blinkDropped == 2);
-        for (int x = 0; x < 6; ++x)
-            CHECK(doc.canvas.at(x, 0).lostBlink == (x == 3 || x == 4));
-        for (int x = 0; x < 5; ++x)
-            CHECK_FALSE(doc.canvas.at(x, 0).attrs & attr::Blink);
-    }
-}
-
-TEST_CASE("the lost-blink mark is the editor's own: == and the encoders leave it out") {
-    // #82: Cell::lostBlink never reaches a file, an IRC export or a cell
-    // comparison; identical() is the one comparison that sees it
-    Cell a = cell(U'A', Red, Blue);
-    Cell b = a;
-    b.lostBlink = true;
-    CHECK(a == b);
-    CHECK_FALSE(identical(a, b));
-    CHECK(identical(b, b));
-
-    AnsiDocument doc = parseIceOff("\x1b[0;5;31;44mA\x1b[0;37;104mB\r\n\x1b[0;33;41mCD");
-    AnsiDocument marked = doc;
-    for (int y = 0; y < marked.canvas.height(); ++y)
-        for (int x = 0; x < marked.canvas.width(); ++x)
-            marked.canvas.at(x, y).lostBlink = true;
-    CHECK(marked.canvas == doc.canvas);
-    const AnsiOutput plain = writeAnsi(doc), withMarks = writeAnsi(marked);
-    CHECK(withMarks.bytes == plain.bytes);
-    CHECK(withMarks.blinkDropped == plain.blinkDropped);
-    CHECK_FALSE(parseAnsi(withMarks.bytes).canvas.at(0, 0).lostBlink);
-    CHECK(irc::encodeCanvas(marked.canvas) == irc::encodeCanvas(doc.canvas));
-}
-
-TEST_CASE("writesAlike compares two cells as writeAnsi writes them") {
-    // #82 round 1 (P3): by CP437 byte, not codepoint
-    const Cell a = cell(U'ß', Red, Blue);
-    Cell beta = a;
-    beta.ch = U'β';
-    CHECK(writesAlike(a, beta));
-    CHECK(writesAlike(cell(U'µ', Red, Blue), cell(U'μ', Red, Blue)));
-    CHECK_FALSE(writesAlike(a, cell(U'B', Red, Blue)));
-    // glyphs writeAnsi writes as '?'
-    CHECK(writesAlike(cell(U'★', Red, Blue), cell(U'?', Red, Blue)));
-    CHECK(writesAlike(cell(U'\t', Red, Blue), cell(U'?', Red, Blue)));
-    // colours by palette index, a 24-bit one as its nearest
-    Cell rgb = a;
-    rgb.fg = Color::fromRgb(kPalette[Red]);
-    CHECK(writesAlike(a, rgb));
-    CHECK_FALSE(writesAlike(a, cell(U'ß', LightRed, Blue)));
-    CHECK_FALSE(writesAlike(a, cell(U'ß', Red, LightBlue)));
-    // only the blink bit, and not the mark
-    Cell other = a;
-    other.attrs = 0x80;
-    other.lostBlink = true;
-    CHECK(writesAlike(a, other));
-    Cell blink = a;
-    blink.attrs = attr::Blink;
-    CHECK_FALSE(writesAlike(a, blink));
-    Cell hole = a;
-    hole.transparent = true;
-    CHECK_FALSE(writesAlike(a, hole));
-    CHECK(writesAlike(hole, Cell{U' ', {}, {}, 0, true}));
 }

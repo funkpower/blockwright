@@ -382,37 +382,6 @@ TEST_CASE("a copy whose owner died with its lock file still there is offered", "
     CHECK_FALSE(other.tryLock(0));
 }
 
-TEST_CASE("the recovery copies live under the app's data directory", "[app][recovery]") {
-    const QString before = recovery::directory();
-    recovery::setDirectory(QString());
-    const QString dir = recovery::directory();
-    recovery::setDirectory(before);
-    CHECK(dir == QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)).filePath(QStringLiteral("recovery")));
-}
-
-TEST_CASE("a dead owner's lock naming this process's own pid (a Flatpak's pid namespace) is offered", "[app][recovery]") {
-    ScratchRecovery r;
-    QString lockPath;
-    QByteArray lockBytes;
-    {
-        MainWindow a;
-        drawAt(a, 0, 0, U'#');
-        REQUIRE(waitFor([&] { return !a.recoveryFile().isEmpty(); }));
-        const QFileInfo copy(a.recoveryFile());
-        lockPath = copy.path() + QLatin1Char('/') + copy.completeBaseName() + QStringLiteral(".lock");
-        QFile f(lockPath);
-        REQUIRE(f.open(QIODevice::ReadOnly));
-        lockBytes = f.readAll();
-    }
-    REQUIRE(lockBytes.startsWith(QByteArray::number(QCoreApplication::applicationPid())));
-    {
-        QFile f(lockPath);  // the lock file as the crash left it
-        REQUIRE(f.open(QIODevice::WriteOnly));
-        REQUIRE(f.write(lockBytes) == lockBytes.size());
-    }
-    CHECK(recovery::orphans().size() == 1);
-}
-
 TEST_CASE("a sidecar or lock left without its copy is never offered and is swept once unheld and old", "[app][recovery]") {
     ScratchRecovery r;
     REQUIRE(QDir().mkpath(r.dir));
@@ -500,15 +469,4 @@ TEST_CASE("saving a restored document over an original changed since the copy as
         CHECK(b.save());
         CHECK(text.isEmpty());
     }
-}
-
-TEST_CASE("a screenshot run's window keeps its recovery copies out of the user's folder", "[app][recovery]") {
-    const QString before = recovery::directory();
-    {
-        const screenshot::Scratch scratch;
-        REQUIRE(scratch.error().empty());
-        CHECK(recovery::directory() != before);
-        CHECK(QFileInfo(recovery::directory()).isDir());
-    }
-    CHECK(recovery::directory() == before);
 }

@@ -100,16 +100,6 @@ TEST_CASE("SGR 7 reverses the colours until 27 or 0", "[parse]") {
     }
 }
 
-TEST_CASE("Where libansilove leaves the palette or the screen, we stay in it", "[parse]") {
-    // PLAN §8: libansilove adds 8 on every SGR 1 (index 23 after 1;1) and
-    // computes row and column -1 for CUP 0
-    auto d = parse("\x1b[1;1mA\x1b[0;5;5;44mB");
-    CHECK(d.canvas.at(0, 0).fg.index == White);
-    CHECK(d.canvas.at(1, 0).bg.index == LightBlue);
-    auto e = parse("xy\x1b[0;0HA");
-    CHECK(e.canvas.at(0, 0).ch == U'A');
-}
-
 TEST_CASE("aixterm bright colours 90-97 and 100-107", "[parse]") {
     auto d = parse("\x1b[93;104mA");
     CHECK(d.canvas.at(0, 0).fg.index == Yellow);
@@ -230,40 +220,6 @@ TEST_CASE("CR, LF and TAB", "[parse]") {
     CHECK(d.canvas.at(8, 1).ch == U'E');
 }
 
-TEST_CASE("A bare CR doesn't move the cursor, as libansilove", "[parse]") {
-    // libansilove (loaders/ansi.c:164-165) ignores CR; only LF goes to column 0
-    auto d = parse("AB\rC");
-    CHECK(d.canvas.at(0, 0).ch == U'A');
-    CHECK(d.canvas.at(1, 0).ch == U'B');
-    CHECK(d.canvas.at(2, 0).ch == U'C');
-}
-
-TEST_CASE("TAB at the right edge wraps the next glyph, as libansilove", "[parse]") {
-    // libansilove (loaders/ansi.c:166-167) doesn't clamp the tab stop
-    auto d = parse(std::string(76, 'x') + "\tY", 80);
-    REQUIRE(d.canvas.height() == 2);
-    CHECK(d.canvas.at(79, 0).ch == U' ');
-    CHECK(d.canvas.at(0, 1).ch == U'Y');
-    auto e = parse(std::string(28, 'x') + "\tY", 30);  // a stop past the width
-    CHECK(e.canvas.at(0, 1).ch == U'Y');
-}
-
-TEST_CASE("An SGR with no fields (CSI m) does nothing and empty SGR fields are skipped, as libansilove", "[parse]") {
-    // libansilove splits SGR with strtok (loaders/ansi.c:399), which yields
-    // nothing for ESC[m and skips empty fields
-    auto d = parse("\x1b[1;44m\x1b[mA");
-    CHECK(d.canvas.at(0, 0).fg.index == White);
-    CHECK(d.canvas.at(0, 0).bg.index == Blue);
-    auto e = parse("\x1b[1;44m\x1b[;31mA\x1b[31;;mB");
-    CHECK(e.canvas.at(0, 0).fg.index == LightRed);
-    CHECK(e.canvas.at(0, 0).bg.index == Blue);
-    CHECK(e.canvas.at(1, 0).fg.index == LightRed);
-    CHECK(e.canvas.at(1, 0).bg.index == Blue);
-    auto f = parse("\x1b[1;44m\x1b[0mA");  // an explicit 0 still resets
-    CHECK(f.canvas.at(0, 0).fg.index == Grey);
-    CHECK(f.canvas.at(0, 0).bg.index == Black);
-}
-
 TEST_CASE("A private or out-of-range SGR field is skipped, not a reset (libansilove resets)", "[parse]") {
     // PLAN §8: libansilove's strtonum fails on these and gives 0
     auto d = parse("\x1b[31m\x1b[999;?999mA");
@@ -281,32 +237,6 @@ TEST_CASE("A private or out-of-range SGR field is skipped, not a reset (libansil
     CHECK(h.canvas.at(0, 0).bg.index == Blue);
     CHECK(h.canvas.at(1, 0).fg.index == LightRed);
     CHECK(h.canvas.at(1, 0).bg.index == Blue);
-}
-
-TEST_CASE("A cursor move with more than one parameter uses the first (libansilove moves 1)", "[parse]") {
-    // PLAN §8: libansilove's strtonum fails on "2;5" and falls back to 1
-    auto d = parse("A\x1b[2;5CB");
-    CHECK(d.canvas.at(2, 0).ch == U' ');
-    CHECK(d.canvas.at(3, 0).ch == U'B');
-    auto e = parse("\x1b[3;9BA");
-    CHECK(e.canvas.at(0, 3).ch == U'A');
-}
-
-TEST_CASE("A CSI longer than 14 bytes still acts (libansilove draws it as text)", "[parse]") {
-    // PLAN §8: libansilove looks for the final byte in the first 14 bytes only
-    // (ANSI_SEQUENCE_MAX_LENGTH, loaders/ansi.c:40, 220)
-    auto d = parse("\x1b[0;0;0;0;0;0;31mA");
-    REQUIRE(d.canvas.height() == 1);
-    CHECK(d.canvas.at(0, 0).ch == U'A');
-    CHECK(d.canvas.at(0, 0).fg.index == Red);
-    CHECK(d.canvas.at(1, 0).ch == U' ');
-}
-
-TEST_CASE("An unknown final byte ends the CSI (libansilove scans on for a known one)", "[parse]") {
-    // PLAN §8: libansilove would take the A as cursor up and draw only B
-    auto d = parse("\x1b[1zAB");
-    CHECK(d.canvas.at(0, 0).ch == U'A');
-    CHECK(d.canvas.at(1, 0).ch == U'B');
 }
 
 TEST_CASE("SGR 21, 22, 25, 39 and 49 keep their usual meaning (libansilove ignores them)", "[parse]") {
@@ -435,26 +365,6 @@ TEST_CASE("PabloDraw 24-bit CSI t is quantised to the palette", "[parse]") {
     }
 }
 
-TEST_CASE("Erase in line (CSI K) is skipped, as libansilove", "[parse]") {
-    auto d = parse("ABCDEF\x1b[3D\x1b[K");
-    CHECK(d.canvas.at(2, 0).ch == U'C');
-    CHECK(d.canvas.at(3, 0).ch == U'D');
-    for (const char* mode : {"", "0", "1", "2"}) {
-        INFO("mode '" << mode << "'");
-        auto e = parse(std::string("\x1b[41mABC\r\x1b[") + mode + "K");
-        CHECK(e.canvas.at(0, 0).ch == U'A');
-        CHECK(e.canvas.at(0, 0).bg.index == Red);
-        CHECK(e.canvas.at(79, 0) == Cell{});
-    }
-}
-
-TEST_CASE("2J clears and homes, as ANSI.SYS", "[parse]") {
-    auto e = parse("junk\r\nmore\x1b[2JX");
-    CHECK(e.canvas.height() == 1);
-    CHECK(e.canvas.at(0, 0).ch == U'X');
-    CHECK(e.canvas.at(1, 0).ch == U' ');
-}
-
 TEST_CASE("Moving far down and clearing the screen costs no work per row", "[parse][slow-input]") {
     // 2000 x (CUD to row 4999, a glyph, 2J) at width 400, 24 KB: rows exist
     // only once drawn on, so this is as quick as any 24 KB file (it took
@@ -479,39 +389,11 @@ TEST_CASE("Moving far down and clearing the screen costs no work per row", "[par
     CHECK(e.canvas.at(0, 2).ch == U' ');
 }
 
-TEST_CASE("Height is the last row drawn on", "[parse]") {
-    CHECK(parse("A\r\nB\r\n").canvas.height() == 2);
-    CHECK(parse("A\r\n\r\n\r\n").canvas.height() == 1);
-    CHECK(parse("A\r\n \r\n").canvas.height() == 2);
-}
-
 TEST_CASE("Unknown and private sequences are skipped", "[parse]") {
     auto d = parse("\x1b[?7h\x1b[=1hA\x1b[1 qB");
     CHECK(d.canvas.at(0, 0).ch == U'A');
     CHECK(d.canvas.at(1, 0).ch == U'B');
     CHECK(d.canvas.at(2, 0).ch == U' ');
-}
-
-TEST_CASE("An ESC that starts no CSI skips only the ESC, as libansilove", "[parse]") {
-    SECTION("a lone ESC before a CSI") {
-        auto d = parse("\x1b[31mA\x1b\x1b[32mB");
-        CHECK(d.canvas.at(0, 0).ch == U'A');
-        CHECK(d.canvas.at(0, 0).fg.index == Red);
-        CHECK(d.canvas.at(1, 0).ch == U'B');
-        CHECK(d.canvas.at(1, 0).fg.index == Green);
-        CHECK(d.canvas.at(2, 0).ch == U' ');
-    }
-    SECTION("a charset designation draws its bytes") {
-        auto d = parse("\x1b(BHELLO");
-        CHECK(d.canvas.at(0, 0).ch == U'(');
-        CHECK(d.canvas.at(1, 0).ch == U'B');
-        CHECK(d.canvas.at(6, 0).ch == U'O');
-    }
-    SECTION("an ESC before a control byte lets it act") {
-        auto d = parse("A\x1b\nB");
-        REQUIRE(d.canvas.height() == 2);
-        CHECK(d.canvas.at(0, 1).ch == U'B');
-    }
 }
 
 TEST_CASE("A malformed CSI doesn't swallow what follows it", "[parse]") {

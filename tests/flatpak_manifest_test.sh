@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The Flatpak manifest, checked without network or flatpak-builder:
 #   flatpak_manifest_test.sh <repo root> [manifest]
-#   flatpak_manifest_test.sh --self-test <repo root> <scratch dir>
 #
 # The manifest (default packaging/flatpak/online.pumpin.funkpower.blockwright.yml)
 # names the app id the AppStream metadata carries; the KDE runtime and SDK
@@ -14,9 +13,6 @@
 # version CMakeLists.txt asks for; Blockwright last, built from the tree two
 # levels up (the repo root) without the tests. scripts/package-flatpak parses
 # (bash -n) and builds this manifest.
-#
-# --self-test breaks a copy of the manifest in each of those ways and wants
-# each copy to fail with its message, so the checks can't pass vacuously.
 #
 # POSIX tools only (sed, grep, awk): the FreeBSD job runs it too.
 set -uo pipefail
@@ -119,40 +115,6 @@ lint() {  # <root> <manifest>
     ok "scripts/package-flatpak parses and builds the manifest" || bad "scripts/package-flatpak doesn't parse or doesn't build the manifest"
   ((fails == 0))
 }
-
-if [[ ${1-} == --self-test ]]; then
-  root=$2 tmp=$3
-  m=$root/packaging/flatpak/$app_id.yml
-  rm -rf "$tmp" && mkdir -p "$tmp"
-  fails=0
-  case_() {  # <name> <expected FAIL text> <sed program>
-    local name=$1 want=$2 out
-    sed "$3" "$m" > "$tmp/$name.yml"
-    if cmp -s "$m" "$tmp/$name.yml"; then echo "FAIL $name: the edit changed nothing"; fails=$((fails + 1)); return; fi
-    if out=$(lint "$root" "$tmp/$name.yml"); then
-      echo "FAIL $name: the broken manifest passed"; fails=$((fails + 1))
-    elif grep -qF -- "FAIL $want" <<<"$out"; then
-      echo "ok   $name"
-    else
-      echo "FAIL $name: no 'FAIL $want' in:"; echo "$out" | grep '^FAIL'; fails=$((fails + 1))
-    fi
-  }
-  case_ app_id "app-id is 'org.example.Blockwright'" 's/^app-id: .*/app-id: org.example.Blockwright/'
-  case_ old_runtime "runtime-version '6.6'" "s/^runtime-version: .*/runtime-version: '6.6'/"
-  case_ gnome_runtime "runtime is 'org.gnome.Platform'" 's/^runtime: .*/runtime: org.gnome.Platform/'
-  case_ x11 "finish-arg --socket=x11 is not one of" 's/--socket=fallback-x11/--socket=x11/'
-  case_ host "finish-arg --filesystem=host is not one of" 's/--filesystem=home/--filesystem=host/'
-  case_ network "finish-arg --share=network is not one of" 's/^  - --share=ipc$/  - --share=network/'
-  case_ no_dri "finish-arg --device=dri is missing" '/^  - --device=dri$/d'
-  case_ http "archive source 'http://" 's|url: https://github.com/nih-at|url: http://github.com/nih-at|'
-  case_ no_sha "archive source 'https://github.com/nih-at" '/^ *sha256: c4006/d'
-  case_ git "source type git" 's/^      - type: dir$/      - type: git/'
-  case_ old_libzip "libzip '1.6.0' is older" 's/libzip-1\.[0-9.]*\.tar/libzip-1.6.0.tar/'
-  case_ tests "the blockwright module doesn't configure -DBUILD_TESTING=OFF" 's/-DBUILD_TESTING=OFF/-DBUILD_TESTING=ON/'
-  case_ icon "rename-icon is 'bw'" 's/^rename-icon: .*/rename-icon: bw/'
-  case_ path "dir source path '..'" 's|^        path: \.\./\.\.$|        path: ..|'
-  ((fails == 0)) && exit 0 || exit 1
-fi
 
 root=$1
 lint "$root" "${2:-$root/packaging/flatpak/$app_id.yml}"

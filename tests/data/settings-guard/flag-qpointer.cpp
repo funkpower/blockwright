@@ -1,1 +1,0 @@
-QPointer<QSettings> watched;

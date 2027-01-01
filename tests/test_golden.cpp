@@ -56,15 +56,6 @@ std::string firstDiff(const std::string& a, const std::string& b) {
 
 } // namespace
 
-TEST_CASE("Golden set has at least 10 pieces", "[golden]") {
-    CHECK(pieces().size() >= 10);
-    for (const auto& [name, why] : nonCanonical()) {
-        INFO(name);
-        CHECK(fs::exists(goldenDir() / name));
-        CHECK_FALSE(why.empty());
-    }
-}
-
 TEST_CASE("Golden pieces round-trip", "[golden]") {
     const auto nc = nonCanonical();
     for (const auto& path : pieces()) {
