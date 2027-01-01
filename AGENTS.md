@@ -5,7 +5,7 @@ Native ANSI/IRC art editor in C++20 / Qt 6. `PLAN.md` is the design; read it bef
 ## Build
 
 - CMake + Ninja, Qt 6 (system Qt on Linux). No Rust toolchain.
-- Layout: `core/` (no QtWidgets), `render/`, `app/`, `cli/`, `tests/` (Catch2). Tests must not need a display: run with `QT_QPA_PLATFORM=offscreen`.
+- Layout: `core/` (no QtWidgets), `render/`, `app/`, `cli/`, `mcp/`, `tests/` (Catch2). Tests must not need a display: run with `QT_QPA_PLATFORM=offscreen`.
 - Build trees and caches go under `~/.cache/dw/<name>-build`, never inside the repo, `/tmp` or `~/projects`.
 - On the dev machine build with `nice -n 10` and at most 8 jobs.
 - `ctest` must pass before a PR opens.
@@ -20,6 +20,7 @@ Keep the suite small: hundreds of cases at most, each worth its upkeep. Most cha
 - the IRC encoder, against `tests/data/golden-irc/`;
 - undo and redo, autosave and recovery, and anything else that could lose or damage a drawing or a user's file;
 - running a project's generator commands only when they are trusted;
+- what an AI agent may touch through the MCP server (`tests/mcp/`);
 - the renderer, in one small golden set.
 
 Cover the typical case and the failures that matter, through a public interface, and extend an existing case before adding one. Don't test widgets, docks, dialogs, shortcuts, themes, layout, wording or settings unless a mistake there could lose a drawing. A bug fix gets a regression test only when the bug falls in the list. Delete a test that is flaky, repeats another or falls outside the list, with the data and helpers only it used.

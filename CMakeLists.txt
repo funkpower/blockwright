@@ -129,6 +129,11 @@ set(BLOCKWRIGHT_SYSTEM_UNIFONT "" CACHE PATH "Build Unifont from the .hex files 
 
 add_subdirectory(core)
 add_subdirectory(render)
+# The MCP server (PLAN §9) is left out of a WebAssembly build, which has
+# neither stdio nor a local socket to serve it on.
+if(NOT EMSCRIPTEN)
+  add_subdirectory(mcp)
+endif()
 add_subdirectory(cli)
 add_subdirectory(app)
 add_subdirectory(samples)

@@ -72,6 +72,7 @@ add_library(blockwright_core STATIC
   src/selection.cpp
   src/shapes.cpp
   src/steps.cpp
+  src/steps_help.cpp
   src/stamp_slice.cpp
   src/big_text.cpp
   src/text.cpp

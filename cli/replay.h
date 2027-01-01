@@ -52,6 +52,22 @@ struct Outcome {
     std::vector<SavedStamp> saved;
     // A step that changed nothing, say: worth a warning, not a failure.
     std::vector<std::string> notes;
+    // What the last step left: the project, the active layer, the selection.
+    bw::project::Project project;
+    bw::LayerId active = 0;
+    bw::Selection selection;
+};
+
+// Where a run picks a document up (#763): the active layer (0, or one that
+// isn't there: the bottom one, as the editor opens it) and the selection.
+// Without `captures` the outcome holds only the end, not a project per step.
+struct From {
+    bw::LayerId active = 0;
+    bw::Selection selection;
+    bool captures = true;
+    // Called often while a stroke or typed text is made; what it throws ends
+    // the run (a time limit).
+    std::function<void()> tick = {};
 };
 
 // A path a steps file names (steps::pathProblem passes it), as a path from
@@ -78,6 +94,11 @@ bool writeProbe(const std::filesystem::path& at, unsigned long id,
 // (bwcli::projectReadNotes).
 bw::project::Project start(const bw::steps::Script& script, const std::filesystem::path& dir,
                            const std::filesystem::path& samplesDir, std::vector<std::string>* notes = nullptr);
+
+// The piece at `path` as start() reads a file: an .ans, XBIN, BIN, Micron
+// page or project. Throws Failure "<path>: <why>"; what reading a project
+// changed goes in `notes` when given, as sentences.
+bw::project::Project readPiece(const std::filesystem::path& path, std::vector<std::string>* notes = nullptr);
 
 // start() for a command that replays `stepsPath`: what reading the start
 // changed is said on `err`, a "<program>: note: <stepsPath>: <note>" line
@@ -231,7 +252,8 @@ using Observer = std::function<void(const Moment&)>;
 // edit or isn't there, or any other error the step raises but running out
 // of memory (std::bad_alloc goes through). `observe`, if given, sees each
 // step before and after it is applied; what it throws stops the replay.
-Outcome run(const bw::steps::Script& script, bw::project::Project project, const Observer& observe = {});
+Outcome run(const bw::steps::Script& script, bw::project::Project project, const Observer& observe = {},
+            const From& from = {});
 
 // "07": the step's number, as wide as the last step's and at least two.
 std::string stepNumber(int number, int steps);

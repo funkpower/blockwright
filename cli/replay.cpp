@@ -146,6 +146,7 @@ namespace {
 // What the editor holds between steps: its document, and Tool Options.
 struct State : ToolSettings {
     project::Project p;
+    std::function<void()> tick;  // From::tick
     // the bytes of the files the steps read, by their paths as written (the
     // load pass's Script::files)
     const std::map<std::string, std::string>* files = nullptr;
@@ -206,6 +207,7 @@ StrokeOptions optionsOf(State& s) {
     o.selection = selectionMask(s.selection, s.width(), s.height());
     o.ice = s.p.ice;
     o.symmetry = s.symmetry;
+    o.tick = s.tick;
     return o;
 }
 
@@ -414,6 +416,8 @@ void keyboard(State& s, const Step& step, Outcome& out) {
     bool changed = false;
     std::u32string_view text = step.text;
     for (;;) {
+        if (s.tick)
+            s.tick();
         const std::size_t end = text.find(U'\n');
         const std::u32string_view line = text.substr(0, end);
         const std::vector<std::u32string> clusters = splitClusters(line);
@@ -612,7 +616,13 @@ void saveToLibrary(State& s, const Step& step, Outcome& out) {
 // The layer a step names, its name and the step's both trimmed
 // (trimmedLayerName). The editor lets two layers share a name; a steps file
 // addresses layers by name, so a name more than one layer has stops it.
-Layer* layerNamed(State& s, const Step& step, const std::string& name) {
+Layer* layerNamed(State& s, const Step& step) {
+    if (step.layerId) {
+        if (Layer* l = s.stack().find(step.layerId))
+            return l;
+        fail(step, "no layer has the id " + std::to_string(step.layerId));
+    }
+    const std::string& name = step.layer;
     Layer* found = nullptr;
     for (std::size_t i = 0; i < s.stack().size(); ++i)
         if (trimmedLayerName(s.stack()[i].props.name) == name) {
@@ -634,6 +644,148 @@ std::string freeLayerName(State& s, const std::string& word = "Layer") {
         if (std::none_of(ls.begin(), ls.end(), [&](const Layer& l) { return l.props.name == name; }))
             return name;
     }
+}
+
+// setCells (#763): every run written on one canvas as typing writes it
+// (replaceText, under the document's typing policy) and landed as one edit.
+// A later run is written over an earlier one. Nothing is cut: a run past the
+// canvas, or a cell past the edges of a layer smaller than it, is refused.
+void setCells(State& s, const Step& st, Outcome& out) {
+    const TypingOptions opts{typingPolicy(s.p.target, s.p.ansEncoding)};
+    const Canvas before = canvasOf(s);
+    Canvas cv = before;
+    const Cell blank = blankCell(s);
+    const auto cells = [&](std::size_t i) { return "cells[" + std::to_string(i) + "]"; };
+    for (std::size_t i = 0; i < st.cells.size(); ++i) {
+        const steps::CellRun& r = st.cells[i];
+        const std::vector<std::u32string> clusters = splitClusters(r.text);
+        long long width = r.clear;
+        for (const std::u32string& k : clusters) {
+            if (!isTypeable(k, opts.policy) || codePointWidth(k[0]) < 1)
+                fail(st, cells(i) + " holds a character the document can't (" + codePoints(k) + "; target: " +
+                             std::string(targetName(s.p.target)) + ", " +
+                             (s.p.ansEncoding == TextEncoding::Utf8 ? "UTF-8" : "CP437") + ")");
+            width += codePointWidth(k[0]);
+        }
+        if (r.x + width > cv.width() || r.y >= cv.height())
+            fail(st, cells(i) + " runs off the " + std::to_string(cv.width()) + " x " + std::to_string(cv.height()) +
+                         " canvas: " + std::to_string(width) + " cells from " + at(Point{r.x, r.y}));
+        if (!richTarget(s.p.target) && (!r.fg.isIndexed() || !r.bg.isIndexed() || (r.attrs & attr::Formatting)))
+            fail(st, cells(i) + " has an RGB colour, bold, italic or underline, which need the IRC or Micron target");
+        if ((r.attrs & attr::Blink) && s.p.ice)
+            fail(st, cells(i) + " blinks, which needs iCE colours off; with them on use a background of 8 to 15");
+        const auto put = [&](int x, const Cell& c) {
+            CellEdit one;
+            one.changes.push_back({x, r.y, cv.at(x, r.y), c});
+            one.typed = true;
+            settleWide(cv, std::move(one)).apply(cv);
+        };
+        if (r.clear)
+            for (int x = r.x; x < r.x + r.clear; ++x)
+                put(x, blank);
+        else if (r.half) {
+            if (s.layer().props.kind != LayerKind::Pixels)
+                fail(st, cells(i) + " has \"t\", a half left clear, which only a pixels layer can hold (newPixelLayer)");
+            for (std::size_t n = 0; n < r.text.size(); ++n) {
+                LayerColours px;
+                (r.text[n] == kUpperHalf ? px.top : px.bottom) = r.fg;
+                put(r.x + int(n), pixelLayerCell(px));
+            }
+        } else {
+            // on a row of its own, so a run costs its row and not the canvas
+            Canvas row(cv.width(), 1);
+            for (int x = 0; x < cv.width(); ++x)
+                row.at(x, 0) = cv.at(x, r.y);
+            const EditResult typed =
+                replaceText(row, Cursor{r.x, 0, false}, 0, 0, r.text, Pen{r.fg, r.bg, r.attrs}, blank, opts);
+            if (!typed.rejected.empty())
+                fail(st, cells(i) + " holds a character the document can't (" + codePoints(typed.rejected) + ")");
+            if (!typed.notice.empty())
+                out.notes.push_back(steps::stepLabel(st) + ": " + typed.notice);
+            settleWide(row, typed.edit).apply(row);
+            for (int x = 0; x < cv.width(); ++x)
+                cv.at(x, r.y) = row.at(x, 0);
+        }
+        for (int x = r.x; x < r.x + int(width); ++x) {
+            if (!s.layer().cellAt(x, r.y))
+                fail(st, "cell " + at(Point{x, r.y}) + " is off the active layer \"" + s.layer().props.name + "\", which is " +
+                             std::to_string(s.layer().width()) + " x " + std::to_string(s.layer().height()) + " at " +
+                             at(Point{s.layer().props.x, s.layer().props.y}));
+        }
+    }
+    CellEdit edit;
+    edit.typed = true;
+    for (int y = 0; y < cv.height(); ++y)
+        for (int x = 0; x < cv.width(); ++x)
+            if (!identical(before.at(x, y), cv.at(x, y)))
+                edit.changes.push_back({x, y, before.at(x, y), cv.at(x, y)});
+    land(s, st, std::move(edit), true, out);
+}
+
+// addLayer (#763): a cells layer as newCellsLayer makes it, where the step
+// says, with the cells on it: setCells' runs, or ANSI text read as a pasted
+// one is (parseAnsi, UTF-8) and stamped, its blanks left transparent unless
+// "opaque". Text past the canvas is refused rather than wrapped or cut.
+void addLayer(State& s, const Step& st, Outcome& out) {
+    if (st.rename)
+        for (const Layer& l : s.stack().layers())
+            if (trimmedLayerName(l.props.name) == *st.rename)
+                fail(st, "a layer is already named \"" + *st.rename + "\"");
+    std::size_t index = s.index() + 1;
+    if (st.place != Step::Place::AboveActive)
+        index = *s.stack().indexOf(layerNamed(s, st)->props.id) + (st.place == Step::Place::Above ? 1 : 0);
+    Layer layer = makeLayer(LayerKind::Cells, s.width(), s.height(), st.rename ? *st.rename : freeLayerName(s));
+    s.active = s.stack().add(std::move(layer), index);
+    if (!st.cells.empty()) {
+        setCells(s, st, out);
+        return;
+    }
+    // a line break is a new row at the left edge, with or without its CR
+    std::string ansi;
+    for (const char c : st.ansi) {
+        if (c == '\n' && (ansi.empty() || ansi.back() != '\r'))
+            ansi += '\r';
+        ansi += c;
+    }
+    AnsiDocument doc;
+    try {
+        doc = parseAnsi(ansi, ParseOptions{kMaxColumns, TextEncoding::Utf8});
+    } catch (const AnsiError& e) {
+        fail(st, std::string("\"ansi\": ") + e.what());
+    }
+    const Canvas& art = doc.canvas;
+    int width = 0, height = 0;
+    for (int y = 0; y < art.height(); ++y)
+        for (int x = 0; x < art.width(); ++x)
+            if (!(art.at(x, y) == Cell{})) {
+                width = std::max(width, x + 1);
+                height = y + 1;
+            }
+    const Point p = st.points.empty() ? Point{} : st.points[0];
+    if (p.x < 0 || p.y < 0 || p.x + width > s.width() || p.y + height > s.height())
+        fail(st, "\"ansi\" is " + std::to_string(width) + " x " + std::to_string(height) + " and at " + at(p) +
+                     " runs off the " + std::to_string(s.width()) + " x " + std::to_string(s.height()) + " canvas");
+    const TypingPolicy policy = typingPolicy(s.p.target, s.p.ansEncoding);
+    CellBlock block(width, height);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const Cell& c = block.at(x, y) = art.at(x, y);
+            if (c.ch.isContinuation())
+                continue;
+            const GlyphCodePoints cps = codePoints(c.ch);
+            const std::u32string cluster(cps.begin(), cps.end());
+            if (!isTypeable(cluster, policy))
+                fail(st, "\"ansi\" holds a character the document can't (" + codePoints(cluster) + " at " +
+                             at(Point{x, y}) + ")");
+        }
+    if (block.empty()) {
+        out.notes.push_back(steps::stepLabel(st) + ": the text is blank; the layer is empty");
+        return;
+    }
+    land(s, st,
+         stampBlock(canvasOf(s), block, p.x, p.y, st.opaque ? PasteMode::Normal : PasteMode::Transparent, nullptr,
+                    blankCell(s), pastePixels(s)),
+         true, out);
 }
 
 // A radial centre on the canvas: the editor fits a set centre onto it
@@ -1389,8 +1541,11 @@ void step(State& s, const Step& st, Outcome& out) {
         // the stroke keeps a reference to the canvas: it must outlive it
         const Canvas cv = canvasOf(s);
         HalfBlockStroke stroke(cv, colourFor(s, st), optionsOf(s), false, s.pencil);
-        for (const Point& p : st.points)
+        for (const Point& p : st.points) {
+            if (s.tick)
+                s.tick();
             stroke.addPoint(p.x, p.y);
+        }
         land(s, st, stroke.edit(), true, out);
     } else if (a == "line" || a == "rectangle" || a == "ellipse") {
         onCanvas(s, st, true);
@@ -1517,7 +1672,12 @@ void step(State& s, const Step& st, Outcome& out) {
                          (a == "raiseLayer" ? "top" : "bottom"));
         s.stack().move(s.active, a == "raiseLayer" ? i + 1 : i - 1);
     } else if (a == "setActiveLayer") {
-        s.active = layerNamed(s, st, st.layer)->props.id;
+        s.active = layerNamed(s, st)->props.id;
+    } else if (a == "setCells") {
+        editable(s, st);
+        setCells(s, st, out);
+    } else if (a == "addLayer") {
+        addLayer(s, st, out);
     } else if (a == "layerProperties") {
         Layer& l = s.layer();
         if (st.rename && *st.rename != trimmedLayerName(l.props.name))
@@ -1629,17 +1789,19 @@ bool zipMagic(const fs::path& p) {
     }
 }
 
-project::Project readStartFile(const fs::path& path, std::vector<std::string>* notes) {
+} // namespace
+
+project::Project readPiece(const fs::path& path, std::vector<std::string>* notes) {
     const std::string name = path.string();
     std::error_code ec;
     if (!fs::exists(path, ec))
-        throw Failure{"start: " + name + ": no such file"};
+        throw Failure{name + ": no such file"};
     const auto readProject = [&] {
         project::ReadNotes read;
         project::Project p = project::read(path, &read);
         if (notes)
             for (const std::string& n : projectReadNotes(read))
-                notes->push_back("start: " + name + ": " + n);
+                notes->push_back(name + ": " + n);
         return p;
     };
     try {
@@ -1651,7 +1813,7 @@ project::Project readStartFile(const fs::path& path, std::vector<std::string>* n
             return readProject();
         const std::string data = readChecked(path, project::kMaxEntryBytes);
         if (data.empty())
-            throw Failure{"start: " + name + ": empty file"};
+            throw Failure{name + ": empty file"};
         if (bw::micron::isPage(name)) {
             project::Project p = project::fromAnsi(bw::micron::parse(data));
             p.target = bw::Target::Micron;
@@ -1659,11 +1821,28 @@ project::Project readStartFile(const fs::path& path, std::vector<std::string>* n
         }
         return project::fromAnsi(parseArt(data, artFormatOf(name, data)));
     } catch (const project::ProjectError& e) {
-        throw Failure{"start: " + name + ": " + e.what()};
+        throw Failure{name + ": " + e.what()};
     } catch (const AnsiError& e) {
-        throw Failure{"start: " + name + ": " + e.what()};
+        throw Failure{name + ": " + e.what()};
+    }
+}
+
+namespace {
+
+project::Project readStartFile(const fs::path& path, std::vector<std::string>* notes) {
+    std::vector<std::string> read;
+    const auto say = [&] {
+        if (notes)
+            for (const std::string& n : read)
+                notes->push_back("start: " + n);
+    };
+    try {
+        project::Project p = readPiece(path, &read);
+        say();
+        return p;
     } catch (const Failure& f) {
-        throw Failure{f.message.rfind("start: ", 0) == 0 ? f.message : "start: " + f.message};
+        say();
+        throw Failure{"start: " + f.message};
     }
 }
 
@@ -1996,7 +2175,7 @@ project::Project startSaying(const steps::Script& script, const fs::path& dir, c
     }
 }
 
-Outcome run(const steps::Script& script, project::Project project, const Observer& observe) {
+Outcome run(const steps::Script& script, project::Project project, const Observer& observe, const From& from) {
     State s;
     s.p = std::move(project);
     // the editor opens a project lit from its own light (#545)
@@ -2010,12 +2189,14 @@ Outcome run(const steps::Script& script, project::Project project, const Observe
     if (s.stack().empty())
         throw Failure{"start: it has no layers"};
     // the editor opens on the bottom layer
-    s.active = s.stack()[0].props.id;
+    s.active = s.stack().find(from.active) ? from.active : s.stack()[0].props.id;
+    s.selection = from.selection;
+    s.tick = from.tick;
     Outcome out;
     const int count = int(script.steps.size());
     for (const Step& st : script.steps) {
         const std::string stem = stepNumber(st.number, count) + "-" + st.name;
-        if (st.capture == steps::Capture::BeforeAfter)
+        if (from.captures && st.capture == steps::Capture::BeforeAfter)
             out.captures.push_back({stem + "-before", s.p, s.undatedRecord});
         // Tool Options' light is the document's, as in the editor
         if (st.options.light)
@@ -2038,10 +2219,15 @@ Outcome run(const steps::Script& script, project::Project project, const Observe
         }
         if (observe)
             observe({st, false, s.p, s.active, s.selection, s, s.view, s.saved});
+        if (!from.captures)
+            continue;
         out.captures.push_back(
             {st.capture == steps::Capture::BeforeAfter ? stem + "-after" : stem, s.p, s.undatedRecord});
     }
     out.saved = std::move(s.saved);
+    out.project = std::move(s.p);
+    out.active = s.active;
+    out.selection = s.selection;
     return out;
 }
 

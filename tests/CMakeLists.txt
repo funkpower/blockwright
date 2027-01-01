@@ -256,3 +256,7 @@ if(WIN32)
     bw_windows_resources(${t})
   endforeach()
 endif()
+
+if(TARGET blockwright_mcp)
+  add_subdirectory(mcp)
+endif()

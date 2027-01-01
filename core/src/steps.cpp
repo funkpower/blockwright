@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <set>
 
 namespace bw::steps {
@@ -92,6 +93,9 @@ const std::vector<ActionKeys>& actionKeys() {
         {"raiseLayer", {}},
         {"lowerLayer", {}},
         {"setActiveLayer", {"layer"}},
+        // cells as data (#763)
+        {"setCells", {"cells"}},
+        {"addLayer", {"rename", "cells", "ansi", "at", "above", "below", "opaque"}},
         {"layerProperties", {"rename", "visible", "locked", "alphaLocked", "mode"}},
         // Layer > Bake Layer (#608)
         {"bakeLayer", {}},
@@ -291,6 +295,98 @@ char32_t glyphOf(const std::string& where, const QJsonValue& v) {
     if (g.size() != 1 || !typedInText(g[0]))
         fail(where, "\"glyph\" must be one printable character");
     return g[0];
+}
+
+// A layer by its name, trimmed as a name the editor sets is
+// (trimmedLayerName), or by its id.
+void layerOf(const std::string& where, const std::string& key, const QJsonValue& v, Step& st) {
+    if (v.isDouble()) {
+        st.layerId = LayerId(intOf(where, key, v, 1, std::numeric_limits<int>::max()));
+        return;
+    }
+    if (!v.isString())
+        fail(where, "\"" + key + "\" must be a layer's name or its id, not " + kindOf(v));
+    st.layer = trimmedLayerName(utf8(v.toString()));
+    if (st.layer.empty())
+        fail(where, "\"" + key + "\" is blank: a layer's name has more than spaces");
+}
+
+int hexDigit(char ch) {
+    return ch >= '0' && ch <= '9'   ? ch - '0'
+           : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+           : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10
+                                    : -1;
+}
+
+// "#rrggbb"
+std::optional<Rgb> hexColour(const std::string& v) {
+    bool ok = v.size() == 7 && v[0] == '#';
+    for (std::size_t j = 1; ok && j < 7; ++j)
+        ok = hexDigit(v[j]) >= 0;
+    if (!ok)
+        return std::nullopt;
+    return Rgb{std::uint8_t(hexDigit(v[1]) << 4 | hexDigit(v[2])), std::uint8_t(hexDigit(v[3]) << 4 | hexDigit(v[4])),
+               std::uint8_t(hexDigit(v[5]) << 4 | hexDigit(v[6]))};
+}
+
+// The attribute letters of a run of cells.
+constexpr std::pair<char, std::uint8_t> kAttrLetters[] = {
+    {'b', attr::Bold}, {'i', attr::Italic}, {'u', attr::Underline}, {'k', attr::Blink}};
+
+// "cells" (#763): [x, y, "text", fg, bg, attrs] or [x, y, n].
+std::vector<CellRun> cellRunsOf(const std::string& where, const QJsonValue& v) {
+    if (!v.isArray() || v.toArray().isEmpty())
+        fail(where, "\"cells\" must be an array of runs, [x, y, \"text\", fg, bg], at least one");
+    std::vector<CellRun> runs;
+    const QJsonArray all = v.toArray();
+    for (qsizetype i = 0; i < all.size(); ++i) {
+        const std::string key = "cells[" + std::to_string(i) + "]";
+        const QJsonArray a = all[i].toArray();
+        if (!all[i].isArray() || a.size() < 3 || a.size() > 6 || (a[2].isDouble() && a.size() != 3))
+            fail(where, "\"" + key + "\" must be [x, y, \"text\", fg, bg, attributes] or [x, y, n] to clear n cells");
+        CellRun r;
+        r.x = intOf(where, key + " x", a[0], 0, kMaxColumns - 1);
+        r.y = intOf(where, key + " y", a[1], 0, kMaxRows - 1);
+        if (a[2].isDouble()) {
+            r.clear = intOf(where, key + " n", a[2], 1, kMaxColumns);
+            runs.push_back(std::move(r));
+            continue;
+        }
+        r.text = QString::fromStdString(stringOf(where, key + " text", a[2]))
+                     .normalized(QString::NormalizationForm_C)
+                     .toStdU32String();
+        if (r.text.empty() || r.text.size() > std::size_t(kMaxColumns) * kMaxClusterCodePoints)
+            fail(where, "\"" + key + " text\" is empty or longer than a row");
+        const auto colour = [&](const char* name, const QJsonValue& c) {
+            if (!c.isString())
+                return Color::indexed(colourOf(where, key + " " + name, c));
+            const auto rgb = hexColour(utf8(c.toString()));
+            if (!rgb)
+                fail(where, "\"" + key + " " + name + "\" must be 0 to 15 or \"#rrggbb\"");
+            return Color::fromRgb(*rgb);
+        };
+        if (a.size() > 3)
+            r.fg = colour("fg", a[3]);
+        if (a.size() > 4)
+            r.bg = colour("bg", a[4]);
+        if (a.size() > 5)
+            for (const char ch : stringOf(where, key + " attributes", a[5])) {
+                if (ch == 't') {
+                    r.half = true;
+                    continue;
+                }
+                const auto* l = std::find_if(std::begin(kAttrLetters), std::end(kAttrLetters),
+                                             [&](const auto& p) { return p.first == ch; });
+                if (l == std::end(kAttrLetters))
+                    fail(where, "\"" + key + " attributes\" takes the letters b, i, u, k and t");
+                r.attrs |= l->second;
+            }
+        if (r.half && !std::all_of(r.text.begin(), r.text.end(),
+                                   [](char32_t ch) { return ch == kUpperHalf || ch == kLowerHalf; }))
+            fail(where, "\"" + key + " attributes\": t is for ▀ and ▄ only");
+        runs.push_back(std::move(r));
+    }
+    return runs;
 }
 
 // The Text tool's Tool Options (TextOptions, #421).
@@ -648,7 +744,7 @@ bool takesNoOptions(std::string_view action) {
     return action == "view" || action == "canvasSize" || action == "cropToSelection" || action == "trim" ||
            action == "palette" || action == "fitToPalette" || action == "remapColours" ||
            action == "snapMicronColours" || action == "snapIrc16Colours" || action == "bakeLayer" ||
-           action == "documentSettings";
+           action == "setCells" || action == "addLayer" || action == "documentSettings";
 }
 
 Step readStep(const QJsonValue& v, int number) {
@@ -834,10 +930,31 @@ Step readStep(const QJsonValue& v, int number) {
     if (st.action == "setActiveLayer") {
         if (!o.contains("layer"))
             fail(where, "setActiveLayer needs \"layer\", a layer's name");
-        // trimmed, as a name the editor sets is (trimmedLayerName)
-        st.layer = trimmedLayerName(stringOf(where, "layer", o["layer"]));
-        if (st.layer.empty())
-            fail(where, "\"layer\" is blank: a layer's name has more than spaces");
+        layerOf(where, "layer", o["layer"], st);
+    }
+    if (st.action == "setCells" && !o.contains("cells"))
+        fail(where, "setCells needs \"cells\", a list of [x, y, \"text\", fg, bg]");
+    if (o.contains("cells"))
+        st.cells = cellRunsOf(where, o["cells"]);
+    if (st.action == "addLayer") {
+        if (o.contains("cells") == o.contains("ansi"))
+            fail(where, "addLayer needs one of \"cells\" or \"ansi\"");
+        if (o.contains("ansi")) {
+            st.ansi = stringOf(where, "ansi", o["ansi"]);
+            if (st.ansi.empty() || st.ansi.size() > kMaxAnsiText)
+                fail(where, "\"ansi\" must be 1 to " + std::to_string(kMaxAnsiText) + " bytes of ANSI text");
+        } else if (o.contains("at") || o.contains("opaque")) {
+            fail(where, "\"at\" and \"opaque\" are for \"ansi\"; each run of \"cells\" has its own place");
+        }
+        if (o.contains("opaque"))
+            st.opaque = boolOf(where, "opaque", o["opaque"]);
+        if (o.contains("above") && o.contains("below"))
+            fail(where, "addLayer takes one of \"above\" and \"below\"");
+        for (const char* key : {"above", "below"})
+            if (o.contains(key)) {
+                layerOf(where, key, o[key], st);
+                st.place = std::string_view(key) == "above" ? Step::Place::Above : Step::Place::Below;
+            }
     }
     if (o.contains("rename")) {
         // Rename Layer trims the name and refuses a blank one
@@ -912,20 +1029,10 @@ Step readStep(const QJsonValue& v, int number) {
                 fail(where, "\"colours\" must be a list of 16 \"#rrggbb\"");
             for (qsizetype i = 0; i < 16; ++i) {
                 const std::string v = stringOf(where, "colours", c.toArray()[i]);
-                const auto hex = [](char ch) {
-                    return ch >= '0' && ch <= '9'   ? ch - '0'
-                           : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
-                           : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10
-                                                    : -1;
-                };
-                bool ok = v.size() == 7 && v[0] == '#';
-                for (std::size_t j = 1; ok && j < 7; ++j)
-                    ok = hex(v[j]) >= 0;
-                if (!ok)
+                const auto rgb = hexColour(v);
+                if (!rgb)
                     fail(where, "\"colours\" " + std::to_string(i) + " must be \"#rrggbb\", not \"" + v + "\"");
-                st.palette[std::size_t(i)] = {std::uint8_t(hex(v[1]) << 4 | hex(v[2])),
-                                              std::uint8_t(hex(v[3]) << 4 | hex(v[4])),
-                                              std::uint8_t(hex(v[5]) << 4 | hex(v[6]))};
+                st.palette[std::size_t(i)] = *rgb;
             }
         }
     }
@@ -975,6 +1082,88 @@ Step readStep(const QJsonValue& v, int number) {
 }
 
 } // namespace
+
+const std::set<std::string_view>& optionKeys() { return kOptionKeys; }
+
+const std::vector<std::string_view>& actionKeysOf(std::string_view action) {
+    static const std::vector<std::string_view> none;
+    const auto& all = actionKeys();
+    const auto a = std::find_if(all.begin(), all.end(), [&](const ActionKeys& k) { return k.action == action; });
+    return a == all.end() ? none : a->keys;
+}
+
+std::string cellRuns(const Canvas& canvas, CellRect rect, bool skipBlank) {
+    rect = rect.intersected({0, 0, canvas.width(), canvas.height()});
+    const auto colour = [](const Color& c) -> QJsonValue {
+        if (c.isIndexed())
+            return int(c.index);
+        char hex[8];
+        std::snprintf(hex, sizeof hex, "#%02x%02x%02x", c.rgb.r, c.rgb.g, c.rgb.b);
+        return QString::fromLatin1(hex);
+    };
+    // a cell as a run holds it: a half pixel is a ▀ or ▄ with the other half
+    // clear, and nothing for a cell left out
+    struct Shown {
+        Cell cell;
+        bool half = false;
+    };
+    const auto shown = [&](const Cell& c) -> std::optional<Shown> {
+        if (c.transparent) {
+            const LayerColours px = layerColours(c);
+            if (px.top.has_value() == px.bottom.has_value())
+                return std::nullopt;
+            Shown h{Cell{}, true};
+            h.cell.ch = px.top ? kUpperHalf : kLowerHalf;
+            h.cell.fg = px.top ? *px.top : *px.bottom;
+            return h;
+        }
+        if (skipBlank && isBlank(c))
+            return std::nullopt;
+        return Shown{c, false};
+    };
+    QJsonArray runs;
+    for (int y = rect.y; y < rect.y + rect.height; ++y) {
+        const int end = rect.x + rect.width;
+        for (int x = rect.x; x < end;) {
+            const std::optional<Shown> first = shown(canvas.at(x, y));
+            // a pair cut by the region's left edge is left out
+            if (!first || first->cell.ch.isContinuation()) {
+                ++x;
+                continue;
+            }
+            const int from = x;
+            Cell f = first->cell;
+            // the colour of a space doesn't show, so it never ends a run
+            const auto space = [](const Cell& c) { return c.ch == Glyph(U' ') && !(c.attrs & attr::Underline); };
+            bool anyFg = space(f);
+            std::string text;
+            for (; x < end; ++x) {
+                const std::optional<Shown> c = shown(canvas.at(x, y));
+                if (!c || c->half != first->half || !(c->cell.bg == f.bg) || c->cell.attrs != f.attrs)
+                    break;
+                if (!space(c->cell)) {
+                    if (!anyFg && !(c->cell.fg == f.fg))
+                        break;
+                    f.fg = c->cell.fg;
+                    anyFg = false;
+                }
+                for (const char32_t cp : codePoints(c->cell.ch))
+                    appendUtf8(text, cp == 0 ? U' ' : cp);
+            }
+            QJsonArray run{from, y, QString::fromStdString(text), colour(f.fg), colour(f.bg)};
+            std::string letters;
+            for (const auto& [letter, bit] : kAttrLetters)
+                if (f.attrs & bit)
+                    letters += letter;
+            if (first->half)
+                letters += 't';
+            if (!letters.empty())
+                run.append(QString::fromStdString(letters));
+            runs.append(run);
+        }
+    }
+    return QJsonDocument(runs).toJson(QJsonDocument::Compact).toStdString();
+}
 
 const std::vector<std::string_view>& actions() {
     static const std::vector<std::string_view> names = [] {

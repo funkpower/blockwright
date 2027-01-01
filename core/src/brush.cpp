@@ -475,6 +475,8 @@ void Stroke::addImage(long long x, long long y, const Dab& d, bool join, bool fr
 }
 
 void Stroke::stamp(const Dab& d) {
+    if (options_.tick)
+        options_.tick();
     ++stamps_;
     current_ = d;
     const double p = std::clamp(d.pressure, 0.0, 1.0);

@@ -283,6 +283,16 @@ A capture whose start has no SAUCE record gets one dated today, or the day of
 when it is set (see ENVIRONMENT).
 .B "blockwright-cli replay \-\-help"
 gives the steps file's format.
+.TP
+.BI "mcp \-\-file " piece
+Let an AI agent see and edit
+.IR piece ,
+a project or an .ans, over the Model Context Protocol on standard input and
+output. An MCP client starts it. The piece is read at the start and written
+only when the agent saves, back to the same file; no other file is opened, and
+no generator is run.
+.B "blockwright-cli mcp \-\-help"
+lists the tools.
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help

@@ -13,6 +13,7 @@
 #include "blockwright/edit.h"
 #include "blockwright/selection.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -221,6 +222,9 @@ struct StrokeOptions {
     // cell, the strongest dab paints it, the lower image (the stroke itself
     // first) on a tie, as for one stroke's own dabs.
     Symmetry symmetry;
+    // Called before each dab a brush stamps; what it throws ends the stroke
+    // (a caller's time limit).
+    std::function<void()> tick = {};
 };
 
 // One stroke, from the first dab to release. Successive dabs are joined by a

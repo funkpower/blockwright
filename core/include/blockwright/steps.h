@@ -233,6 +233,28 @@
 // when the step runs. The name and every
 // tag hold only characters CP437 has a glyph for.
 //
+// Two steps write cells as data (#763), for an agent or a script rather than
+// a tool's drag:
+//
+//   {"name": ..., "action": "setCells", "cells": [[x, y, "text", fg, bg], ...]}
+//   {"name": ..., "action": "addLayer", "rename": "Stars",
+//    "cells": [...] | "ansi": "\u001b[1;37m*...", "at": [x, y],
+//    "above" | "below": a layer, "opaque": bool}
+//
+// "cells" is a list of runs (CellRun): `text` written from canvas cell (x, y)
+// along its row in the colours fg and bg, 0-15 (7 and 0 when left out) or
+// "#rrggbb" under the IRC or Micron target, with an optional sixth entry of
+// attribute letters ("b" bold, "i" italic, "u" underline; "k" blink with iCE
+// off; "t" for ▀ or ▄ whose other half is clear); [x, y, n] clears n cells. cellRuns() gives a canvas's cells in the
+// same form. setCells writes them on the active layer as one edit. addLayer
+// makes a cells layer the canvas's size, as newCellsLayer does, just above
+// the active layer or above or below the one named, makes it active and
+// writes on it: the runs, or "ansi", ANSI text (UTF-8) with its top left at
+// "at", whose blank cells stay transparent unless "opaque". A run or a text
+// that runs off the canvas is refused. A layer is named by its name, or by
+// its id, a whole number, which tells two layers of one name apart;
+// setActiveLayer's "layer" takes either too.
+//
 // Every key is checked: an unknown key, a key the action doesn't take, a
 // value of the wrong kind or out of range is refused, and the error names
 // the step by number and name. Where a point, rectangle or radial symmetry
@@ -250,6 +272,7 @@
 #include "blockwright/brushes/texture.h"
 #include "blockwright/canvas_size.h"
 #include "blockwright/halfblock.h"
+#include "blockwright/layer.h"
 #include "blockwright/library.h"
 #include "blockwright/palette_swap.h"
 #include "blockwright/ramp.h"
@@ -263,6 +286,8 @@
 #include <map>
 #include <optional>
 #include <stdexcept>
+#include <functional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -427,6 +452,20 @@ struct View {
     bool operator==(const View&) const = default;
 };
 
+// A run of cells written as data (setCells, addLayer): `text` from canvas
+// cell (x, y), or with `clear` above 0 that many cells cleared.
+struct CellRun {
+    int x = 0, y = 0;
+    std::u32string text;  // NFC-composed, as typing is
+    int clear = 0;
+    Color fg = Color::indexed(Grey), bg = Color::indexed(Black);
+    std::uint8_t attrs = 0;
+    bool half = false;  // ▀ and ▄ whose other half is clear
+    bool operator==(const CellRun&) const = default;
+};
+// The most characters an addLayer step's "ansi" holds.
+constexpr std::size_t kMaxAnsiText = std::size_t{4} << 20;
+
 struct Step {
     int number = 0;  // from 1, as the files and errors name it
     std::string name;
@@ -438,7 +477,10 @@ struct Step {
     std::u32string text;          // keyboard, NFC-composed as keyboard mode types it
     std::optional<CellRect> rect; // select
     int dx = 0, dy = 0;           // move (canvas pixels on a reference layer), moveSelection
-    std::string layer;            // setActiveLayer: the layer's name
+    // setActiveLayer, and addLayer's "above" or "below": the layer's name, or
+    // its id when that isn't 0
+    std::string layer;
+    LayerId layerId = 0;
     // layerProperties: what it changes on the active layer
     std::optional<std::string> rename;
     std::optional<bool> visible, locked, alphaLocked;
@@ -475,6 +517,12 @@ struct Step {
     std::string stamp;
     std::string category;
     std::vector<std::string> tags;
+    // setCells and addLayer (#763): the cells, or addLayer's ANSI text
+    std::vector<CellRun> cells;
+    std::string ansi;
+    bool opaque = false;
+    enum class Place { AboveActive, Above, Below };  // Above and Below: of `layer`
+    Place place = Place::AboveActive;
     enum class Library { Bundled, User };
     std::optional<Library> library;
 };
@@ -520,6 +568,25 @@ struct Script {
 
 // The actions a steps file may name, in the order PLAN §9 lists them.
 const std::vector<std::string_view>& actions();
+
+// The vocabulary written down once (#763): `replay --help` prints it and the
+// MCP server's apply_steps describes and types its steps with it.
+struct HelpSection {
+    std::vector<std::string_view> actions;  // the ones `text` is about
+    std::string_view text;                  // help lines, ending in a newline
+};
+const std::vector<HelpSection>& helpSections();
+std::string_view optionsHelp();  // Tool Options
+// The keys a step of `action` takes besides its own and Tool Options'.
+const std::vector<std::string_view>& actionKeysOf(std::string_view action);
+const std::set<std::string_view>& optionKeys();
+// The JSON Schema of a step whose action `takes` accepts.
+std::string stepSchema(const std::function<bool(std::string_view)>& takes);
+
+// The cells of `canvas` in `rect` (clipped to it) as "cells" takes them, a
+// JSON array of runs: transparent cells left out, and with `skipBlank` the
+// black blanks (isBlank) too. A space has the colour of the run it is in.
+std::string cellRuns(const Canvas& canvas, CellRect rect, bool skipBlank);
 // Whether the action works in half-block pixels (its points are pixels).
 bool pixelAction(std::string_view action);
 // Where the mouse pointer is in a picture of `step` (#295): a point of its
