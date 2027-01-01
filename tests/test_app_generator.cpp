@@ -452,7 +452,7 @@ namespace {
 // built one for a test, as the app's main does with the one it ships with.
 struct BundledCli {
     fs::path old = generator::bundledCli();
-    explicit BundledCli(const fs::path& p = fpath(QStringLiteral(BW_CLI))) { generator::setBundledCli(p); }
+    explicit BundledCli(const fs::path& p = fs::absolute(fpath(QStringLiteral(BW_CLI)))) { generator::setBundledCli(p); }
     ~BundledCli() { generator::setBundledCli(old); }
 };
 
